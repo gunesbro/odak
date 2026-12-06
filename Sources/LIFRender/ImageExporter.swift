@@ -94,16 +94,18 @@ public enum ImageExporter {
     /// 8-bit planes become 8-bit pages; 12/16-bit planes become 16-bit little-endian pages with the
     /// sample values stored as-is (a 12-bit value 4095 stays 4095, i.e. not rescaled to 65535).
     /// Each page is built from a private copy of its plane (one plane copied at a time).
-    /// Resolution is written as pixels per cm (10000 / pixel size in µm, ResolutionUnit 3), and the first
-    /// page carries an ImageJ-style description (`unit=micron`, `spacing=<z step>`).
+    /// X/YResolution is written as pixels per µm (1 / pixel size), which is what ImageJ expects together
+    /// with the `unit=micron` ImageJ-style description on the first page (`spacing=<z step>`). ImageIO
+    /// chooses the TIFF ResolutionUnit tag itself (it may report inch), so other readers should use
+    /// the JSON-free ImageJ description rather than the unit tag.
     public static func writeRawTIFF(planes: [LIFPlane], to url: URL, description: ExportDescription) throws {
         guard !planes.isEmpty else { throw LIFRenderError.invalidPlane("no planes to export") }
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, "public.tiff" as CFString,
                                                                 planes.count, nil) else {
             throw LIFRenderError.exportFailed("cannot create TIFF destination at \(url.path)")
         }
-        let pixelsPerCm = description.pixelSizeMicrons > 0 && description.pixelSizeMicrons.isFinite
-            ? 10000 / description.pixelSizeMicrons : nil
+        let pixelsPerMicron = description.pixelSizeMicrons > 0 && description.pixelSizeMicrons.isFinite
+            ? 1 / description.pixelSizeMicrons : nil
         let spacing = description.zStepMicrons.map { String($0) } ?? "0"
         let imageJ = "ImageJ=1.54\nimages=\(planes.count)\nchannels=\(planes.count)\nslices=1\n"
             + "hyperstack=true\nunit=micron\nspacing=\(spacing)\n"
@@ -112,12 +114,13 @@ public enum ImageExporter {
             let image = try greyImage(plane)
             var tiff: [CFString: Any] = [:]
             var page: [CFString: Any] = [:]
-            if let ppc = pixelsPerCm {
+            if let perMicron = pixelsPerMicron {
                 // ImageIO derives the TIFF X/YResolution tags from the DPI properties (it ignores
-                // XResolution in the TIFF dictionary), so give DPI and request ResolutionUnit 3 (cm).
-                page[kCGImagePropertyDPIWidth] = ppc * 2.54
-                page[kCGImagePropertyDPIHeight] = ppc * 2.54
-                tiff[kCGImagePropertyTIFFResolutionUnit] = 3
+                // XResolution in the TIFF dictionary), so the value is passed as "DPI". ImageJ reads
+                // X/YResolution as pixels per `unit=` of the ImageDescription, i.e. pixels per µm.
+                page[kCGImagePropertyDPIWidth] = perMicron
+                page[kCGImagePropertyDPIHeight] = perMicron
+                tiff[kCGImagePropertyTIFFResolutionUnit] = 1
             }
             if index == 0 { tiff[kCGImagePropertyTIFFImageDescription] = imageJ }
             page[kCGImagePropertyTIFFDictionary] = tiff

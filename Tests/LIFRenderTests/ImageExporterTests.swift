@@ -75,7 +75,7 @@ final class ImageExporterTests: XCTestCase {
         let props = try properties(url)
         let tiff = try XCTUnwrap(props[kCGImagePropertyTIFFDictionary] as? [CFString: Any])
         let xres = try XCTUnwrap((tiff[kCGImagePropertyTIFFXResolution] as? NSNumber)?.doubleValue, "props: \(props)")
-        XCTAssertEqual(xres, 10000 / 0.5, accuracy: 1, "tiff: \(tiff) props: \(props)")   // pixels per cm
+        XCTAssertEqual(xres, 1 / 0.5, accuracy: 1e-6, "tiff: \(tiff)")   // pixels per µm (ImageJ convention)
         let text = try XCTUnwrap(tiff[kCGImagePropertyTIFFImageDescription] as? String)
         XCTAssertTrue(text.contains("unit=micron"))
         XCTAssertTrue(text.contains("images=2"))
