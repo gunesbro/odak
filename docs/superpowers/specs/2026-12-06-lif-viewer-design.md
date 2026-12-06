@@ -300,6 +300,28 @@ v1.1 (not in this plan): named display presets applied across series/files; side
 - Acceptance check (Task 9/13): each core task is findable in ≤ 2 clicks or
   one shortcut from a cold start.
 
+
+### UX decisions confirmed by the owner (2026-12-06)
+
+1. Single-key shortcuts (`M` max projection, `S` clipping) work only while the
+   viewport has keyboard focus.
+2. `{mode}` in file-name templates expands to `MIP` (projection), `z03`
+   (1-based slice, zero-padded to the stack's digit count) or empty for
+   single-plane series; adjacent separators collapse.
+3. "Apply current settings to all" matches channels by index; series with
+   fewer/more channels use defaults for unmatched channels and are flagged.
+4. In multi-select the toolbar Export button reads "Export N Series…" and
+   shares ⇧⌘E with Export…; ⌘E re-exports with the last settings.
+5. The Z bar is hidden in multi-select.
+6. Recent files/folders and error texts come from real data at runtime.
+7. Language lives only in Settings ▸ General (removed from Settings ▸ Agents).
+
+Reference design: Design canvas https://claude.ai/artifact/GD7KEVUnwfT3G5TTyg8srJ
+(Main, Export, ExportDestinationMenu, BatchSelect, BatchExport, BatchProgress,
+BatchDone, EmptyState, Loading, ClippingSolo, InfoTab, ErrorStates, MenuBar,
+Settings (Agents), SettingsGeneral, Palette). Batch progress UI: toolbar
+progress ring + popover (Safari-downloads pattern), never a modal.
+
 ## Left to the builder
 
 - Swift MCP library choice vs hand-written JSON-RPC over HTTP.
