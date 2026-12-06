@@ -261,6 +261,26 @@ v1.1 (not in this plan): named display presets applied across series/files; side
 - `.lif` is v1. **`.lof`** (Leica Object File — one image per file, same block structure as a LIF memory block with its own XML) moves to v1.1: the owner has no sample file (2026-12-06); it is small work because the container and XML parsers are shared.
 - LAS X **TIFF export folders** (`<series>/MetaData/*.xml` + `.tif`), which the owner already has many of, and **`.xlef`/`.xlif`/`.xlcf`** project files (XML indices pointing at `.lof` files) are v1.1 candidates; **OME-TIFF** reading is v2.
 
+
+### Export destination and batch export (owner request, 2026-12-06)
+
+- **Destination**: the export sheet has a Destination pop-up (Desktop, same
+  folder as the .lif, 3 recent folders, Choose… → `NSOpenPanel` for a folder),
+  a file-name template with tokens `{series}`, `{channel}`, `{mode}`, `{date}`
+  and live preview, and an "If file exists" policy (add number / replace /
+  skip). Last destination and template persist in `UserDefaults`.
+- **Batch export**: multi-select series in the sidebar (⌘/⇧-click, "Select
+  all in group"), or File ▸ Batch Export… to add other .lif files/folders.
+  Options as single export plus a settings source: each series' own saved
+  display settings (sidecar / session) or apply the current series' settings
+  to all (channel-count mismatches fall back to defaults with a warning).
+  Runs in the background with bounded concurrency (2 series at a time,
+  one plane per series in memory), never blocks the UI, shows a non-modal
+  progress panel (per-item status, overall progress, ETA, pause/cancel),
+  ends with "Show in Finder" and "Retry failed". MCP: `export_batch(document?,
+  series: [Int] | "all", files?: [path], destination, template, …same options)`
+  returning a job id, plus `get_job(id)` and `cancel_job(id)`.
+
 ## Left to the builder
 
 - Swift MCP library choice vs hand-written JSON-RPC over HTTP.

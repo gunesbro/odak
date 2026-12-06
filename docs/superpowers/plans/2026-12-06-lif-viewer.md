@@ -548,3 +548,29 @@ README.md
 ### Task 16: `.lof` reader extension — DEFERRED to v1.1 (owner has no sample file; 2026-12-06)
 
 - `LIFFile.init(url:)` accepts `.lof`: detect by extension or magic; a `.lof` is one memory block + XML describing a single image. Reuse `LIFContainer`/`LIFXMLParser`; add `LIFFileTests.testOpensLOF` against a synthetic `.lof` built to match the sample's layout (document the layout in `docs/formats/lof.md` after inspecting the sample with a hex dump). Register the UTI in `Info.plist` (Task 13). If no sample arrives before Task 13, ship v1 without it and leave this task open.
+
+---
+
+### Task 17: Export destination, naming templates, batch export
+
+**Files:**
+- Create: `Sources/OdakCore/ExportDestination.swift` (destination model, recent folders in `UserDefaults`, template expansion, conflict policy), `Sources/OdakCore/BatchExportJob.swift` (actor-based job queue), `Sources/Odak/Views/BatchExportSheet.swift`, `Sources/Odak/Views/ExportProgressPanel.swift`
+- Modify: `Sources/Odak/Views/ExportSheet.swift`, `SeriesList.swift` (multi-select), `Sources/OdakCore/MCPBridge.swift` / command registry (`export_batch`, `get_job`, `cancel_job`)
+- Test: `Tests/OdakCoreTests/ExportDestinationTests.swift`, `Tests/OdakCoreTests/BatchExportJobTests.swift`
+
+**Interfaces:**
+  ```swift
+  public enum ConflictPolicy: String, Codable { case addNumber, replace, skip }
+  public struct NamingTemplate: Codable, Equatable { public var pattern: String /* default "{series}_{mode}" */
+      public func expand(series: String, channel: String?, mode: String, date: Date) -> String /* sanitised: / : and control chars → "-" */ }
+  public func resolveConflict(_ url: URL, policy: ConflictPolicy, fileManager: FileManager = .default) -> URL? // nil = skip
+  public struct BatchItem: Identifiable, Codable { public let id: UUID; public let file: URL; public let series: Int; public var status: Status /* queued, running, done([URL]), failed(String), skipped */ }
+  public actor BatchExportJob { public init(items: [BatchItem], options: ExportOptions, settingsSource: SettingsSource /* .perSeries | .applyCurrent([ChannelSettings]) */, destination: URL, template: NamingTemplate, conflict: ConflictPolicy, maxConcurrent: Int = 2)
+      public func start(); public func pause(); public func resume(); public func cancel()
+      public var progress: (done: Int, total: Int, failed: Int) { get }; public nonisolated var updates: AsyncStream<BatchItem> { get } }
+  ```
+- Rules: renderer shared; at most `maxConcurrent` series in flight; each item opens its file lazily and releases planes after writing; cancellation stops after the current plane; failures never abort the batch; job state survives the sheet closing (panel reopens from toolbar).
+
+- [ ] **Step 1: Write failing tests** — `testTemplateExpansionAndSanitising` (`{series}_{channel}` with series "rfp gfp lc3 " and channel "Ch1/DAPI" → "rfp gfp lc3_Ch1-DAPI"), `testConflictAddNumber` (existing a.jpg → a 2.jpg), `testConflictSkipReturnsNil`, `testBatchExportsAllAndReportsFailures` (3 synthetic series, one truncated → 2 done, 1 failed with reason, files exist), `testBatchCancelStopsQueue`, `testBatchRespectsConcurrency` (instrumented counter never > 2), `testApplyCurrentSettingsChannelMismatchFallsBack`.
+- [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** **Step 4: Run** → PASS.
+- [ ] **Step 5: Commit** `feat: export destinations, naming templates and background batch export`.
