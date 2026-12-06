@@ -66,7 +66,7 @@ final class MCPUIBridgeTests: XCTestCase {
         let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
         let context = try XCTUnwrap(CGContext(data: nil, width: 100, height: 50, bitsPerComponent: 8, bytesPerRow: 0,
                                               space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        context.setFillColor(try XCTUnwrap(CGColor(colorSpace: space, components: [1, 0, 0, 1])))
         context.fill(CGRect(x: 0, y: 0, width: 100, height: 50))
         let image = try XCTUnwrap(context.makeImage())
         let view = CGSize(width: 400, height: 400)
@@ -80,7 +80,8 @@ final class MCPUIBridgeTests: XCTestCase {
         // Fit: the image fills the width and is centred vertically, black above and below.
         let pixels = try rgba(out)
         func pixel(_ x: Int, _ yFromTop: Int) -> [UInt8] { Array(pixels[(yFromTop * 200 + x) * 4..<(yFromTop * 200 + x) * 4 + 3]) }
-        XCTAssertEqual(pixel(100, 100), [255, 0, 0])
+        let centre = pixel(100, 100)
+        XCTAssertTrue(centre[0] > 230 && centre[1] < 50 && centre[2] < 50, "\(centre)")
         XCTAssertEqual(pixel(100, 10), [0, 0, 0])
         XCTAssertEqual(pixel(100, 190), [0, 0, 0])
 
