@@ -180,8 +180,8 @@ final class HTTPServerTests: XCTestCase {
         let (http, _) = makeServer()
         let r = await send(http, Data("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:7421\r\nTransfer-Encoding: chunked\r\n\r\n".utf8))
         XCTAssertEqual(r.status, 501)
-        XCTAssertTrue(String(decoding: await http.respond(toRawRequest: Data("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:7421\r\nTransfer-Encoding: chunked\r\n\r\n".utf8)), as: UTF8.self)
-            .hasPrefix("HTTP/1.1 501 Not Implemented\r\n"))
+        let raw = await http.respond(toRawRequest: Data("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:7421\r\nTransfer-Encoding: chunked\r\n\r\n".utf8))
+        XCTAssertTrue(String(decoding: raw, as: UTF8.self).hasPrefix("HTTP/1.1 501 Not Implemented\r\n"))
     }
 
     func testParserExposesPendingHead() {
@@ -209,7 +209,8 @@ final class HTTPServerTests: XCTestCase {
         XCTAssertEqual(busy.status, 503)
         XCTAssertEqual(busy.json?["error"]?["message"], "Server busy")
         await host.gate.open()
-        XCTAssertEqual(RawResponse(await held.value).status, 200)
+        let heldResponse = await held.value
+        XCTAssertEqual(RawResponse(heldResponse).status, 200)
         let after = await send(http, echo)
         XCTAssertEqual(after.status, 200, "budget is released")
     }

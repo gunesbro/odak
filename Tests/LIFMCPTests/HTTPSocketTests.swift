@@ -370,7 +370,7 @@ final class HTTPSocketTests: XCTestCase {
         try await http.start()
         defer { http.stop() }
         let port = http.boundPort
-        let body = Wire.message("tools/call", params: ["name": "big", "arguments": ["bytes": 64 * 1024 * 1024]])
+        let body = Wire.message("tools/call", params: ["name": "big", "arguments": ["bytes": .int(64 * 1024 * 1024)]])
         let client = await offPool { () -> RawClient in
             let c = RawClient(port: port, receiveBuffer: 4096)
             c.send(Wire.raw(host: "127.0.0.1:\(port)", body: body))
