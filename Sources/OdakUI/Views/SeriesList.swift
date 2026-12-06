@@ -112,10 +112,19 @@ public struct SeriesList: View {
             if sorted.count == 1, let only = sorted.first {
                 Button(l10n["Open"]) { model.setSelection([only]) }
             }
-            Button(sorted.count > 1 ? l10n.format("Export %lld Series…", sorted.count) : l10n["Export…"]) {}
-                .disabled(true)   // Task 9b (single) and Task 17 (batch)
-            Button(l10n["Export Max Projection…"]) {}
-                .disabled(true)   // Task 9b
+            Button(sorted.count > 1 ? l10n.format("Export %lld Series…", sorted.count) : l10n["Export…"]) {
+                guard sorted.count == 1, let only = sorted.first else { return }
+                model.setSelection([only])
+                model.showExportSheet = true
+            }
+            .disabled(sorted.count > 1)   // batch export: Task 17
+            Button(l10n["Export Max Projection…"]) {
+                guard sorted.count == 1, let only = sorted.first else { return }
+                model.setSelection([only])
+                model.setProjection(.max)
+                model.showExportSheet = true
+            }
+            .disabled(sorted.count > 1 || sorted.first.map { file.series[$0].depth <= 1 } ?? true)
             Divider()
             Button(sorted.count > 1 ? l10n["Copy Names"] : l10n["Copy Name"]) {
                 let names = sorted.map { file.series[$0].name }.joined(separator: "\n")

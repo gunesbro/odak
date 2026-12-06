@@ -65,7 +65,8 @@ final class SnapshotTests: XCTestCase {
     private func openModel() throws -> WindowModel {
         let url = try sampleFile()
         let recents = RecentFiles(defaults: UserDefaults(suiteName: "odak-snap-\(UUID().uuidString)")!)
-        let model = WindowModel(viewer: ViewerState(renderService: RenderService()), recents: recents)
+        let model = WindowModel(viewer: ViewerState(renderService: RenderService()), recents: recents,
+                                exportStore: ExportSettingsStore(defaults: defaults))
         let done = expectation(description: "open")
         Task { @MainActor in
             await model.load(url)
@@ -264,13 +265,82 @@ final class SnapshotTests: XCTestCase {
     func testMainWindowBestEffort() throws {
         let url = try sampleFile()
         let recents = RecentFiles(defaults: UserDefaults(suiteName: "odak-snap-\(UUID().uuidString)")!)
-        let model = WindowModel(viewer: ViewerState(renderService: RenderService()), recents: recents)
+        let model = WindowModel(viewer: ViewerState(renderService: RenderService()), recents: recents,
+                                exportStore: ExportSettingsStore(defaults: defaults))
+        model.showInspector = true
+        // The first series is a 5-slice stack, so the full-width Z bar shows along the bottom.
         try snapshot("main-window", size: CGSize(width: 1280, height: 780), settle: 1.5) {
             MainWindow(fileURL: .constant(url), model: model, recents: recents, coordinator: OpenCoordinator())
         }
         closeModel(model)
         try snapshot("main-window-empty", size: CGSize(width: 1280, height: 780), settle: 0.5) {
             MainWindow(fileURL: .constant(nil), recents: recents, coordinator: OpenCoordinator())
+        }
+    }
+}
+
+extension SnapshotTests {
+    // MARK: Task 9b: inspector, export, settings
+
+    @MainActor
+    func testInspectorChannels() throws {
+        let model = try openModel()
+        let doc = try XCTUnwrap(model.document)
+        model.inspectorTab = .channels
+        try doc.setChannel(0, min: 12, max: 200, gamma: 1.4)
+        try doc.setChannel(2, visible: false)
+        try snapshot("inspector-channels", size: CGSize(width: 320, height: 820), settle: 1.2) {
+            InspectorView(model: model, document: doc)
+        }
+        closeModel(model)
+    }
+
+    @MainActor
+    func testInspectorInfo() throws {
+        let model = try openModel()
+        let doc = try XCTUnwrap(model.document)
+        model.inspectorTab = .info
+        try snapshot("inspector-info", size: CGSize(width: 320, height: 820), settle: 0.6) {
+            InspectorView(model: model, document: doc)
+        }
+        model.inspectorTab = .export
+        try snapshot("inspector-export", size: CGSize(width: 320, height: 520), settle: 0.6) {
+            InspectorView(model: model, document: doc)
+        }
+        closeModel(model)
+    }
+
+    @MainActor
+    func testExportSheet() throws {
+        let model = try openModel()
+        let doc = try XCTUnwrap(model.document)
+        doc.setProjection(.max)
+        let image = stubImage(width: 480, height: 480)
+        try snapshot("export-sheet", size: CGSize(width: 620, height: 720), settle: 0.6) {
+            ExportSheet(model: model, document: doc, exporter: model.exporter, previewImage: image)
+        }
+        closeModel(model)
+    }
+
+    @MainActor
+    func testExportDestinationMenu() throws {
+        var menu = DestinationMenuModel()
+        for path in ["/Users/lab/Lab meeting 2026-12", "/Users/lab/ki67 analysis", "/Users/lab/Figures — LC3 paper"] {
+            menu.note(path)
+        }
+        try snapshot("export-destination-menu", size: CGSize(width: 300, height: 240)) {
+            DestinationMenuPreview(menu: menu, selection: .sameFolder).padding(10)
+        }
+    }
+
+    @MainActor
+    func testSettings() throws {
+        let store = ExportSettingsStore(defaults: defaults)
+        try snapshot("settings-general", size: CGSize(width: 600, height: 560)) {
+            GeneralSettings(store: store)
+        }
+        try snapshot("settings-agents", size: CGSize(width: 600, height: 600)) {
+            AgentsSettings()
         }
     }
 }

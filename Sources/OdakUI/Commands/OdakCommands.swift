@@ -34,16 +34,8 @@ public struct OdakCommands: Commands {
             RecentFilesMenu(l10n: l10n, recents: RecentFiles.shared)
         }
         CommandGroup(replacing: .importExport) {
-            // TODO(Task 9b): export sheet; TODO(Task 17): batch export and Export Again.
-            Button(l10n["Export…"]) { window?.showExportSheet = true }
-                .keyboardShortcut("e", modifiers: [.command, .shift])
-                .disabled(true)
-            Button(l10n["Export Max Projection…"]) {}
-                .keyboardShortcut("e", modifiers: [.command, .option, .shift])
-                .disabled(true)
-            Button(l10n["Export Again"]) {}
-                .keyboardShortcut("e")
-                .disabled(true)
+            // Multi-select (batch) export is Task 17: these act on the shown series only.
+            ExportMenuItems(l10n: l10n, window: window)
             Divider()
             Button(l10n["Show .lif in Finder"]) {
                 if let url = window?.document?.file.url { NSWorkspace.shared.activateFileViewerSelecting([url]) }
@@ -70,6 +62,30 @@ public struct OdakCommands: Commands {
                 .keyboardShortcut("]")
                 .disabled(!(window?.canGoForward ?? false))
         }
+    }
+}
+
+/// File ▸ Export…, Export Max Projection…, Export Again.
+struct ExportMenuItems: View {
+    let l10n: L10n
+    let window: WindowModel?
+
+    var body: some View {
+        let canExport = window?.document != nil && !(window?.isMultiSelect ?? true)
+        Button(l10n["Export…"]) { window?.showExportSheet = true }
+            .keyboardShortcut("e", modifiers: [.command, .shift])
+            .disabled(!canExport)
+        Button(l10n["Export Max Projection…"]) {
+            guard let window, let doc = window.document else { return }
+            doc.setProjection(.max)
+            window.showExportSheet = true
+        }
+        .keyboardShortcut("e", modifiers: [.command, .option, .shift])
+        .disabled(!canExport || (window?.document?.seriesInfo.depth ?? 1) <= 1)
+        // Before the first export there is nothing to repeat: ⌘E then opens the sheet.
+        Button(l10n["Export Again"]) { window?.exportAgain(l10n: l10n) }
+            .keyboardShortcut("e")
+            .disabled(!canExport)
     }
 }
 

@@ -44,7 +44,9 @@ public struct MainWindow: View {
             .focusedSceneObject(model)
             .focusedSceneObject(model.canvasFocus)
             .sheet(isPresented: $model.showExportSheet) {
-                ExportPlaceholderSheet(seriesCount: model.selection.count).localized(l10n)
+                if let doc = model.document {
+                    ExportSheet(model: model, document: doc, exporter: model.exporter).localized(l10n)
+                }
             }
             .task(id: fileURL) {
                 if let fileURL { await model.load(fileURL) }
@@ -73,15 +75,20 @@ public struct MainWindow: View {
     @ViewBuilder
     private var content: some View {
         if let doc = model.document, let thumbnails = model.thumbnails {
-            NavigationSplitView {
-                SeriesList(model: model, document: doc, thumbnails: thumbnails)
-                    .navigationSplitViewColumnWidth(min: 220, ideal: 272, max: 420)
-            } detail: {
-                ViewerDetail(model: model, document: doc)
-            }
-            .inspector(isPresented: $model.showInspector) {
-                InspectorPlaceholder(model: model)
-                    .inspectorColumnWidth(min: 280, ideal: 320, max: 440)
+            // The Z bar spans the whole window under the sidebar, the image and the inspector (Main board);
+            // when it is hidden (single plane, multi-select) the split view takes the full height.
+            VStack(spacing: 0) {
+                NavigationSplitView {
+                    SeriesList(model: model, document: doc, thumbnails: thumbnails)
+                        .navigationSplitViewColumnWidth(min: 220, ideal: 272, max: 420)
+                } detail: {
+                    ViewerDetail(model: model, document: doc)
+                }
+                .inspector(isPresented: $model.showInspector) {
+                    InspectorView(model: model, document: doc)
+                        .inspectorColumnWidth(min: 280, ideal: 320, max: 440)
+                }
+                WindowZBar(model: model, document: doc)
             }
         } else if case .opening(let url) = model.phase {
             ZStack {
@@ -228,11 +235,21 @@ struct ViewerDetail: View {
                      accessibilityLabel: ViewerFormat.canvasAccessibilityLabel(
                         name: series.name, z: document.z, depth: series.depth,
                         maxProjection: document.projection == .max, l10n: l10n))
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if document.seriesInfo.depth > 1, !model.isMultiSelect {
-                    ZBar(document: document) { model.setZ($0) }
-                }
+            .overlay(alignment: .bottom) {
+                ToastOverlay(toasts: model.toasts).padding(.bottom, 16)
             }
+    }
+}
+
+/// The full-width Z bar at the bottom of the window; nothing (no strip) for a single plane or in multi-select.
+struct WindowZBar: View {
+    @ObservedObject var model: WindowModel
+    @ObservedObject var document: OpenDocument
+
+    var body: some View {
+        if document.seriesInfo.depth > 1, !model.isMultiSelect {
+            ZBar(document: document) { model.setZ($0) }
+        }
     }
 }
 
