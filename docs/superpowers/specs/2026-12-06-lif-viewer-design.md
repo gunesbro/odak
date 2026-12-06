@@ -1,0 +1,244 @@
+# Odak — LIF Viewer for macOS — Design
+
+Date: 2026-12-06
+Status: draft, awaiting owner approval
+
+## Intent and why
+
+The owner works with confocal images acquired on a Leica TCS SP8 (DMi8-CS
+stand) and saved by LAS X as `.lif` files. Away from the microscope they use
+LAS X only to: open a `.lif`, pick a series, switch channels on/off, adjust
+contrast, move through Z-stacks (and take a maximum projection), and export
+JPEGs for presentations/publications. LAS X is Windows-only and closed
+source. The owner has an Apple-silicon Mac and wants a native Mac app that
+does exactly this offline work, written from scratch (no LAS X code, no
+reverse engineering of LAS X; the `.lif` format is publicly documented and
+implemented by open-source readers such as Bio-Formats and readlif).
+
+Second, equally important requirement: AI agents (Claude Desktop, Claude
+Code, Cursor, Codex, etc.) must be able to connect to the running app and
+perform the same operations the user can perform in the UI — "tell the AI
+what you want, the AI connects to the program and makes the edits".
+
+## Goals
+
+1. Open `.lif` files of 1.5 GB and more instantly (no full load), list the
+   series inside, show any series.
+2. Per-channel: visible on/off, display colour (LUT), min/max (contrast),
+   gamma; composite overlay of visible channels.
+3. Z navigation: slider through slices; maximum-intensity projection over Z.
+4. Export the current view as JPEG (primary), PNG and TIFF, optionally with
+   a calibrated scale bar; export a single channel or the composite.
+5. Embedded MCP server exposing every operation above, plus a way for the
+   agent to see what it did (snapshot of the current view and current
+   state), so agents can drive the app while the user watches.
+6. Native macOS look and feel (SwiftUI), Apple silicon, macOS 14+.
+
+## Non-goals (v1)
+
+- Acquisition / controlling any microscope or camera.
+- Time-lapse (T) and tile-scan (mosaic) display. The reader must still parse
+  these dimensions so adding them later is UI work only.
+- Measurements, annotations, 3D rendering, deconvolution, colocalisation.
+- Writing `.lif` files. Opening formats other than `.lif` (TIFF/PNG viewing
+  can come later).
+- Intel Macs (should compile, but not tested or shipped).
+- Batch/headless export without the app running (a CLI sharing the core
+  package is a planned follow-up, not v1).
+
+## Anti-goals
+
+- Reproducing LAS X code or assets in any form. Behaviour is specified from
+  the owner's description and public format documentation only.
+- Loading whole files into RAM. A 2 GB file must open on an 8 GB Mac.
+- Lossy display pipeline: contrast/gamma are applied to raw data at render
+  time; the raw data is never modified.
+
+## Constraints and known data
+
+Verified from a real file (`20261201_hatali deneyler.lif`, 192 MB, 29
+series):
+
+- LIF container: magic `0x70`, header block with UTF-16LE XML, followed by
+  memory blocks (each: `0x70`, length, `0x2a`, int64 size, `0x2a`, name).
+  XML `Element` tree with `Data/Image/ImageDescription` holding `Channels`
+  and `Dimensions`; `Memory` element names the block and its size.
+- Channels are planar (per-channel `BytesInc`), 8-bit (`Resolution="8"`),
+  `ChannelTag=0` (grey) with `LUTName` Blue/Green/Red. Three channels per
+  series. Dimensions: DimID 1 = X, 2 = Y (1024 or 512), 3 = Z (5 slices in
+  Z-stack series; absent in single-plane series). Physical `Length` in
+  metres per dimension gives pixel size and Z step.
+- Metadata of interest for display/export: series name, objective name,
+  magnification, NA, zoom, pinhole, lasers, bit depth, pixel size, Z step.
+- Owner's files: ≥3 channels, ≥5 Z slices, 1.5 GB+. No T or tiles yet.
+- Reader must also handle 12/16-bit (`Resolution` 12/16, 2 bytes/sample),
+  RGB channels (`ChannelTag` 1–3), and arbitrary dimension order via
+  `BytesInc`, so future files open.
+
+## Approaches considered
+
+### How to build the app
+
+1. **Native Swift/SwiftUI + Metal, from scratch (chosen).** Own `.lif`
+   reader in Swift, Metal for compositing. Best Mac integration, smallest
+   binary, no licensing constraints, full control over the MCP surface.
+   Trade-off: more code to write than reusing an existing viewer.
+2. Fork DM Imaging (C++20/Qt 6, has a `.lif` viewer). Faster start, but
+   Qt look, PolyForm Noncommercial licence, and bolting an MCP server onto
+   a foreign codebase. Rejected by owner ("sıfırdan yapalım").
+3. Run LAS X in a Windows-on-ARM VM (Parallels/UTM). Zero code, exact LAS X,
+   but not native and no agent integration. Kept as a fallback the owner
+   can use any time; not this project.
+
+### How agents connect
+
+- **A. MCP server embedded in the app (chosen).** Streamable-HTTP MCP
+  endpoint on `127.0.0.1` while the app runs; any MCP client adds it with a
+  URL. Edits appear live in the window. Single code path with the UI.
+- B. Separate CLI tool that reads `.lif` itself. Works with the app closed,
+  but the agent cannot see the screen and two render paths can drift.
+  Planned later as a thin CLI over the same core package.
+- C. AppleScript/Shortcuts only. Fragile, pixel-blind. Rejected.
+
+Owner chose MCP over CLI explicitly.
+
+## Decided design
+
+### Architecture (three targets in one Swift package + app)
+
+- `LIFKit` (Swift package, no UI): `LIFFile` (mmap via `Data(contentsOf:
+  options: .alwaysMapped)` or `mmap`), XML parse into `LIFSeries` models,
+  `plane(series:channel:z:t:)` returning a view onto mapped bytes, metadata
+  accessors. Pure, testable, usable by a future CLI.
+- `LIFRender`: Metal compute/fragment pipeline that takes N channel planes
+  (8/16-bit textures), per-channel `(visible, colour, min, max, gamma)`, and
+  produces the composite (additive blend, clamped). Max projection is a
+  compute pass over Z producing a per-channel max plane that then goes
+  through the same composite. Export renders the same pipeline to an
+  offscreen texture → `CGImage` → JPEG/PNG/TIFF via ImageIO.
+- `Odak.app` (SwiftUI, document-based `FileDocument` for `.lif`):
+  - Left: series list (name, dimensions badge, thumbnail lazily rendered).
+  - Centre: image canvas (Metal view) with zoom/pan, pixel-size-aware
+    scale bar overlay, cursor readout (x, y, per-channel intensity).
+  - Right: channel panel — one row per channel: checkbox, colour swatch
+    (preset LUTs: red, green, blue, cyan, magenta, yellow, grey, plus
+    custom), min/max range slider with live histogram, gamma slider,
+    "auto" button (percentile stretch, builder picks 0.1–99.9 %).
+  - Bottom: Z slider with slice index and µm position; "Max projection"
+    toggle; (T slider appears only if T > 1, disabled in v1).
+  - Metadata inspector (toggle): objective, NA, zoom, lasers, pixel size,
+    Z step, bit depth, acquisition date.
+  - Export sheet: format (JPEG quality slider, PNG, TIFF 8/16-bit), what
+    (composite / each visible channel separately), scale bar on/off and
+    length, output size (1× or 2×), destination. Default: JPEG, quality
+    90, composite, scale bar on.
+  - Menu bar / keyboard: ⌘O open, ⌘E export, ⌘1…⌘9 toggle channel n,
+    ←/→ Z slice, M max projection.
+- `LIFMCP`: MCP server inside the app process (Swift MCP SDK or a small
+  hand-written streamable-HTTP JSON-RPC implementation if the SDK is
+  unsuitable; builder's call). Listens on `127.0.0.1`, default port 7421,
+  configurable in Settings; shows the connection URL and a copy button in
+  Settings, and shows connected-client indicator in the toolbar. Bound to
+  loopback only; no auth in v1 (local-only), with a toggle to disable.
+
+### MCP tool surface (v1)
+
+All state-changing tools act on the front-most document (or a `document`
+id when several are open) and are mirrored instantly in the UI.
+
+- `list_documents()` → open files with ids.
+- `open_file(path)` → opens a `.lif`, returns document id and series list.
+- `list_series(document)` → id, name, X, Y, Z, T, channels (name, LUT,
+  bit depth), pixel size, Z step.
+- `select_series(document, series)`.
+- `get_state(document)` → current series, Z, projection mode, per-channel
+  settings, zoom.
+- `set_channel(document, channel, visible?, color?, min?, max?, gamma?)`.
+- `auto_contrast(document, channel | "all", low_pct?, high_pct?)`.
+- `set_z(document, z)`; `set_projection(document, "none" | "max")`.
+- `get_histogram(document, channel)` → 256-bin histogram of current plane.
+- `get_snapshot(document, max_px?)` → PNG (base64 image content) of the
+  current rendered view, so the agent can see the result.
+- `export_image(document, path, format, quality?, scale_bar?, channels?,
+  scale?)` → writes file, returns path and size.
+- `get_metadata(document, series)` → acquisition metadata.
+
+Resources: `lif://{document}/{series}/metadata` for read-only browsing.
+
+### Behaviour details decided
+
+- Opening: parse header only; thumbnails rendered lazily in background.
+- Default display when a series opens: all channels visible, LUT from
+  `LUTName` (fallback: red/green/blue by index), min 0, max = bit-depth max,
+  gamma 1. Settings persist per series for the document session; an
+  optional sidecar `name.lif.odak.json` stores them across sessions
+  (never writes into the `.lif`).
+- Max projection is computed over all Z of the series for the visible
+  channels; cached per series until settings change.
+- Scale bar: default length chosen automatically (1-2-5 sequence) to be
+  roughly 1/8 of the image width; white with black outline, bottom-right,
+  length label in µm.
+- JPEG export uses sRGB, quality 90 default, metadata (series name,
+  objective, pixel size) written in EXIF/XMP description.
+
+### Non-functional
+
+- Open 2 GB file in < 1 s; Z slider at 60 fps for 1024² × 3 channels.
+- Memory: resident set bounded by mapped pages in use, not file size.
+- Tests: `LIFKit` unit tests against a small synthetic `.lif` generated by
+  the test suite and a smoke test against a real file path if present;
+  render tests compare known pixels; MCP tests call tools via HTTP.
+- Code signing: ad hoc for now; the owner opens via Privacy & Security.
+
+### Decisions from the builder check (author's calls)
+
+- **Clients and stdio bridge.** Besides the HTTP endpoint, ship a tiny
+  `odak-mcp` stdio bridge executable inside the app bundle
+  (`Contents/MacOS/`). It launches the app if it is not running, waits for
+  the port, and forwards stdio ⇄ HTTP. This makes Claude Desktop and any
+  stdio-only client work with a one-line config, and lets an agent start the
+  app. Settings shows both the URL and the ready-made JSON snippets.
+- **16-bit TIFF = raw data export.** Export has two modes: *Rendered*
+  (JPEG/PNG/8-bit TIFF; what you see, sRGB, scale bar optional) and *Raw
+  data* (TIFF, native bit depth, one file per channel or one multi-page
+  file, pixel size and Z step in TIFF resolution tags + ImageJ-compatible
+  description, no scale bar, no contrast applied). Raw export covers the
+  Fiji/QuPath workflow. "Each visible channel separately" in Rendered mode
+  defaults to greyscale (journal convention) with a "tinted with LUT"
+  checkbox.
+- **Export vs snapshot.** `export_image` and the export sheet always render
+  the full plane at native resolution (1×) or 2×, regardless of zoom/pan;
+  the scale bar is computed for the full image. `get_snapshot` returns the
+  viewport as the user sees it (zoom, pan, overlays), downscaled to
+  `max_px`. A later "export visible region" option is allowed but not v1.
+- **Sandbox off, ad hoc signed, personal use.** No App Sandbox in v1, so
+  MCP `open_file`/`export_image` paths, the sidecar next to the `.lif`, and
+  the loopback listener all work without entitlements. If the app is ever
+  notarised or shared, revisit: security-scoped bookmarks and sidecars in
+  Application Support. The loopback server validates `Host`/`Origin`
+  headers to block browser-based cross-site requests.
+- **Test files.** A real 192 MB SP8 file (29 series, 3×8-bit, Z=5) is
+  available to the builder. The owner will provide one 1.5 GB+ file for
+  the performance targets before the performance milestone; until then
+  those targets are unverified and a synthetic large-file generator is part
+  of the test tooling. No 12/16-bit file exists yet; that path is covered
+  by synthetic tests only.
+
+## Left to the builder
+
+- Swift MCP library choice vs hand-written JSON-RPC over HTTP.
+- Exact Metal pipeline layout, texture formats, histogram computation
+  (GPU vs CPU).
+- Thumbnail size and caching strategy.
+- Settings UI layout details; app icon.
+- Error handling for truncated/corrupt files (must not crash; show which
+  series failed).
+
+## Open questions resolved with the owner
+
+- Which Leica software: LAS X confocal, offline use only.
+- Hardware: TCS SP8 / DMi8-CS (from file metadata).
+- Export format: JPEG primary; PNG/TIFF added as owner's "yes" plus
+  builder's recommendation for lossless.
+- Agent integration: MCP, embedded in the app (owner chose MCP over CLI).
+- Build from scratch, native Swift (owner's choice).
