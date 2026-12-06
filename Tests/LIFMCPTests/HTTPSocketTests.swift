@@ -1,4 +1,5 @@
 #if canImport(Network)
+import Darwin
 import Foundation
 import XCTest
 @testable import LIFMCP
@@ -164,6 +165,100 @@ final class HTTPSocketTests: XCTestCase {
             let (_, response) = try await t.value
             XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
         }
+    }
+    // MARK: - Raw sockets (what URLSession cannot express)
+
+    /// Connects to 127.0.0.1:`port`, sends `payload`, reads until the server closes or `waitSeconds` pass.
+    /// Runs on a global queue so the blocking socket calls stay off the cooperative pool.
+    private func rawExchange(port: UInt16, payload: Data, waitSeconds: Int = 5) async -> (response: Data, closedByServer: Bool, elapsed: TimeInterval) {
+        await withCheckedContinuation { cont in
+            DispatchQueue.global().async {
+                let fd = socket(AF_INET, SOCK_STREAM, 0)
+                var one: Int32 = 1
+                setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+                var addr = sockaddr_in()
+                addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+                addr.sin_family = sa_family_t(AF_INET)
+                addr.sin_port = port.bigEndian
+                addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+                _ = withUnsafePointer(to: &addr) {
+                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+                }
+                var tv = timeval(tv_sec: waitSeconds, tv_usec: 0)
+                setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+                if !payload.isEmpty {
+                    payload.withUnsafeBytes { _ = send(fd, $0.baseAddress, $0.count, 0) }
+                }
+                let start = Date()
+                var out = Data()
+                var buf = [UInt8](repeating: 0, count: 64 * 1024)
+                var closed = false
+                while true {
+                    let n = recv(fd, &buf, buf.count, 0)
+                    if n > 0 { out.append(contentsOf: buf[0..<n]); continue }
+                    closed = n == 0
+                    break
+                }
+                close(fd)
+                cont.resume(returning: (out, closed, Date().timeIntervalSince(start)))
+            }
+        }
+    }
+
+    func testIdleAndPartialConnectionsCloseAfterReadTimeout() async throws {
+        let http = HTTPServer(port: 0, server: MCPServer(host: FakeHost(), version: "1.0"), readTimeout: 0.3)
+        try await http.start()
+        defer { http.stop() }
+
+        let idle = await rawExchange(port: http.boundPort, payload: Data())
+        XCTAssertTrue(idle.closedByServer)
+        XCTAssertTrue(idle.response.isEmpty)
+        XCTAssertLessThan(idle.elapsed, 2)
+
+        let partial = Data("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:\(http.boundPort)\r\nContent-Length: 100\r\n\r\nabc".utf8)
+        let slow = await rawExchange(port: http.boundPort, payload: partial)
+        XCTAssertTrue(slow.closedByServer)
+        XCTAssertTrue(slow.response.isEmpty)
+        XCTAssertLessThan(slow.elapsed, 2)
+    }
+
+    func testOversizedBodyIs413OverSocket() async throws {
+        let (http, _, _) = try await startServer()
+        defer { http.stop() }
+        let head = Data("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:\(http.boundPort)\r\nContent-Length: \(9 * 1024 * 1024)\r\n\r\n".utf8)
+        let r = await rawExchange(port: http.boundPort, payload: head)
+        XCTAssertEqual(RawResponse(r.response).status, 413)
+        XCTAssertTrue(r.closedByServer)
+    }
+
+    func testRawKeepAliveServesTwoRequestsThenCloses() async throws {
+        let (http, _, _) = try await startServer()
+        defer { http.stop() }
+        let hostHeader = "127.0.0.1:\(http.boundPort)"
+        var payload = Wire.raw(host: hostHeader, body: Wire.message("ping", id: 1))
+        payload.append(Wire.raw(headers: ["Connection": "close"], host: hostHeader, body: Wire.message("ping", id: 2)))
+        let r = await rawExchange(port: http.boundPort, payload: payload)
+        XCTAssertTrue(r.closedByServer)
+        let text = String(decoding: r.response, as: UTF8.self)
+        XCTAssertEqual(text.components(separatedBy: "HTTP/1.1 200 OK").count - 1, 2)
+        XCTAssertTrue(text.contains(#""id":1"#) && text.contains(#""id":2"#))
+    }
+
+    func testListensOnLoopbackOnly() async throws {
+        let (http, _, _) = try await startServer()
+        defer { http.stop() }
+        let lsof = URL(fileURLWithPath: "/usr/sbin/lsof")
+        guard FileManager.default.isExecutableFile(atPath: lsof.path) else { throw XCTSkip("lsof not available") }
+        let p = Process()
+        p.executableURL = lsof
+        p.arguments = ["-nP", "-a", "-p", String(ProcessInfo.processInfo.processIdentifier), "-iTCP:\(http.boundPort)", "-sTCP:LISTEN"]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        try p.run()
+        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        p.waitUntilExit()
+        XCTAssertTrue(output.contains("127.0.0.1:\(http.boundPort)"), output)
+        XCTAssertFalse(output.contains("*:\(http.boundPort)"), output)
     }
 }
 #endif
