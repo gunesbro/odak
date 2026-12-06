@@ -132,7 +132,7 @@ struct ByteCostLRU<Key: Hashable, Value> {
         var lastUse: UInt64
     }
 
-    let budget: Int
+    private(set) var budget: Int
     private var entries: [Key: Entry] = [:]
     private var clock: UInt64 = 0
     private(set) var totalCost = 0
@@ -161,6 +161,16 @@ struct ByteCostLRU<Key: Hashable, Value> {
         clock += 1
         entries[key] = Entry(value: value, cost: cost, lastUse: clock)
         totalCost += cost
+        evictToBudget()
+    }
+
+    /// Changes the budget and evicts least-recently-used entries until the total fits.
+    mutating func setBudget(_ newBudget: Int) {
+        budget = max(0, newBudget)
+        evictToBudget()
+    }
+
+    private mutating func evictToBudget() {
         while totalCost > budget, let oldest = entries.min(by: { $0.value.lastUse < $1.value.lastUse })?.key {
             remove(oldest)
         }
@@ -186,7 +196,8 @@ struct ByteCostLRU<Key: Hashable, Value> {
 public actor RenderService {
     public static let defaultTextureBudgetBytes = 512 * 1024 * 1024
 
-    public let textureBudgetBytes: Int
+    /// Cap of each memory pool (plane textures, projections). Change it with `setTextureBudget(_:)`.
+    public private(set) var textureBudgetBytes: Int
 
     private var renderer: CompositeRenderer?
     private var projections: ProjectionCache?
@@ -208,6 +219,21 @@ public actor RenderService {
 
     /// Summed `width * height * bytesPerSample` of the cached plane textures.
     public func cachedTextureBytes() -> Int { planeTextures.totalCost }
+
+    // MARK: - Budget
+
+    /// Sets the cap of both memory pools (Settings ▸ General ▸ GPU memory) and trims them at once: least
+    /// recently used plane textures, then least recently used files' projections, until each pool fits.
+    public func setTextureBudget(_ bytes: Int) {
+        textureBudgetBytes = max(0, bytes)
+        planeTextures.setBudget(textureBudgetBytes)
+        trimProjections()
+    }
+
+    /// Summed byte size of the cached max projections.
+    public func cachedProjectionBytes() -> Int {
+        projectionCosts.values.reduce(0) { $0 + $1.values.reduce(0, +) }
+    }
 
     // MARK: - Lifecycle
 
@@ -328,9 +354,12 @@ public actor RenderService {
         projectionCosts[url, default: [:]][key] = texture.width * texture.height * bytesPerSample
         projectionClock += 1
         projectionFiles[url] = (SendableLIFFile(file: request.file), projectionClock)
+        trimProjections()
+    }
 
-        func total() -> Int { projectionCosts.values.reduce(0) { $0 + $1.values.reduce(0, +) } }
-        while total() > textureBudgetBytes,
+    /// Drops least-recently-used files' projections until the projections fit the budget.
+    private func trimProjections() {
+        while cachedProjectionBytes() > textureBudgetBytes,
               let victim = projectionFiles.min(by: { $0.value.lastUse < $1.value.lastUse }) {
             projections?.invalidate(file: victim.value.file.file)
             projectionCosts[victim.key] = nil

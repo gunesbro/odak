@@ -114,6 +114,9 @@ public final class OpenDocument: ObservableObject, Identifiable {
     /// The in-flight `requestRender` task (latest wins).
     private var renderTask: Task<RenderResult, Error>?
     private var lastDeliveredRevision: UInt64?
+    /// When false, display settings are kept in memory only: no sidecar is written (Settings ▸ General ▸
+    /// "Remember display settings next to each .lif"). Set through `ViewerState.sidecarEnabled`.
+    public internal(set) var sidecarEnabled = true
     /// Test hook: awaited in the export's writing phase (outside the render actor), before any file is written.
     var exportWriteHook: (@Sendable () async -> Void)?
 
@@ -370,7 +373,7 @@ public final class OpenDocument: ObservableObject, Identifiable {
     }
 
     private func scheduleSidecarSave() {
-        guard !sidecarLocked else { return }
+        guard !sidecarLocked, sidecarEnabled else { return }
         let data: Data
         do {
             data = try Sidecar.encode(channelSettings, autoApplied: Array(autoApplied))
@@ -445,6 +448,15 @@ public final class ViewerState: ObservableObject {
     public let renderService: RenderService
     private var nextID = 1
 
+    /// Whether documents read and write their `.odak.json` sidecar. When false, a newly opened file starts
+    /// from the defaults (an existing sidecar is neither read nor changed) and no document writes one.
+    /// Applies to open documents at once.
+    public var sidecarEnabled = true {
+        didSet {
+            for document in documents { document.sidecarEnabled = sidecarEnabled }
+        }
+    }
+
     public init(renderService: RenderService = RenderService()) {
         self.renderService = renderService
     }
@@ -452,16 +464,19 @@ public final class ViewerState: ObservableObject {
     /// Memory-maps and parses `url` off the main actor, loads its sidecar, and makes it frontmost.
     /// Throws `LIFError.notALIF` for a file that is not a LIF container.
     public func open(url: URL) async throws -> OpenDocument {
+        let useSidecar = sidecarEnabled
         let loaded = try await Task.detached(priority: .userInitiated) { () throws -> LoadedFile in
             let file = try LIFFile(url: url)
             guard !file.series.isEmpty else {
                 throw LIFError.outOfRange("no image series in \(url.lastPathComponent)")
             }
-            return LoadedFile(file: file, sidecar: Sidecar.loadContents(for: url, series: file.series))
+            return LoadedFile(file: file,
+                              sidecar: useSidecar ? Sidecar.loadContents(for: url, series: file.series) : nil)
         }.value
         let id = DocumentID(raw: nextID)
         nextID += 1
         let document = OpenDocument(id: id, file: loaded.file, sidecar: loaded.sidecar, renderService: renderService)
+        document.sidecarEnabled = sidecarEnabled
         documents.append(document)
         frontmost = id
         return document
