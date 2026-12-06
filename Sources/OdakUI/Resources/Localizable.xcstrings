@@ -251,6 +251,16 @@
         }
       }
     },
+    "An export is already running.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bir dışa aktarma zaten sürüyor."
+          }
+        }
+      }
+    },
     "Appearance": {
       "localizations": {
         "tr": {
@@ -507,6 +517,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Birleşik"
+          }
+        }
+      }
+    },
+    "Computing the max projection histogram…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Maks. projeksiyon histogramı hesaplanıyor…"
           }
         }
       }
@@ -2087,6 +2107,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Zaten var olan %lld dosya atlandı"
+          }
+        }
+      }
+    },
+    "Skipped 1 file that already exists": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zaten var olan 1 dosya atlandı"
           }
         }
       }

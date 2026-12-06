@@ -75,7 +75,7 @@ public enum InfoModel {
             row(l10n["Magnification"], m.magnification.flatMap { num($0, $0.rounded() == $0 ? 0 : 1) }.map { $0 + "×" },
                 mono: true),
             row(l10n["Numerical aperture"], num(m.numericalAperture, 2), mono: true),
-            row(l10n["Immersion"], immersion(m.objective).map { immersionLabel($0, l10n: l10n) }),
+            row(l10n["Immersion"], immersion(m).map { immersionLabel($0, l10n: l10n) }),
             row(l10n["Zoom"], num(m.zoom, 2), mono: true),
         ])
         let acquisition = Group(title: l10n["Acquisition"], rows: [
@@ -97,15 +97,27 @@ public enum InfoModel {
         return [image, objective, acquisition, fileGroup]
     }
 
-    /// The immersion medium as the objective's own name states it ("… 40x/1.30 OIL"); nil when the name does
-    /// not say. Read from the file's text, never assumed from the NA.
-    static func immersion(_ objective: String?) -> String? {
-        guard let name = objective?.uppercased() else { return nil }
-        let words = Set(name.split(whereSeparator: { !$0.isLetter }).map(String.init))
+    /// The immersion medium: the file's explicit `Immersion` attribute when present (known media are
+    /// normalised, anything else is shown as written), else what the objective's name states ("… OIL").
+    /// Never assumed from the NA.
+    static func immersion(_ metadata: LIFMetadata) -> String? {
+        if let explicit = metadata.immersion?.trimmingCharacters(in: .whitespaces), !explicit.isEmpty {
+            return medium(fromWords: [explicit.uppercased()]) ?? explicit
+        }
+        return immersion(objectiveName: metadata.objective)
+    }
+
+    /// The medium named in an objective name, or nil.
+    static func immersion(objectiveName: String?) -> String? {
+        guard let name = objectiveName?.uppercased() else { return nil }
+        return medium(fromWords: Set(name.split(whereSeparator: { !$0.isLetter }).map(String.init)))
+    }
+
+    private static func medium(fromWords words: Set<String>) -> String? {
         if words.contains("OIL") { return "Oil" }
-        if words.contains("GLYC") || words.contains("GLYCEROL") { return "Glycerol" }
+        if words.contains("GLYC") || words.contains("GLYCEROL") || words.contains("GLYCERINE") { return "Glycerol" }
         if words.contains("WATER") || words.contains("W") { return "Water" }
-        if words.contains("DRY") { return "Dry" }
+        if words.contains("DRY") || words.contains("AIR") { return "Dry" }
         return nil
     }
 
@@ -148,7 +160,7 @@ public enum InfoModel {
                 "name": value(m.objective),
                 "magnification": value(m.magnification),
                 "numericalAperture": value(m.numericalAperture),
-                "immersion": value(immersion(m.objective)),
+                "immersion": value(immersion(m)),
                 "zoom": value(m.zoom),
             ] as [String: Any],
             "acquisition": [

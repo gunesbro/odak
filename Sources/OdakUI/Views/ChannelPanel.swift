@@ -17,11 +17,13 @@ struct ChannelsTab: View {
 
     var body: some View {
         let series = document.seriesInfo
-        let plane = HistogramStore.Plane(series: document.selectedSeries, z: document.z)
+        let plane = HistogramStore.Plane(series: document.selectedSeries, z: document.z,
+                                         projected: document.projection == .max && series.depth > 1)
         ScrollView {
             VStack(spacing: 8) {
                 ForEach(series.channels.indices, id: \.self) { c in
                     ChannelCard(document: document, channel: c, bins: histograms.plane == plane ? histograms.bins[c] : nil,
+                                computingProjection: histograms.plane == plane && histograms.isComputingProjection,
                                 panel: panel)
                 }
                 VStack(alignment: .leading, spacing: 8) {
@@ -64,11 +66,14 @@ struct ChannelCard: View {
     @ObservedObject var document: OpenDocument
     let channel: Int
     let bins: [Int]?
+    /// The max-projection histogram is still being computed (the plane's is shown meanwhile).
+    var computingProjection = false
     let panel: ChannelPanelModel
     @Environment(\.l10n) private var l10n
-    @Environment(\.colorScheme) private var colorScheme
     @State private var throttle = ChannelThrottle()
     @State private var autoRunning = false
+    /// Identifies this card to the shared colour panel.
+    @State private var colourOwner = UUID()
 
     private var settings: ChannelSettings { document.currentSettings[channel] }
     private var info: LIFChannel { document.seriesInfo.channels[channel] }
@@ -82,11 +87,18 @@ struct ChannelCard: View {
             header(s, swatch: swatch)
             HistogramRangeView(bins: bins, color: swatch, minValue: s.min, maxValue: s.max, topValue: topValue,
                                channelName: name,
-                               onChange: { lo, hi in throttle.submit(ChannelEdit(document: document, channel: channel,
+                               onChange: { lo, hi in throttle.submit(ChannelEdit(document: document, series: document.selectedSeries, channel: channel,
                                                                                min: lo, max: hi)) },
                                onEnd: { throttle.end() },
                                onReset: { lo, hi in try? document.setChannel(channel, min: lo, max: hi) })
                 .frame(height: 52)
+                .overlay(alignment: .topTrailing) {
+                    if computingProjection {
+                        ProgressView().controlSize(.mini).padding(4)
+                            .help(l10n["Computing the max projection histogram…"])
+                            .accessibilityLabel(l10n["Computing the max projection histogram…"])
+                    }
+                }
             rangeFields(s)
             gammaRow(s)
             HStack(spacing: 6) {
@@ -111,6 +123,8 @@ struct ChannelCard: View {
         .background(CardBackground())
         .opacity(s.visible ? 1 : 0.6)
         .contextMenu { contextMenu(s) }
+        .onDisappear { ColourPanelBridge.shared.release(owner: colourOwner) }
+        .onChange(of: document.selectedSeries) { ColourPanelBridge.shared.release(owner: colourOwner) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(name)
     }
@@ -184,7 +198,7 @@ struct ChannelCard: View {
                 .foregroundStyle(.secondary)
                 .fixedSize()
             GammaSlider(gamma: s.gamma, label: l10n.format("%@ gamma", name),
-                        onChange: { throttle.submit(ChannelEdit(document: document, channel: channel, gamma: $0)) },
+                        onChange: { throttle.submit(ChannelEdit(document: document, series: document.selectedSeries, channel: channel, gamma: $0)) },
                         onEnd: { throttle.end() })
             GammaField(value: s.gamma, label: l10n.format("%@ gamma", name)) {
                 try? document.setChannel(channel, gamma: $0)
@@ -228,9 +242,10 @@ struct ChannelCard: View {
         let c = s.color
         let initial = NSColor(srgbRed: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: 1)
         let document = self.document, channel = self.channel, throttle = self.throttle
-        ColourPanelBridge.shared.open(initial: initial) { colour in
+        let series = document.selectedSeries
+        ColourPanelBridge.shared.open(owner: colourOwner, document: document, initial: initial) { colour in
             guard let rgb = colour.usingColorSpace(.sRGB) else { return }
-            throttle.submit(ChannelEdit(document: document, channel: channel,
+            throttle.submit(ChannelEdit(document: document, series: series, channel: channel,
                                         customColor: SIMD3(Float(rgb.redComponent), Float(rgb.greenComponent),
                                                            Float(rgb.blueComponent))))
         }
@@ -254,6 +269,8 @@ private struct CardBackground: View {
 /// One change of a channel's settings during a drag.
 struct ChannelEdit {
     let document: OpenDocument
+    /// The series the edit was made for; it is dropped if another series is shown by the time it applies.
+    let series: Int
     let channel: Int
     var min: Int? = nil
     var max: Int? = nil
@@ -262,6 +279,7 @@ struct ChannelEdit {
 
     @MainActor
     func apply() {
+        guard document.selectedSeries == series else { return }
         try? document.setChannel(channel, customColor: customColor, min: min, max: max, gamma: gamma)
     }
 }
@@ -581,12 +599,16 @@ struct GammaField: View {
 
 // MARK: - Clipboard and colour panel
 
-/// Copy Settings / Paste Settings: the channel's settings as JSON on the general pasteboard (as text too,
-/// so they can be read or pasted elsewhere).
+/// Copy Settings / Paste Settings: the channel's settings as JSON under a private pasteboard type (also as
+/// text, so they can be read elsewhere). Paste accepts only the private type. Whether Paste is enabled is
+/// decided from the pasteboard's types alone and cached per `changeCount`, so building a menu never reads or
+/// decodes pasteboard data; decoding happens only when Paste is chosen.
+@MainActor
 enum ChannelClipboard {
     static let type = NSPasteboard.PasteboardType("app.odak.channel-settings")
+    private static var checkedChangeCount = -1
+    private static var available = false
 
-    @MainActor
     static func copy(_ settings: ChannelSettings) {
         guard let data = try? JSONEncoder().encode(settings) else { return }
         let pasteboard = NSPasteboard.general
@@ -595,33 +617,63 @@ enum ChannelClipboard {
         pasteboard.setString(String(decoding: data, as: UTF8.self), forType: .string)
     }
 
-    @MainActor
     static func paste() -> ChannelSettings? {
-        let pasteboard = NSPasteboard.general
-        let data = pasteboard.data(forType: type) ?? pasteboard.string(forType: .string).map { Data($0.utf8) }
-        return data.flatMap { try? JSONDecoder().decode(ChannelSettings.self, from: $0) }
+        guard let data = NSPasteboard.general.data(forType: type) else { return nil }
+        return try? JSONDecoder().decode(ChannelSettings.self, from: data)
     }
 
-    @MainActor
-    static var hasSettings: Bool { paste() != nil }
+    static var hasSettings: Bool {
+        let pasteboard = NSPasteboard.general
+        if pasteboard.changeCount != checkedChangeCount {
+            checkedChangeCount = pasteboard.changeCount
+            available = pasteboard.availableType(from: [type]) != nil
+        }
+        return available
+    }
 }
 
-/// Routes the shared colour panel to the card that opened it ("Custom…").
+/// Routes the shared colour panel to the card that opened it ("Custom…"). The route is dropped when that
+/// card disappears or its document closes, so a later colour change can never reach a stale card.
 @MainActor
 final class ColourPanelBridge: NSObject {
     static let shared = ColourPanelBridge()
     private var onChange: ((NSColor) -> Void)?
+    private var owner: UUID?
+    private var document: ObjectIdentifier?
 
-    func open(initial: NSColor, onChange: @escaping (NSColor) -> Void) {
+    func open(owner: UUID, document: OpenDocument, initial: NSColor, onChange: @escaping (NSColor) -> Void) {
         self.onChange = nil
         let panel = NSColorPanel.shared
         panel.showsAlpha = false
         panel.isContinuous = true
         panel.color = initial
         self.onChange = onChange
+        self.owner = owner
+        self.document = ObjectIdentifier(document)
         panel.setTarget(self)
         panel.setAction(#selector(colourChanged(_:)))
         panel.makeKeyAndOrderFront(nil)
+    }
+
+    /// The card `owner` went away.
+    func release(owner: UUID) {
+        if self.owner == owner { detach() }
+    }
+
+    /// `document` closed.
+    func release(document: OpenDocument) {
+        if self.document == ObjectIdentifier(document) { detach() }
+    }
+
+    var isRouted: Bool { onChange != nil }
+
+    private func detach() {
+        onChange = nil
+        owner = nil
+        document = nil
+        let panel = NSColorPanel.shared
+        panel.setTarget(nil)
+        panel.setAction(nil)
     }
 
     @objc private func colourChanged(_ sender: NSColorPanel) {

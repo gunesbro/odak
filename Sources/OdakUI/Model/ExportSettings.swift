@@ -44,6 +44,12 @@ public struct DestinationMenuModel: Equatable, Sendable {
         if recent.count > Self.recentLimit { recent.removeLast(recent.count - Self.recentLimit) }
     }
 
+    /// Drops a folder from the recents (it no longer exists).
+    public mutating func remove(_ path: String) {
+        let normalized = Self.normalize(path)
+        recent.removeAll { Self.normalize($0) == normalized }
+    }
+
     /// The entries in menu order; `selection` is checked.
     public func items(selection: ExportDestination) -> [Item] {
         var items: [Item] = [

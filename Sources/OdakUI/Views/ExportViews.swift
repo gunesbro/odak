@@ -49,7 +49,9 @@ struct DestinationPicker: View {
         switch destination {
         case .desktop: return l10n["Desktop"]
         case .sameFolder: return l10n["Same folder as the .lif"]
-        case .folder(let path): return FileManager.default.displayName(atPath: path)
+        // The folder's own name, without touching the file system (a recent folder may be on a slow or
+        // unmounted volume).
+        case .folder(let path): return URL(fileURLWithPath: path).lastPathComponent
         }
     }
 
@@ -286,7 +288,8 @@ public struct ExportSheet: View {
             prefs = exporter.store.preferences
             destination = exporter.store.destination
             exporter.failure = nil
-            if document.projection == .max, prefs.kind == .raw { prefs.kind = .rendered }
+            // A blocked choice (raw data of a projection, no visible channel) stays as it was, so the sheet
+            // shows why ⌘E could not run it.
         }
     }
 
@@ -435,7 +438,7 @@ public struct ExportSheet: View {
                                      separate: prefs.separateChannels,
                                      mode: NamingTemplate.mode(maxProjection: document.projection == .max,
                                                                z: document.z, depth: series.depth),
-                                     date: Date())
+                                     date: Date(), fileExtension: prefs.fileExtension)
     }
 
     private func row<Content: View>(_ label: String, @ViewBuilder _ content: () -> Content) -> some View {

@@ -25,6 +25,12 @@ public enum UserFacingError: Equatable, Sendable {
     case cannotWriteFolder
     /// The export ran out of disk space.
     case diskFull
+    /// Export refused: every channel is hidden.
+    case noVisibleChannels
+    /// Export refused: raw data of a max projection.
+    case rawNeedsSlice
+    /// Export refused: another export of this window is still running.
+    case exportRunning
     case unknown
 
     /// Classifies any error the viewer can meet.
@@ -91,6 +97,9 @@ public enum UserFacingError: Equatable, Sendable {
                                String(width), String(height), String(CanvasModel.maxPlaneSide))
         case .cannotWriteFolder: return l10n["Odak can’t save to this folder. Choose another destination."]
         case .diskFull: return l10n["There isn’t enough free space to save the export."]
+        case .noVisibleChannels: return l10n["Turn on at least one channel to export."]
+        case .rawNeedsSlice: return l10n["Raw data is exported per slice. Switch to Slice to export it."]
+        case .exportRunning: return l10n["An export is already running."]
         case .unknown: return l10n["Something went wrong while reading this file."]
         }
     }

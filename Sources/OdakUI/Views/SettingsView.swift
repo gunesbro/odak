@@ -141,16 +141,16 @@ struct AgentsSettings: View {
             .disabled(!enabled)
             LabeledContent(l10n["Endpoint"]) {
                 HStack(spacing: 8) {
-                    Text(verbatim: AppSettings.endpoint(port: port))
+                    Text(verbatim: AppSettings.endpoint(port: AppSettings.mcpPort(port)))
                         .font(.system(size: 12).monospaced())
                         .textSelection(.enabled)
-                    CopyButton(text: AppSettings.endpoint(port: port))
+                    CopyButton(text: AppSettings.endpoint(port: AppSettings.mcpPort(port)))
                 }
             }
             Divider().padding(.vertical, 6)
             VStack(alignment: .leading, spacing: 8) {
                 Text(l10n["CONNECT A CLIENT"]).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                ForEach(AppSettings.snippets(port: port)) { snippet in
+                ForEach(AppSettings.snippets(port: AppSettings.mcpPort(port))) { snippet in
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text(verbatim: snippet.client).font(.system(size: 12, weight: .semibold))

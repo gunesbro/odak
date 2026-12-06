@@ -122,7 +122,10 @@ public final class WindowModel: ObservableObject {
         let doc = document
         document = nil
         phase = .empty
-        if let doc { await viewer.close(doc.id) }
+        if let doc {
+            ColourPanelBridge.shared.release(document: doc)
+            await viewer.close(doc.id)
+        }
     }
 
     /// Clears a failed open so the empty state shows again.
@@ -290,7 +293,12 @@ public final class WindowModel: ObservableObject {
 
     /// File ▸ Export Again (⌘E): the last export's choices, applied to the current view.
     public func exportAgain(l10n: L10n) {
-        guard let preferences = exporter.store.lastPreferences else {
+        guard let doc = document, let preferences = exporter.store.lastPreferences else {
+            showExportSheet = true
+            return
+        }
+        // Blocked (all channels hidden, raw data of a projection): open the sheet, which shows why.
+        if ExportController.blocker(doc, preferences) != nil {
             showExportSheet = true
             return
         }
@@ -306,7 +314,10 @@ public final class WindowModel: ObservableObject {
     /// "Exported 3 files", "Exported 1 file · 1 skipped", "Skipped 2 files that already exist".
     nonisolated static func exportMessage(_ outcome: ExportOutcome, l10n: L10n) -> String {
         let n = outcome.written.count
-        if n == 0 { return l10n.format("Skipped %lld files that already exist", outcome.skipped) }
+        if n == 0 {
+            return outcome.skipped == 1 ? l10n["Skipped 1 file that already exists"]
+                                        : l10n.format("Skipped %lld files that already exist", outcome.skipped)
+        }
         var text = n == 1 ? l10n["Exported 1 file"] : l10n.format("Exported %lld files", n)
         if outcome.skipped > 0 { text += " · " + l10n.format("%lld skipped", outcome.skipped) }
         return text

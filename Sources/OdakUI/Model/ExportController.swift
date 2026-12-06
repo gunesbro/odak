@@ -14,8 +14,11 @@ public struct ExportOutcome: Equatable, Sendable {
 /// Moves freshly exported files from a staging folder to their final names, applying the conflict policy.
 /// File IO only; runs off the main actor. Tested without a GPU.
 enum ExportPlacement {
-    /// `produced[i]` goes to `folder/names[i].ext`, resolved with `policy` (Replace removes the old file
-    /// first; Skip leaves it and drops the new one).
+    /// Longest file name (with extension) most file systems accept, in UTF-8 bytes.
+    static let maxNameBytes = 255
+
+    /// `produced[i]` goes to `folder/names[i].ext`, resolved with `policy`. Replace swaps the file in with
+    /// `replaceItemAt`, so the old file survives a failed replacement; Skip leaves it and drops the new one.
     static func place(_ produced: [URL], names: [String], fileExtension ext: String, in folder: URL,
                       policy: ConflictPolicy, fileManager: FileManager = .default) throws -> ExportOutcome {
         var outcome = ExportOutcome(written: [], skipped: 0)
@@ -27,32 +30,67 @@ enum ExportPlacement {
                 try? fileManager.removeItem(at: source)
                 continue
             }
-            if fileManager.fileExists(atPath: target.path) { try fileManager.removeItem(at: target) }
-            try fileManager.moveItem(at: source, to: target)
-            outcome.written.append(target)
+            if fileManager.fileExists(atPath: target.path) {
+                let result = try fileManager.replaceItemAt(target, withItemAt: source)
+                outcome.written.append(result ?? target)
+            } else {
+                try fileManager.moveItem(at: source, to: target)
+                outcome.written.append(target)
+            }
         }
         return outcome
     }
 
-    /// The final names (without extension), one per output file in the order `OpenDocument.export` returns
-    /// them: one composite file, or one per visible channel.
-    static func names(template: NamingTemplate, series: String, channels: [String], separate: Bool,
-                      mode: String, date: Date) -> [String] {
-        if separate {
-            var used = Set<String>()
-            return channels.map { channel in
-                var name = template.expand(series: series, channel: channel, mode: mode, date: date)
-                // A template without {channel} would give every channel the same name: add it.
-                if used.contains(name) {
-                    name = template.expand(series: series, channel: nil, mode: mode, date: date) + "_" + channel
-                }
-                used.insert(name)
-                return name
-            }
+    /// True when every target exists (Skip then has nothing to do).
+    static func allExist(_ names: [String], fileExtension ext: String, in folder: URL,
+                         fileManager: FileManager = .default) -> Bool {
+        names.allSatisfy {
+            fileManager.fileExists(atPath: folder.appendingPathComponent($0).appendingPathExtension(ext).path)
         }
-        return [template.expand(series: series, channel: nil, mode: mode, date: date)]
+    }
+
+    /// The final names (without extension), one per output file in the order `OpenDocument.export` returns
+    /// them: one composite file, or one per visible channel. For separate channels a template without
+    /// `{channel}` gets "_<channel>" appended to every name. Each name plus "." and `ext` fits in 255 UTF-8
+    /// bytes: the series part is shortened first, the rest is kept.
+    static func names(template: NamingTemplate, series: String, channels: [String], separate: Bool,
+                      mode: String, date: Date, fileExtension ext: String) -> [String] {
+        let limit = maxNameBytes - 1 - ext.utf8.count
+        let hasChannelToken = template.pattern.contains("{channel}")
+        func build(_ series: String, _ channel: String?) -> String {
+            if let channel, !hasChannelToken {
+                return template.expand(series: series, channel: nil, mode: mode, date: date) + "_"
+                    + NamingTemplate.sanitize(channel)
+            }
+            return template.expand(series: series, channel: channel, mode: mode, date: date)
+        }
+        func fitted(_ channel: String?) -> String {
+            var s = series
+            var name = build(s, channel)
+            while name.utf8.count > limit, !s.isEmpty {
+                s.removeLast()
+                name = build(s, channel)
+            }
+            while name.utf8.count > limit { name.removeLast() }   // an overlong literal pattern
+            return name
+        }
+        guard separate else { return [fitted(nil)] }
+        var used = Set<String>()
+        return channels.enumerated().map { i, channel in
+            var name = fitted(channel)
+            if used.contains(name) {
+                var numbered = name + "_\(i + 1)"
+                while numbered.utf8.count > limit { numbered.removeFirst() }
+                name = numbered
+            }
+            used.insert(name)
+            return name
+        }
     }
 }
+
+/// Thrown when the destination folder does not exist any more.
+private struct ExportFolderMissing: Error {}
 
 /// Runs exports for one window and remembers the last choices for ⌘E. The sheet and the inspector's Export
 /// tab observe it (only `isExporting` and `failure` change, and only around an export).
@@ -62,7 +100,6 @@ public final class ExportController: ObservableObject {
     @Published public var failure: UserFacingError?
 
     public let store: ExportSettingsStore
-    private var running: Task<ExportOutcome?, Never>?
 
     public init(store: ExportSettingsStore = ExportSettingsStore()) {
         self.store = store
@@ -71,61 +108,89 @@ public final class ExportController: ObservableObject {
     /// True once something was exported (⌘E has settings to repeat).
     public var canExportAgain: Bool { store.lastPreferences != nil }
 
-    /// Why `document` cannot be exported with `preferences` right now, worded for people; nil when it can.
-    public static func blocker(_ document: OpenDocument, _ preferences: ExportPreferences, l10n: L10n) -> String? {
-        if !document.currentSettings.contains(where: \.visible) {
-            return l10n["Turn on at least one channel to export."]
-        }
-        if preferences.kind == .raw, document.projection == .max {
-            return l10n["Raw data is exported per slice. Switch to Slice to export it."]
-        }
+    /// Why a view cannot be exported with `preferences`; nil when it can.
+    public nonisolated static func blocker(visibleChannels: Int, maxProjection: Bool,
+                                           _ preferences: ExportPreferences) -> UserFacingError? {
+        if visibleChannels == 0 { return .noVisibleChannels }
+        if preferences.kind == .raw, maxProjection { return .rawNeedsSlice }
         return nil
     }
 
+    public static func blocker(_ document: OpenDocument, _ preferences: ExportPreferences) -> UserFacingError? {
+        blocker(visibleChannels: document.currentSettings.filter(\.visible).count,
+                maxProjection: document.projection == .max, preferences)
+    }
+
+    /// The blocker worded for people.
+    public static func blocker(_ document: OpenDocument, _ preferences: ExportPreferences, l10n: L10n) -> String? {
+        blocker(document, preferences)?.message(l10n)
+    }
+
     /// Exports the current view of `document`; remembers `preferences` and `destination` on success.
-    /// Returns nil on failure (`failure` says why) or when cancelled.
+    /// Returns nil when refused (blocked, or another export running), on failure (`failure` says why) or when
+    /// cancelled. The view is frozen synchronously at the call, and the file names come from that snapshot.
     @discardableResult
     public func export(_ document: OpenDocument, preferences: ExportPreferences,
                        destination: ExportDestination, date: Date = Date()) async -> ExportOutcome? {
-        guard !isExporting else { return nil }
+        guard !isExporting else {
+            failure = .exportRunning
+            return nil
+        }
+        // Everything the export needs, taken before the first suspension.
+        let snapshot = document.exportSnapshot()
+        let visible = snapshot.visibleChannels
+        if let blocked = Self.blocker(visibleChannels: visible.count, maxProjection: snapshot.projection == .max,
+                                      preferences) {
+            failure = blocked
+            return nil
+        }
         isExporting = true
         failure = nil
         defer { isExporting = false }
 
-        let info = document.seriesInfo
         let folder = destination.folderURL(lifURL: document.file.url)
-        let visible = document.currentSettings.indices.filter { document.currentSettings[$0].visible }
-        let names = ExportPlacement.names(
-            template: preferences.template, series: info.name,
-            channels: visible.map { ViewerFormat.fileChannelName($0) },
-            separate: preferences.separateChannels, mode: NamingTemplate.mode(
-                maxProjection: document.projection == .max, z: document.z, depth: info.depth),
-            date: date)
         let ext = preferences.fileExtension
+        let names = ExportPlacement.names(
+            template: preferences.template, series: snapshot.seriesName,
+            channels: visible.map { ViewerFormat.fileChannelName($0) },
+            separate: preferences.separateChannels,
+            mode: NamingTemplate.mode(maxProjection: snapshot.projection == .max, z: snapshot.z, depth: snapshot.depth),
+            date: date, fileExtension: ext)
         let policy = preferences.conflict
-        let fm = FileManager.default
-
-        // Skip with every target present: nothing to do, and no GPU work.
-        if policy == .skip,
-           names.allSatisfy({ fm.fileExists(atPath: folder.appendingPathComponent($0).appendingPathExtension(ext).path) }) {
-            remember(preferences, destination)
-            return ExportOutcome(written: [], skipped: names.count)
-        }
+        let options = preferences.options
 
         do {
-            // Stage in a hidden folder next to the targets (same volume, so the final move is a rename and a
-            // half-written file never carries a real name).
-            let staging = folder.appendingPathComponent(".odak-export-\(UUID().uuidString)", isDirectory: true)
-            try await Self.detached { try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true) }
+            // Checks and staging off the main actor (a network volume can stall). A missing folder is not
+            // re-created: the destination was moved or deleted. Staging sits next to the targets (same volume,
+            // so placing is a rename and a half-written file never carries a real name).
+            let staging = try await Self.detached { () throws -> URL? in
+                let fm = FileManager.default
+                var isDirectory: ObjCBool = false
+                guard fm.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+                    throw ExportFolderMissing()
+                }
+                if policy == .skip, ExportPlacement.allExist(names, fileExtension: ext, in: folder) { return nil }
+                let staging = folder.appendingPathComponent(".odak-export-\(UUID().uuidString)", isDirectory: true)
+                try fm.createDirectory(at: staging, withIntermediateDirectories: false)
+                return staging
+            }
+            guard let staging else {
+                remember(preferences, destination)
+                return ExportOutcome(written: [], skipped: names.count)
+            }
             defer { Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: staging) } }
             let base = staging.appendingPathComponent("export").appendingPathExtension(ext)
-            let produced = try await document.export(to: base, options: preferences.options)
+            let produced = try await document.export(snapshot, to: base, options: options)
             let outcome = try await Self.detached {
                 try ExportPlacement.place(produced, names: names, fileExtension: ext, in: folder, policy: policy)
             }
             remember(preferences, destination)
             return outcome
         } catch is CancellationError {
+            return nil
+        } catch is ExportFolderMissing {
+            failure = .cannotWriteFolder
+            forget(destination)
             return nil
         } catch {
             Logger.ui.error("Export failed: \(String(describing: error), privacy: .public)")
@@ -142,6 +207,15 @@ public final class ExportController: ObservableObject {
             menu.note(path)
             store.menu = menu
         }
+    }
+
+    /// A chosen folder that no longer exists leaves the recents and stops being the remembered destination.
+    private func forget(_ destination: ExportDestination) {
+        guard case .folder(let path) = destination else { return }
+        var menu = store.menu
+        menu.remove(path)
+        store.menu = menu
+        if store.destination == destination { store.destination = .desktop }
     }
 
     private static func detached<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {

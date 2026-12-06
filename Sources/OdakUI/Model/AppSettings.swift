@@ -53,6 +53,10 @@ public enum AppSettings {
     /// "http://127.0.0.1:7421/mcp".
     public static func endpoint(port: Int) -> String { "http://127.0.0.1:\(port)/mcp" }
 
+    /// The stored MCP port if valid, else the default. TODO(Task 12): the server must read the port through
+    /// this, never the raw value.
+    public static func mcpPort(_ stored: Int) -> Int { isValidPort(stored) ? stored : defaultMCPPort }
+
     /// Valid listening ports for the MCP server (unprivileged).
     public static func isValidPort(_ port: Int) -> Bool { (1024...65535).contains(port) }
 

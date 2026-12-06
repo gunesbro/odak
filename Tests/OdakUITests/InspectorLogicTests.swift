@@ -1,4 +1,5 @@
 import XCTest
+import AppKit
 import LIFKit
 import LIFRender
 import OdakCore
@@ -195,11 +196,15 @@ final class InspectorLogicTests: XCTestCase {
     func testExportNamesAndPlacementFollowTemplateAndPolicy() throws {
         let date = Date(timeIntervalSince1970: 1_796_000_000)
         let names = ExportPlacement.names(template: NamingTemplate(pattern: "{series}_{mode}"), series: "rfp gfp lc3",
-                                          channels: ["Ch1", "Ch3"], separate: true, mode: "MIP", date: date)
-        XCTAssertEqual(names, ["rfp gfp lc3_MIP", "rfp gfp lc3_MIP_Ch3"], "without {channel} names stay unique")
+                                          channels: ["Ch1", "Ch3"], separate: true, mode: "MIP", date: date,
+                                          fileExtension: "jpg")
+        XCTAssertEqual(names, ["rfp gfp lc3_MIP_Ch1", "rfp gfp lc3_MIP_Ch3"], "without {channel}, every file gets it")
         XCTAssertEqual(ExportPlacement.names(template: NamingTemplate(pattern: "{series}_{channel}"), series: "s",
-                                             channels: ["Ch1", "Ch2"], separate: true, mode: "", date: date),
+                                             channels: ["Ch1", "Ch2"], separate: true, mode: "", date: date,
+                                             fileExtension: "jpg"),
                        ["s_Ch1", "s_Ch2"])
+        XCTAssertEqual(ExportPlacement.names(template: NamingTemplate(), series: "s", channels: ["Ch1"], separate: false,
+                                             mode: "z3", date: date, fileExtension: "jpg"), ["s_z3"])
 
         let staging = dir.appendingPathComponent("stage")
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
@@ -231,6 +236,10 @@ final class InspectorLogicTests: XCTestCase {
                        "Exported 3 files · 1 skipped")
         XCTAssertEqual(WindowModel.exportMessage(ExportOutcome(written: [], skipped: 2), l10n: en),
                        "Skipped 2 files that already exist")
+        XCTAssertEqual(WindowModel.exportMessage(ExportOutcome(written: [], skipped: 1), l10n: en),
+                       "Skipped 1 file that already exists")
+        XCTAssertEqual(WindowModel.exportMessage(ExportOutcome(written: [], skipped: 1), l10n: tr),
+                       "Zaten var olan 1 dosya atlandı")
         XCTAssertEqual(WindowModel.exportMessage(ExportOutcome(written: [u, u], skipped: 0), l10n: tr),
                        "2 dosya dışa aktarıldı")
     }
@@ -277,8 +286,12 @@ final class InspectorLogicTests: XCTestCase {
         XCTAssertEqual(value(2, "Date"), InfoModel.missing)
         XCTAssertEqual(value(3, "Series"), "29 · this is 1 of 29")
         XCTAssertEqual(InfoModel.groups(richSeries(), file: facts, l10n: L10n(code: "tr"))[0].rows[4].value, "0,142 µm")
-        XCTAssertNil(InfoModel.immersion("HC PL APO 20x/0.75 CS2"))
-        XCTAssertEqual(InfoModel.immersion("HC PL APO 63x/1.20 W CORR"), "Water")
+        XCTAssertNil(InfoModel.immersion(objectiveName: "HC PL APO 20x/0.75 CS2"))
+        XCTAssertEqual(InfoModel.immersion(objectiveName: "HC PL APO 63x/1.20 W CORR"), "Water")
+        // The explicit attribute wins over the name; unknown media are shown as written.
+        XCTAssertEqual(InfoModel.immersion(LIFMetadata(objective: "HC PL APO 63x/1.20 W CORR", immersion: "OIL")), "Oil")
+        XCTAssertEqual(InfoModel.immersion(LIFMetadata(immersion: "Silicone")), "Silicone")
+        XCTAssertEqual(InfoModel.immersion(LIFMetadata(objective: "x 40x/1.30 OIL")), "Oil")
     }
 
     func testInfoJSONIsValidAndHasObjectiveAndPixelSize() throws {
@@ -307,5 +320,150 @@ final class InspectorLogicTests: XCTestCase {
         XCTAssertFalse(AppSettings.isValidPort(80))
         XCTAssertFalse(AppSettings.isValidPort(70000))
         XCTAssertEqual(AppSettings.defaultGPUBudgetMB, 512)
+        XCTAssertEqual(AppSettings.mcpPort(80), 7421, "an invalid stored port reads as the default")
+        XCTAssertEqual(AppSettings.mcpPort(8123), 8123)
+    }
+
+    // MARK: Fix round 1
+
+    func testFileNamesFitIn255Bytes() {
+        let date = Date(timeIntervalSince1970: 1_796_000_000)
+        let long = String(repeating: "ğ", count: 300)    // 2 bytes each in UTF-8
+        let names = ExportPlacement.names(template: NamingTemplate(pattern: "{series}_{mode}"), series: long,
+                                          channels: ["Ch1", "Ch2"], separate: true, mode: "z03", date: date,
+                                          fileExtension: "tif")
+        for name in names {
+            XCTAssertLessThanOrEqual((name + ".tif").utf8.count, 255)
+            XCTAssertTrue(name.hasPrefix("ğğğ"), "the series is shortened")
+        }
+        XCTAssertTrue(names[0].hasSuffix("_z03_Ch1"), "the suffix is kept")
+        XCTAssertTrue(names[1].hasSuffix("_z03_Ch2"))
+        XCTAssertNotEqual(names[0], names[1])
+        let literal = NamingTemplate(pattern: String(repeating: "x", count: 400))
+        let one = ExportPlacement.names(template: literal, series: "s", channels: [], separate: false, mode: "",
+                                        date: date, fileExtension: "jpg")
+        XCTAssertEqual((one[0] + ".jpg").utf8.count, 255)
+    }
+
+    @MainActor
+    private func openDocument(depth: Int = 5) async throws -> OpenDocument {
+        let url = dir.appendingPathComponent("doc-\(UUID().uuidString).lif")
+        try SyntheticLIFFile.write([SyntheticLIFFile.Series(name: "A", width: 16, height: 12, channels: 2, depth: depth)],
+                                   to: url)
+        return try await ViewerState(renderService: RenderService()).open(url: url)
+    }
+
+    @MainActor
+    func testBlockedExportsAreRefusedBeforeAnyFileWork() async throws {
+        let suite = "odak-9b-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = ExportController(store: ExportSettingsStore(defaults: defaults))
+        let doc = try await openDocument()
+        let out = dir.appendingPathComponent("out")
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+
+        var raw = ExportPreferences()
+        raw.kind = .raw
+        doc.setProjection(.max)
+        let refused = await controller.export(doc, preferences: raw, destination: .folder(out.path))
+        XCTAssertNil(refused)
+        XCTAssertEqual(controller.failure, .rawNeedsSlice)
+        doc.setProjection(.none)
+        try doc.setChannel(0, visible: false)
+        try doc.setChannel(1, visible: false)
+        let hidden = await controller.export(doc, preferences: ExportPreferences(), destination: .folder(out.path))
+        XCTAssertNil(hidden)
+        XCTAssertEqual(controller.failure, .noVisibleChannels)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: out.path), [], "no staging folder")
+        XCTAssertNil(controller.store.lastPreferences, "nothing remembered")
+    }
+
+    @MainActor
+    func testRawExportNamesComeFromTheSnapshotAndAMissingFolderIsNotRecreated() async throws {
+        let suite = "odak-9b-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ExportSettingsStore(defaults: defaults)
+        let controller = ExportController(store: store)
+        let doc = try await openDocument()
+        let out = dir.appendingPathComponent("raw")
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        var raw = ExportPreferences()
+        raw.kind = .raw
+        raw.separateChannels = true
+        let task = Task { await controller.export(doc, preferences: raw, destination: .folder(out.path)) }
+        await Task.yield()   // the export starts and freezes the view (z = 2) before its first suspension
+        try doc.setZ(4)   // changes after the call must not leak into the names or the content
+        let outcome = try XCTUnwrap(await task.value)
+        XCTAssertEqual(outcome.written.map(\.lastPathComponent).sorted(), ["A_z3_Ch1.tif", "A_z3_Ch2.tif"])
+        XCTAssertEqual(store.menu.recent, [DestinationMenuModel.normalize(out.path)])
+
+        let gone = dir.appendingPathComponent("gone")
+        var menu = store.menu
+        menu.note(gone.path)
+        store.menu = menu
+        store.destination = .folder(gone.path)
+        let failed = await controller.export(doc, preferences: raw, destination: .folder(gone.path))
+        XCTAssertNil(failed)
+        XCTAssertEqual(controller.failure, .cannotWriteFolder)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: gone.path), "not re-created")
+        XCTAssertFalse(store.menu.recent.contains(DestinationMenuModel.normalize(gone.path)), "dropped from recents")
+        XCTAssertEqual(store.destination, .desktop)
+    }
+
+    func testMaxProjectionHistogramIsTheHistogramOfThePerPixelMaximum() throws {
+        let url = dir.appendingPathComponent("mip.lif")
+        try SyntheticLIFFile.write([SyntheticLIFFile.Series(name: "M", width: 20, height: 10, channels: 2, depth: 4)],
+                                   to: url)
+        let file = try LIFFile(url: url)
+        for c in 0..<2 {
+            var expected = [Int](repeating: 0, count: 256)
+            for y in 0..<10 {
+                for x in 0..<20 {
+                    let v = (0..<4).map { SyntheticLIFFile.value(c: c, z: $0, x: x, y: y, bits: 8) }.max()!
+                    expected[v] += 1
+                }
+            }
+            XCTAssertEqual(try HistogramStore.maxProjectionHistogram(file, series: 0, channel: c), expected)
+        }
+    }
+
+    @MainActor
+    func testHistogramStoreProjectionAndFailures() async throws {
+        let url = dir.appendingPathComponent("hist.lif")
+        try SyntheticLIFFile.write([
+            SyntheticLIFFile.Series(name: "M", width: 20, height: 10, channels: 2, depth: 4),
+            SyntheticLIFFile.Series(name: "broken", width: 8, height: 8, channels: 1, depth: 1, missingBlock: true),
+        ], to: url)
+        let file = try LIFFile(url: url)
+        let store = HistogramStore()
+        await store.load(file: file, plane: HistogramStore.Plane(series: 0, z: 1, projected: true))
+        XCTAssertFalse(store.isComputingProjection)
+        let mip = try HistogramStore.maxProjectionHistogram(file, series: 0, channel: 0)
+        XCTAssertEqual(store.bins[0], mip, "the projected image's histogram is shown")
+        XCTAssertEqual(store.cached(.init(series: 0, channel: 0, z: HistogramStore.projectionZ)), mip)
+        XCTAssertNotEqual(store.bins[0], try file.histogram(series: 0, channel: 0, z: 1))
+
+        await store.load(file: file, plane: HistogramStore.Plane(series: 1, z: 0))
+        XCTAssertEqual(store.bins[0], [], "a failed histogram shows empty")
+        XCTAssertNil(store.cached(.init(series: 1, channel: 0, z: 0)), "and is not cached")
+    }
+
+    @MainActor
+    func testColourPanelRouteIsDroppedWithItsCardOrDocument() async throws {
+        let doc = try await openDocument(depth: 1)
+        let bridge = ColourPanelBridge.shared
+        let owner = UUID()
+        bridge.open(owner: owner, document: doc, initial: .red) { _ in }
+        XCTAssertTrue(bridge.isRouted)
+        bridge.release(owner: UUID())
+        XCTAssertTrue(bridge.isRouted, "another card leaving changes nothing")
+        bridge.release(owner: owner)
+        XCTAssertFalse(bridge.isRouted)
+        bridge.open(owner: owner, document: doc, initial: .red) { _ in }
+        bridge.release(document: doc)
+        XCTAssertFalse(bridge.isRouted)
+        NSColorPanel.shared.orderOut(nil)
     }
 }
