@@ -26,6 +26,7 @@
 - Rendered per-channel export defaults to greyscale with a "tinted with LUT" option. Raw TIFF export: native bit depth, no contrast, no scale bar, pixel size in TIFF resolution tags + ImageJ description.
 - Performance targets: open 2 GB file < 1 s; Z slider 60 fps at 1024² × 3 ch.
 - UI strings via String Catalog `Localizable.xcstrings`, English default + Turkish; Settings ▸ Language picker (System / English / Türkçe). MCP names and error messages stay English.
+- Performance & resource discipline (owner request): no work on the main thread that can block > 16 ms — file parsing, histogram, projection, export and MCP handling run on background executors (`Task.detached` / actors) and publish results to `MainActor`; GPU memory bounded (per-chunk uploads, LRU texture caches with a byte cost cap, default 512 MB); CPU caches sized by cost not count; no busy polling, no timers faster than needed; release builds `-O` with whole-module optimisation and `-Osize` evaluated for the app target; no third-party dependencies (binary size); app bundle target < 15 MB; Task 13 measures with Instruments (Time Profiler, Allocations) and records idle CPU ≈ 0 %, RSS after opening a 2 GB file < 400 MB, Z scrub ≥ 55 fps.
 - Commit after every task; conventional commit messages.
 
 ## Review Focus
@@ -544,6 +545,6 @@ README.md
 
 ---
 
-### Task 16: `.lof` reader extension (blocked on a sample file from the owner)
+### Task 16: `.lof` reader extension — DEFERRED to v1.1 (owner has no sample file; 2026-12-06)
 
 - `LIFFile.init(url:)` accepts `.lof`: detect by extension or magic; a `.lof` is one memory block + XML describing a single image. Reuse `LIFContainer`/`LIFXMLParser`; add `LIFFileTests.testOpensLOF` against a synthetic `.lof` built to match the sample's layout (document the layout in `docs/formats/lof.md` after inspecting the sample with a hex dump). Register the UTI in `Info.plist` (Task 13). If no sample arrives before Task 13, ship v1 without it and leave this task open.
