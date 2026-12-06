@@ -322,6 +322,32 @@ BatchDone, EmptyState, Loading, ClippingSolo, InfoTab, ErrorStates, MenuBar,
 Settings (Agents), SettingsGeneral, Palette). Batch progress UI: toolbar
 progress ring + popover (Safari-downloads pattern), never a modal.
 
+
+### Implementation deviations ruled by the owner (2026-12-07)
+
+Accepted as built: no laser line on channel cards (no laser→channel mapping in
+the file); channel names "Ch1…" (no dye names in the file; renaming is v1.1);
+no export size estimate; gamma detent at the true 1.0 position; ↑/↓ steps in
+numeric fields (←/→ move the caret); no ⇧⌘O on Choose…; destination-menu
+snapshot drawn as a list; "Remember display settings" off = neither read nor
+write, fixed per document for its lifetime; Composite off shows the first
+visible channel alone; Export Max Projection… switches the view to MIP first;
+Info tab Date row; ⌘E failures shown as a toast (no prior export → sheet).
+
+Changes requested (Task 9c):
+- "Embed metadata" becomes a real toggle (`ExportOptions.embedMetadata`,
+  default on).
+- Settings gains an **Export** tab: default format, quality, size, channels,
+  scale bar, naming template, conflict policy, default folder.
+- The default export folder is fixed (set in Settings); the export sheet's
+  Destination menu lists it, "Same folder as the .lif", up to 3 recent
+  folders, and Choose…; using a folder adds it to recents but never changes
+  the default.
+- The inspector Export tab (quick presets + destination + More Options…) is
+  kept and drawn on the design canvas for reference.
+
+Binary size target applies to the Apple-silicon (arm64) build, stripped.
+
 ## Left to the builder
 
 - Swift MCP library choice vs hand-written JSON-RPC over HTTP.

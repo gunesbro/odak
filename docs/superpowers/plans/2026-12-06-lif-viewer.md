@@ -574,3 +574,13 @@ README.md
 - [ ] **Step 1: Write failing tests** — `testTemplateExpansionAndSanitising` (`{series}_{channel}` with series "rfp gfp lc3 " and channel "Ch1/DAPI" → "rfp gfp lc3_Ch1-DAPI"), `testConflictAddNumber` (existing a.jpg → a 2.jpg), `testConflictSkipReturnsNil`, `testBatchExportsAllAndReportsFailures` (3 synthetic series, one truncated → 2 done, 1 failed with reason, files exist), `testBatchCancelStopsQueue`, `testBatchRespectsConcurrency` (instrumented counter never > 2), `testApplyCurrentSettingsChannelMismatchFallsBack`.
 - [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** **Step 4: Run** → PASS.
 - [ ] **Step 5: Commit** `feat: export destinations, naming templates and background batch export`.
+
+---
+
+### Task 9c: Owner-requested export refinements (after 9b)
+
+- `LIFRender.ExportOptions.embedMetadata: Bool = true` honoured by `ImageExporter` (rendered and raw; raw keeps the ImageJ calibration description because it is functional, but drops the JSON/EXIF description) + tests.
+- Export sheet "Embed metadata" checkbox enabled and persisted.
+- Settings ▸ Export tab (defaults for format, quality, size, channels, scale bar, embed metadata, naming template, conflict policy, default folder); export sheet initialises from these defaults; last-used sheet options remain separate for ⌘E.
+- Default folder vs recents split: `export.defaultFolder` (Settings only) and `export.recentFolders` (max 3, updated on export); Destination menu: Default folder, Same folder as the .lif, recents, Choose…; tests for the menu model.
+- Snapshots for Settings ▸ Export (en/tr × light/dark).
