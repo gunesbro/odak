@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import OdakCore
 
-/// The Settings window: General and Agents.
+/// The Settings window: General, Agents and Export.
 public struct SettingsView: View {
     let store: ExportSettingsStore
     @Environment(\.l10n) private var l10n
@@ -13,24 +13,24 @@ public struct SettingsView: View {
 
     public var body: some View {
         TabView {
-            GeneralSettings(store: store)
+            GeneralSettings()
                 .tabItem { Label(l10n["General"], systemImage: "gearshape") }
             AgentsSettings()
                 .tabItem { Label(l10n["Agents"], systemImage: "point.3.connected.trianglepath.dotted") }
+            ExportSettingsTab(store: store)
+                .tabItem { Label(l10n["Export (Settings tab)"], systemImage: "square.and.arrow.up") }
         }
         .frame(width: 600)
     }
 }
 
-/// Settings ▸ General (SettingsGeneral board).
+/// Settings ▸ General (SettingsGeneral board). The default export folder moved to Settings ▸ Export.
 struct GeneralSettings: View {
-    let store: ExportSettingsStore
     @AppStorage(AppLanguage.storageKey) private var language: AppLanguage = .system
     @AppStorage(AppSettings.appearanceKey) private var appearance: AppAppearance = .system
     @AppStorage(AppSettings.autoContrastOnOpenKey) private var autoContrastOnOpen = false
     @AppStorage(AppSettings.sidecarEnabledKey) private var sidecarEnabled = true
     @AppStorage(AppSettings.gpuBudgetKey) private var gpuBudgetMB = AppSettings.defaultGPUBudgetMB
-    @State private var destination: ExportDestination = .desktop
     @Environment(\.l10n) private var l10n
 
     var body: some View {
@@ -71,16 +71,11 @@ struct GeneralSettings: View {
                 }
                 .fixedSize()
                 note(l10n["Texture budget on the GPU. More keeps more Z slices ready while you scrub."])
-                LabeledContent(l10n["Default export folder"]) {
-                    DestinationPicker(selection: $destination, lifURL: nil, store: store)
-                }
             }
         }
         .formStyle(.columns)
         .toggleStyle(.checkbox)
         .padding(EdgeInsets(top: 20, leading: 28, bottom: 24, trailing: 28))
-        .onAppear { destination = store.destination }
-        .onChange(of: destination) { _, new in store.destination = new }
         .onChange(of: appearance) { _, new in NSApplication.shared.appearance = new.nsAppearance }
         .onChange(of: sidecarEnabled) { _, new in ViewerState.shared.sidecarEnabled = new }
         .onChange(of: gpuBudgetMB) { _, new in
@@ -103,6 +98,171 @@ struct GeneralSettings: View {
     }
 
     static func languageName(_ code: String) -> String { code == "tr" ? "Türkçe" : "English" }
+}
+
+/// Settings ▸ Export (SettingsExport board): the defaults the export sheet opens with and the inspector
+/// presets build on, and the default folder. Saved as `export.defaults` / `export.defaultFolder`; ⌘E keeps
+/// repeating the last used choices.
+struct ExportSettingsTab: View {
+    let store: ExportSettingsStore
+    @State private var prefs = ExportPreferences()
+    @State private var loaded = false
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        Form {
+            Section {
+                Picker(l10n["Default format"], selection: $prefs.format) {
+                    Text(verbatim: "JPEG").tag(ExportPreferences.Format.jpeg)
+                    Text(verbatim: "PNG").tag(ExportPreferences.Format.png)
+                    Text(verbatim: "TIFF").tag(ExportPreferences.Format.tiff)
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
+                LabeledContent(l10n["JPEG quality"]) {
+                    HStack(spacing: 8) {
+                        Slider(value: $prefs.quality, in: 0.5...1, step: 0.01)
+                            .frame(width: 200)
+                            .accessibilityLabel(l10n["JPEG quality"])
+                        Text(verbatim: String(Int((prefs.quality * 100).rounded())))
+                            .font(.system(size: 12).monospacedDigit()).frame(width: 28, alignment: .leading)
+                    }
+                    .disabled(prefs.format != .jpeg)
+                }
+                Picker(l10n["Size"], selection: $prefs.scale) {
+                    Text(verbatim: "1×").tag(1)
+                    Text(verbatim: "2×").tag(2)
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
+                Picker(l10n["Channels"], selection: $prefs.separateChannels) {
+                    Text(l10n["Composite"]).tag(false)
+                    Text(l10n["Each separately"]).tag(true)
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
+                LabeledContent(l10n["Overlays"]) {
+                    Toggle(l10n["Scale bar"], isOn: $prefs.scaleBar)
+                }
+                LabeledContent(l10n["Metadata"]) {
+                    Toggle(l10n["Embed metadata"], isOn: $prefs.embedMetadata)
+                }
+                note(l10n["objective, pixel size, display settings"])
+            }
+            Divider().padding(.vertical, 4)
+            Section {
+                LabeledContent(l10n["File name template"]) {
+                    TextField(l10n["File name template"], text: $prefs.template.pattern)
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12).monospaced())
+                        .frame(width: 260)
+                }
+                HStack(spacing: 5) {
+                    Text(l10n["Insert"]).font(.system(size: 11)).foregroundStyle(.secondary)
+                    ForEach(NamingTemplate.tokens, id: \.self) { token in
+                        Button { prefs.template.pattern += token } label: {
+                            Text(verbatim: token).font(.system(size: 11).monospaced())
+                        }
+                        .controlSize(.small)
+                        .help(l10n.format("Insert %@", token))
+                    }
+                }
+                HStack(spacing: 6) {
+                    Text(l10n["e.g."]).foregroundStyle(.secondary)
+                    Text(verbatim: Self.example(prefs)).font(.system(size: 11).monospaced())
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                .font(.system(size: 11))
+                .accessibilityElement(children: .combine)
+                Picker(l10n["If file exists"], selection: $prefs.conflict) {
+                    Text(l10n["Add number"]).tag(ConflictPolicy.addNumber)
+                    Text(l10n["Replace"]).tag(ConflictPolicy.replace)
+                    Text(l10n["Skip"]).tag(ConflictPolicy.skip)
+                }
+                .fixedSize()
+            }
+            Divider().padding(.vertical, 4)
+            Section {
+                LabeledContent(l10n["Default folder"]) {
+                    DefaultFolderPicker(store: store)
+                }
+                note(l10n["Recent folders appear in the export sheet; using them never changes this default."])
+            }
+        }
+        .formStyle(.columns)
+        .toggleStyle(.checkbox)
+        .padding(EdgeInsets(top: 20, leading: 28, bottom: 24, trailing: 28))
+        .onAppear {
+            guard !loaded else { return }
+            loaded = true
+            var stored = store.defaultPreferences
+            stored.kind = .rendered   // the defaults are always a rendered image; Raw is chosen per export
+            prefs = stored
+        }
+        .onChange(of: prefs) { _, new in
+            guard loaded else { return }
+            store.defaultPreferences = new
+        }
+    }
+
+    /// The live preview of the template for a sample series in max projection: "rfp gfp lc3_MIP.jpg".
+    nonisolated static func example(_ prefs: ExportPreferences, date: Date = Date()) -> String {
+        let names = ExportPlacement.names(template: prefs.template, series: "rfp gfp lc3",
+                                          channels: ["Ch1", "Ch2", "Ch3"], separate: prefs.separateChannels,
+                                          mode: "MIP", date: date, fileExtension: prefs.fileExtension)
+        return (names.first ?? "") + "." + prefs.fileExtension
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: 380, alignment: .leading)
+    }
+}
+
+/// Settings ▸ Export ▸ Default folder: the current default (checked), back to ~/Pictures/Odak Exports when
+/// another folder is set, and Choose…. The only place that changes `export.defaultFolder`.
+struct DefaultFolderPicker: View {
+    let store: ExportSettingsStore
+    /// nil: the fallback folder.
+    @State private var path: String?
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        let current = path.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? store.fallbackFolder
+        Menu {
+            Toggle(isOn: .constant(true)) {
+                Label(current.lastPathComponent, systemImage: "folder")
+            }
+            if path != nil {
+                Button(l10n.format("Use %@", (store.fallbackFolder.path as NSString).abbreviatingWithTildeInPath)) {
+                    set(nil)
+                }
+            }
+            Divider()
+            Button(l10n["Choose…"]) {
+                Task { @MainActor in
+                    guard let url = await FolderChooser.choose(startingAt: current, l10n: l10n) else { return }
+                    set(url.path)
+                }
+            }
+        } label: {
+            Label(current.lastPathComponent, systemImage: "folder")
+        }
+        .fixedSize()
+        .help((current.path as NSString).abbreviatingWithTildeInPath)
+        .accessibilityLabel(l10n["Default folder"])
+        .accessibilityValue(current.lastPathComponent)
+        .onAppear { path = store.defaultFolderPath }
+    }
+
+    private func set(_ newPath: String?) {
+        store.defaultFolderPath = newPath
+        path = store.defaultFolderPath
+    }
 }
 
 /// Settings ▸ Agents (Settings board). The MCP server itself arrives with Tasks 10–12; these controls store

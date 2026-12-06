@@ -37,6 +37,9 @@ public final class WindowModel: ObservableObject {
     @Published public var showInspector = false
     @Published public var inspectorTab: InspectorTab = .channels
     @Published public var showExportSheet = false
+    /// Set by ⌘E when the last used choices are blocked: the sheet then opens with them (not with the
+    /// defaults), so it shows why. The sheet clears it.
+    public var exportSheetStartsFromLastUsed = false
     @Published public private(set) var backStack: [Int] = []
     @Published public private(set) var forwardStack: [Int] = []
     @Published public private(set) var fileBytes: Int64?
@@ -299,10 +302,11 @@ public final class WindowModel: ObservableObject {
         }
         // Blocked (all channels hidden, raw data of a projection): open the sheet, which shows why.
         if ExportController.blocker(doc, preferences) != nil {
+            exportSheetStartsFromLastUsed = true
             showExportSheet = true
             return
         }
-        let destination = exporter.store.destination
+        let destination = exporter.store.lastDestination
         Task {
             if !(await export(preferences: preferences, destination: destination, l10n: l10n)),
                let failure = exporter.failure {

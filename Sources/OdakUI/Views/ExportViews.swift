@@ -6,19 +6,18 @@ import OdakCore
 
 // MARK: - Destination pop-up
 
-/// Desktop, Same folder as the .lif, up to three recent folders, Choose… (an `NSOpenPanel` for a folder).
-/// Used by the export sheet, the inspector's Export tab and Settings ▸ General ▸ Default export folder.
+/// The default folder, Same folder as the .lif, up to three recent folders, Choose… (an `NSOpenPanel` for a
+/// folder). Used by the export sheet and the inspector's Export tab. Choosing never changes the default folder
+/// or the recents: the recents change after an export, the default only in Settings ▸ Export.
 struct DestinationPicker: View {
     @Binding var selection: ExportDestination
-    /// The open file (nil in Settings: "Same folder as the .lif" then has no path to show).
     let lifURL: URL?
     let store: ExportSettingsStore
-    @State private var menu = DestinationMenuModel()
     @Environment(\.l10n) private var l10n
 
     var body: some View {
         Menu {
-            let items = menu.items(selection: selection)
+            let items = store.menuItems(selection: selection)
             ForEach(items.filter { !$0.isRecent }) { item in toggle(item) }
             if items.contains(where: \.isRecent) {
                 Divider()
@@ -27,35 +26,49 @@ struct DestinationPicker: View {
                 }
             }
             Divider()
-            Button(l10n["Choose…"]) { choose() }
+            Button(l10n["Choose…"]) {
+                let start = store.folderURL(selection, lifURL: lifURL)
+                Task { @MainActor in
+                    guard let url = await FolderChooser.choose(startingAt: start, l10n: l10n) else { return }
+                    selection = DestinationMenuModel.canonical(.folder(url.path), defaultFolder: store.defaultFolder.path)
+                }
+            }
         } label: {
-            Label(DestinationPicker.name(selection, l10n: l10n), systemImage: "folder")
+            Label(DestinationPicker.name(selection, store: store, l10n: l10n), systemImage: "folder")
         }
-        .fixedSize()
-        .help(selection.folderURL(lifURL: lifURL).path)
+        .help(store.folderURL(selection, lifURL: lifURL).path)
         .accessibilityLabel(l10n["Destination"])
-        .accessibilityValue(DestinationPicker.name(selection, l10n: l10n))
-        .onAppear { menu = store.menu }
+        .accessibilityValue(DestinationPicker.name(selection, store: store, l10n: l10n))
     }
 
     private func toggle(_ item: DestinationMenuModel.Item) -> some View {
         Toggle(isOn: Binding(get: { item.isChecked }, set: { if $0 { selection = item.destination } })) {
-            Label(DestinationPicker.name(item.destination, l10n: l10n),
-                  systemImage: item.destination == .desktop ? "menubar.dock.rectangle" : "folder")
+            Label(DestinationPicker.itemTitle(item.destination, store: store, l10n: l10n), systemImage: "folder")
         }
     }
 
-    static func name(_ destination: ExportDestination, l10n: L10n) -> String {
+    /// The pop-up's title: the folder's own name, without touching the file system (a recent folder may be on
+    /// a slow or unmounted volume).
+    static func name(_ destination: ExportDestination, store: ExportSettingsStore, l10n: L10n) -> String {
         switch destination {
-        case .desktop: return l10n["Desktop"]
+        case .defaultFolder: return store.defaultFolder.lastPathComponent
         case .sameFolder: return l10n["Same folder as the .lif"]
-        // The folder's own name, without touching the file system (a recent folder may be on a slow or
-        // unmounted volume).
         case .folder(let path): return URL(fileURLWithPath: path).lastPathComponent
         }
     }
 
-    private func choose() {
+    /// A menu entry's title: the default folder says so ("Odak Exports (default)").
+    static func itemTitle(_ destination: ExportDestination, store: ExportSettingsStore, l10n: L10n) -> String {
+        let title = name(destination, store: store, l10n: l10n)
+        return destination == .defaultFolder ? l10n.format("%@ (default)", title) : title
+    }
+}
+
+/// An `NSOpenPanel` for one folder, as a sheet on the key window when there is one.
+@MainActor
+enum FolderChooser {
+    /// The chosen folder, or nil when cancelled.
+    static func choose(startingAt directory: URL, l10n: L10n) async -> URL? {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -63,33 +76,25 @@ struct DestinationPicker: View {
         panel.allowsMultipleSelection = false
         panel.prompt = l10n["Choose"]
         panel.message = l10n["Choose a folder for exports"]
-        panel.directoryURL = selection.folderURL(lifURL: lifURL)
-        let window = NSApp.keyWindow
-        Task { @MainActor in
-            let response: NSApplication.ModalResponse
-            if let window {
-                response = await panel.beginSheetModal(for: window)
-            } else {
-                response = await panel.begin()
-            }
-            guard response == .OK, let url = panel.url else { return }
-            var updated = store.menu
-            updated.note(url.path)
-            store.menu = updated
-            menu = updated
-            selection = .folder(DestinationMenuModel.normalize(url.path))
+        panel.directoryURL = directory
+        let response: NSApplication.ModalResponse
+        if let window = NSApp.keyWindow {
+            response = await panel.beginSheetModal(for: window)
+        } else {
+            response = await panel.begin()
         }
+        return response == .OK ? panel.url : nil
     }
 }
 
 /// The destination menu's entries drawn as a list (snapshots: an open `NSMenu` cannot be captured).
 struct DestinationMenuPreview: View {
-    let menu: DestinationMenuModel
+    let store: ExportSettingsStore
     let selection: ExportDestination
     @Environment(\.l10n) private var l10n
 
     var body: some View {
-        let items = menu.items(selection: selection)
+        let items = store.menuItems(selection: selection)
         VStack(alignment: .leading, spacing: 2) {
             ForEach(items.filter { !$0.isRecent }) { row($0) }
             Divider().padding(.vertical, 3)
@@ -109,9 +114,8 @@ struct DestinationMenuPreview: View {
     private func row(_ item: DestinationMenuModel.Item) -> some View {
         HStack(spacing: 6) {
             Text(verbatim: item.isChecked ? "✓" : "").frame(width: 14)
-            Image(systemName: item.destination == .desktop ? "menubar.dock.rectangle" : "folder")
-                .foregroundStyle(Color.accentColor).frame(width: 16)
-            Text(verbatim: DestinationPicker.name(item.destination, l10n: l10n))
+            Image(systemName: "folder").foregroundStyle(Color.accentColor).frame(width: 16)
+            Text(verbatim: DestinationPicker.itemTitle(item.destination, store: store, l10n: l10n))
         }
         .frame(height: 22)
     }
@@ -119,18 +123,23 @@ struct DestinationMenuPreview: View {
 
 // MARK: - Export tab (inspector)
 
-/// Quick presets that export at once with the remembered destination and name, plus More Options….
+/// Quick presets (the export defaults plus each preset's own choices) that export at once to the Destination
+/// below them, plus More Options… (InspectorExport board).
 struct ExportTab: View {
     @ObservedObject var model: WindowModel
     @ObservedObject var document: OpenDocument
     @ObservedObject var exporter: ExportController
-    @State private var destination: ExportDestination = .desktop
+    @State private var destination: ExportDestination = .defaultFolder
     @Environment(\.l10n) private var l10n
 
     var body: some View {
-        let base = exporter.store.preferences
-        VStack(alignment: .leading, spacing: 10) {
-            Text(l10n["Quick export"]).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+        let base = exporter.store.defaultPreferences
+        let series = document.seriesInfo
+        VStack(alignment: .leading, spacing: 8) {
+            Text(l10n["Quick export"].uppercased(with: l10n.locale))
+                .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                .padding(.leading, 2)
+                .accessibilityAddTraits(.isHeader)
             ForEach(ExportPreset.allCases, id: \.self) { preset in
                 let prefs = preset.apply(to: base)
                 let blocker = ExportController.blocker(document, prefs, l10n: l10n)
@@ -138,69 +147,105 @@ struct ExportTab: View {
                     Task { await model.export(preferences: prefs, destination: destination, l10n: l10n) }
                 } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: icon(preset)).frame(width: 18)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(title(preset)).font(.system(size: 12, weight: .medium))
-                            Text(blocker ?? subtitle(preset)).font(.system(size: 11)).foregroundStyle(.secondary)
+                        Image(systemName: icon(preset))
+                            .font(.system(size: 16))
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: 36, height: 36)
+                            .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.08)))
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(title(preset)).font(.system(size: 13, weight: .semibold))
+                            Text(blocker ?? subtitle(preset, prefs: prefs, series: series))
+                                .font(.system(size: 11)).foregroundStyle(.secondary)
                                 .lineLimit(2)
                         }
                         Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 8)
                     .padding(.vertical, 7)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
+                .background(RoundedRectangle(cornerRadius: 9).fill(Color.primary.opacity(0.05)))
                 .disabled(exporter.isExporting || model.isMultiSelect || blocker != nil)
                 .help(title(preset))
+                .accessibilityLabel(title(preset))
             }
-            HStack(spacing: 8) {
-                Text(l10n["Destination"]).font(.system(size: 12)).foregroundStyle(.secondary)
-                DestinationPicker(selection: $destination, lifURL: document.file.url, store: exporter.store)
+            Divider().padding(.vertical, 4)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(l10n["Destination"].uppercased(with: l10n.locale))
+                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                    .padding(.leading, 2)
+                HStack(spacing: 6) {
+                    DestinationPicker(selection: $destination, lifURL: document.file.url, store: exporter.store)
+                        .frame(maxWidth: .infinity)
+                    if DestinationMenuModel.canonical(destination, defaultFolder: exporter.store.defaultFolder.path)
+                        == .defaultFolder {
+                        Text(l10n["Default folder"]).font(.system(size: 11)).foregroundStyle(.secondary)
+                            .lineLimit(1).fixedSize()
+                    }
+                }
             }
             if let failure = exporter.failure {
                 Text(failure.message(l10n)).font(.system(size: 11)).foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack {
-                if exporter.isExporting {
+            if exporter.isExporting {
+                HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
                     Text(l10n["Exporting…"]).font(.system(size: 11)).foregroundStyle(.secondary)
                 }
-                Spacer()
-                Button(l10n["More Options…"]) { model.showExportSheet = true }
-                    .help(l10n["Export… (⇧⌘E)"])
             }
+            Button { model.showExportSheet = true } label: {
+                HStack(spacing: 6) {
+                    Text(l10n["More Options…"])
+                    Text(verbatim: "⇧⌘E").font(.system(size: 10).monospaced()).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .controlSize(.large)
+            .padding(.top, 6)
+            .help(l10n["Export… (⇧⌘E)"])
+            Text(l10n["Exports use the current view: series, slice or max projection, visible channels."])
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
+                .padding(.horizontal, 2)
             Spacer()
         }
-        .padding(EdgeInsets(top: 8, leading: 12, bottom: 12, trailing: 12))
-        .onAppear { destination = exporter.store.destination }
-        .onChange(of: destination) { _, new in exporter.store.destination = new }
+        .padding(EdgeInsets(top: 10, leading: 12, bottom: 12, trailing: 12))
+        .onAppear { destination = exporter.store.lastDestination }
+        .onChange(of: destination) { _, new in exporter.store.lastDestination = new }
     }
 
     private func icon(_ preset: ExportPreset) -> String {
         switch preset {
-        case .jpegComposite: return "photo"
-        case .pngChannels: return "square.stack.3d.up"
-        case .rawTIFF: return "tablecells"
+        case .jpeg1x: return "photo"
+        case .png2x: return "chart.xyaxis.line"
+        case .rawTIFF: return "square.on.square"
         }
     }
 
     private func title(_ preset: ExportPreset) -> String {
         switch preset {
-        case .jpegComposite: return l10n["JPEG with scale bar"]
-        case .pngChannels: return l10n["PNG, each channel in grey"]
-        case .rawTIFF: return l10n["Raw TIFF for Fiji / QuPath"]
+        case .jpeg1x: return l10n["JPEG · 1× · scale bar"]
+        case .png2x: return l10n["PNG · 2× · scale bar"]
+        case .rawTIFF: return l10n["Raw TIFF · all channels"]
         }
     }
 
-    private func subtitle(_ preset: ExportPreset) -> String {
+    private func subtitle(_ preset: ExportPreset, prefs: ExportPreferences, series: LIFSeries) -> String {
+        let width = series.width * prefs.scale
         switch preset {
-        case .jpegComposite: return l10n["What you see, for slides and notes"]
-        case .pngChannels: return l10n["One file per visible channel"]
-        case .rawTIFF: return l10n["Native bit depth, no display settings"]
+        case .jpeg1x:
+            return l10n.format("Exports now, quality %lld, %lld px", Int((prefs.quality * 100).rounded()), width)
+        case .png2x:
+            return l10n.format("Lossless, %lld px, exports now", width)
+        case .rawTIFF:
+            // Raw pages are 8-bit or 16-bit (12-bit data is stored in 16-bit samples).
+            let bits = (series.channels.map(\.bytesPerSample).max() ?? 1) * 8
+            return l10n.format("%lld-bit data for Fiji / QuPath", bits)
         }
     }
 }
@@ -214,7 +259,7 @@ public struct ExportSheet: View {
     @ObservedObject var document: OpenDocument
     @ObservedObject var exporter: ExportController
     @State private var prefs = ExportPreferences()
-    @State private var destination: ExportDestination = .desktop
+    @State private var destination: ExportDestination = .defaultFolder
     @State private var loaded = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.l10n) private var l10n
@@ -285,11 +330,13 @@ public struct ExportSheet: View {
         .onAppear {
             guard !loaded else { return }
             loaded = true
-            prefs = exporter.store.preferences
-            destination = exporter.store.destination
+            // The defaults (Settings ▸ Export), except when ⌘E found its last used choices blocked (raw data of
+            // a projection, no visible channel): those then stay as they were, so the sheet shows why.
+            let lastUsed = model.exportSheetStartsFromLastUsed ? exporter.store.lastPreferences : nil
+            model.exportSheetStartsFromLastUsed = false
+            prefs = lastUsed ?? exporter.store.defaultPreferences
+            destination = exporter.store.lastDestination
             exporter.failure = nil
-            // A blocked choice (raw data of a projection, no visible channel) stays as it was, so the sheet
-            // shows why ⌘E could not run it.
         }
     }
 
@@ -368,12 +415,11 @@ public struct ExportSheet: View {
                 Toggle(l10n["Scale bar"], isOn: $prefs.scaleBar).disabled(!rendered)
                 Toggle(l10n["Tint separate channels with LUT"], isOn: $prefs.tintSeparate)
                     .disabled(!rendered || !prefs.separateChannels)
-                Toggle(isOn: .constant(true)) {
+                Toggle(isOn: $prefs.embedMetadata) {
                     Text(l10n["Embed metadata"]) + Text(verbatim: " ") +
                         Text(l10n["objective, pixel size, channel names"]).foregroundColor(.secondary)
                 }
-                .disabled(true)
-                .help(l10n["Odak always writes the series name, objective and pixel size into exported files."])
+                .help(l10n["Writes the series name, objective, pixel size and channel names into the file. The pixel calibration is always kept."])
             }
             .toggleStyle(.checkbox)
             .padding(.leading, labelWidth + 10)
@@ -417,6 +463,7 @@ public struct ExportSheet: View {
             .accessibilityElement(children: .combine)
             row(l10n["Destination"]) {
                 DestinationPicker(selection: $destination, lifURL: document.file.url, store: exporter.store)
+                    .fixedSize()
                 Spacer(minLength: 12)
                 Text(l10n["If file exists"]).foregroundStyle(.secondary)
                 Picker(l10n["If file exists"], selection: $prefs.conflict) {

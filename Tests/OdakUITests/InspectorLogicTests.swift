@@ -151,44 +151,171 @@ final class InspectorLogicTests: XCTestCase {
         menu.note("/Users/lab/D")
         XCTAssertEqual(menu.recent, ["/Users/lab/D", "/Users/lab/A", "/Users/lab/C"], "at most three")
 
-        let items = menu.items(selection: .folder("/Users/lab/A"))
-        XCTAssertEqual(items.map(\.destination), [.desktop, .sameFolder, .folder("/Users/lab/D"),
+        // Order: default folder, same folder, recents, (Choose… is the view's).
+        let items = menu.items(selection: .folder("/Users/lab/A"), defaultFolder: "/Users/lab/Pictures/Odak Exports")
+        XCTAssertEqual(items.map(\.destination), [.defaultFolder, .sameFolder, .folder("/Users/lab/D"),
                                                   .folder("/Users/lab/A"), .folder("/Users/lab/C")])
         XCTAssertEqual(items.filter(\.isChecked).map(\.destination), [.folder("/Users/lab/A")])
+        XCTAssertEqual(items.filter(\.isRecent).count, 3)
         // A chosen folder that is not recent is still listed and checked.
-        let other = menu.items(selection: .folder("/Volumes/data"))
+        let other = menu.items(selection: .folder("/Volumes/data"), defaultFolder: "/x")
         XCTAssertEqual(other.filter(\.isChecked).map(\.destination), [.folder("/Volumes/data")])
         XCTAssertEqual(DestinationMenuModel(recent: ["/a", "/b", "/a", "/c", "/d"]).recent, ["/a", "/b", "/c"])
     }
 
+    func testDestinationMenuNeverListsTheDefaultFolderAsARecent() {
+        let menu = DestinationMenuModel(recent: ["/Users/lab/D", "/Users/lab/Exports/", "/Users/lab/C"])
+        let items = menu.items(selection: .defaultFolder, defaultFolder: "/Users/lab/Exports")
+        XCTAssertEqual(items.map(\.destination), [.defaultFolder, .sameFolder, .folder("/Users/lab/D"),
+                                                  .folder("/Users/lab/C")])
+        XCTAssertEqual(items.filter(\.isChecked).map(\.destination), [.defaultFolder])
+        // Choosing the default folder's path selects the default entry; nothing is added.
+        let chosen = menu.items(selection: .folder("/Users/lab/Exports/"), defaultFolder: "/Users/lab/Exports")
+        XCTAssertEqual(chosen, items)
+        XCTAssertEqual(DestinationMenuModel.canonical(.folder("/Users/lab/Exports/"), defaultFolder: "/Users/lab/Exports"),
+                       .defaultFolder)
+        XCTAssertEqual(DestinationMenuModel.canonical(.folder("/Users/lab/C/"), defaultFolder: "/Users/lab/Exports"),
+                       .folder("/Users/lab/C"))
+        XCTAssertEqual(menu.items(selection: .sameFolder, defaultFolder: "/x").filter(\.isChecked).map(\.destination),
+                       [.sameFolder])
+    }
+
+    private func makeDefaults() throws -> (UserDefaults, String) {
+        let suite = "odak-9c-\(UUID().uuidString)"
+        return (try XCTUnwrap(UserDefaults(suiteName: suite)), suite)
+    }
+
     func testExportSettingsStorePersistsAndDecodesTolerantly() throws {
-        let suite = "odak-9b-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let (defaults, suite) = try makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
-        let store = ExportSettingsStore(defaults: defaults)
+        let fallback = dir.appendingPathComponent("Odak Exports")
+        let store = ExportSettingsStore(defaults: defaults, fallbackFolder: fallback)
         XCTAssertNil(store.lastPreferences)
-        XCTAssertEqual(store.destination, .desktop)
+        XCTAssertEqual(store.lastDestination, .defaultFolder)
+        XCTAssertEqual(store.defaultPreferences, ExportPreferences())
+        XCTAssertNil(store.defaultFolderPath)
+        XCTAssertEqual(store.defaultFolder, fallback)
+        XCTAssertTrue(store.defaultFolderIsFallback)
+        XCTAssertEqual(ExportSettingsStore.picturesFallback.lastPathComponent, "Odak Exports")
+        XCTAssertEqual(ExportSettingsStore.picturesFallback.deletingLastPathComponent().lastPathComponent, "Pictures")
+
+        // Defaults and last used are stored apart.
+        var defaultsPrefs = ExportPreferences()
+        defaultsPrefs.format = .png
+        defaultsPrefs.embedMetadata = false
+        store.defaultPreferences = defaultsPrefs
         var prefs = ExportPreferences()
-        prefs.format = .png
+        prefs.format = .tiff
         prefs.separateChannels = true
         prefs.template = NamingTemplate(pattern: "{series}_{channel}")
-        store.save(prefs)
-        store.destination = .folder("/tmp/x")
+        store.saveLastUsed(prefs)
+        store.lastDestination = .folder("/tmp/x")
         XCTAssertEqual(store.lastPreferences, prefs)
-        XCTAssertEqual(store.destination, .folder("/tmp/x"))
-        XCTAssertEqual(prefs.options.format, .png)
+        XCTAssertEqual(store.defaultPreferences, defaultsPrefs)
+        XCTAssertEqual(store.lastDestination, .folder("/tmp/x"))
+        XCTAssertEqual(prefs.options.format, .tiff8)
         XCTAssertEqual(prefs.options.channels, .separate)
+        XCTAssertTrue(prefs.options.embedMetadata)
+        XCTAssertFalse(defaultsPrefs.options.embedMetadata)
 
-        defaults.set(Data(#"{"format":"tiff","scale":7,"kind":"nope"}"#.utf8), forKey: ExportSettingsStore.preferencesKey)
+        store.defaultFolderPath = "/Volumes/lab/exports/"
+        XCTAssertEqual(store.defaultFolderPath, "/Volumes/lab/exports")
+        XCTAssertEqual(store.folderURL(.defaultFolder, lifURL: nil).path, "/Volumes/lab/exports")
+        XCTAssertEqual(store.folderURL(.sameFolder, lifURL: URL(fileURLWithPath: "/data/a.lif")).path, "/data")
+        XCTAssertEqual(store.folderURL(.sameFolder, lifURL: nil).path, "/Volumes/lab/exports")
+        store.defaultFolderPath = nil
+        XCTAssertEqual(store.defaultFolder, fallback)
+
+        // 9b-era JSON without embedMetadata, and invalid fields, keep the defaults.
+        defaults.set(Data(#"{"format":"tiff","scale":7,"kind":"nope"}"#.utf8), forKey: ExportSettingsStore.lastUsedKey)
         let partial = try XCTUnwrap(store.lastPreferences)
         XCTAssertEqual(partial.format, .tiff)
         XCTAssertEqual(partial.scale, 1, "invalid scale keeps the default")
         XCTAssertEqual(partial.kind, .rendered)
+        XCTAssertTrue(partial.embedMetadata)
         var raw = ExportPreferences()
         raw.kind = .raw
         XCTAssertEqual(raw.options.format, .tiffRaw)
         XCTAssertFalse(raw.options.scaleBar)
         XCTAssertEqual(raw.fileExtension, "tif")
+    }
+
+    func testMigrationSeedsTheDefaultFolderOnceAndDropsTheDesktop() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let fallback = dir.appendingPathComponent("Odak Exports")
+        func legacy(_ json: String) { defaults.set(Data(json.utf8), forKey: ExportSettingsStore.legacyDestinationKey) }
+
+        // A chosen folder becomes the default folder and the last destination (as the default).
+        legacy(#"{"folder":{"_0":"/Users/lab/Figures/"}}"#)
+        defaults.set(Data(#"{"format":"png"}"#.utf8), forKey: ExportSettingsStore.legacyPreferencesKey)
+        var store = ExportSettingsStore(defaults: defaults, fallbackFolder: fallback)
+        XCTAssertEqual(store.defaultFolderPath, "/Users/lab/Figures")
+        XCTAssertEqual(store.lastDestination, .defaultFolder)
+        XCTAssertEqual(store.lastPreferences?.format, .png, "the 9b choices become the last used")
+        XCTAssertEqual(store.defaultPreferences, ExportPreferences(), "not the defaults")
+        XCTAssertNil(defaults.object(forKey: ExportSettingsStore.legacyDestinationKey))
+        XCTAssertNil(defaults.object(forKey: ExportSettingsStore.legacyPreferencesKey))
+
+        // Once: a later change in Settings is not overwritten by a second store.
+        store.defaultFolderPath = "/Users/lab/Other"
+        store = ExportSettingsStore(defaults: defaults, fallbackFolder: fallback)
+        XCTAssertEqual(store.defaultFolderPath, "/Users/lab/Other")
+
+        // A legacy folder never replaces a default folder already set.
+        legacy(#"{"folder":{"_0":"/Users/lab/Old"}}"#)
+        store = ExportSettingsStore(defaults: defaults, fallbackFolder: fallback)
+        XCTAssertEqual(store.defaultFolderPath, "/Users/lab/Other")
+
+        // The Desktop seeds nothing; Same folder stays the last destination.
+        let (fresh, freshSuite) = try makeDefaults()
+        defer { fresh.removePersistentDomain(forName: freshSuite) }
+        fresh.set(Data(#"{"desktop":{}}"#.utf8), forKey: ExportSettingsStore.legacyDestinationKey)
+        let desktop = ExportSettingsStore(defaults: fresh, fallbackFolder: fallback)
+        XCTAssertNil(desktop.defaultFolderPath)
+        XCTAssertEqual(desktop.lastDestination, .defaultFolder)
+        XCTAssertNil(fresh.object(forKey: ExportSettingsStore.legacyDestinationKey))
+        fresh.set(Data(#"{"sameFolder":{}}"#.utf8), forKey: ExportSettingsStore.legacyDestinationKey)
+        fresh.removeObject(forKey: ExportSettingsStore.lastDestinationKey)
+        let same = ExportSettingsStore(defaults: fresh, fallbackFolder: fallback)
+        XCTAssertNil(same.defaultFolderPath)
+        XCTAssertEqual(same.lastDestination, .sameFolder)
+    }
+
+    func testPresetsBuildOnTheDefaults() {
+        var defaults = ExportPreferences()
+        defaults.quality = 0.8
+        defaults.template = NamingTemplate(pattern: "{series}")
+        defaults.conflict = .replace
+        defaults.embedMetadata = false
+        defaults.separateChannels = true
+        defaults.scaleBar = false
+        let jpeg = ExportPreset.jpeg1x.apply(to: defaults)
+        XCTAssertEqual(jpeg.options.format, .jpeg)
+        XCTAssertEqual(jpeg.scale, 1)
+        XCTAssertTrue(jpeg.scaleBar)
+        XCTAssertFalse(jpeg.separateChannels)
+        XCTAssertEqual(jpeg.quality, 0.8)
+        XCTAssertEqual(jpeg.template, defaults.template)
+        XCTAssertEqual(jpeg.conflict, .replace)
+        XCTAssertFalse(jpeg.options.embedMetadata)
+        let png = ExportPreset.png2x.apply(to: defaults)
+        XCTAssertEqual(png.options.format, .png)
+        XCTAssertEqual(png.options.scale, 2)
+        XCTAssertTrue(png.options.scaleBar)
+        let raw = ExportPreset.rawTIFF.apply(to: defaults)
+        XCTAssertEqual(raw.options.format, .tiffRaw)
+        XCTAssertEqual(raw.options.channels, .composite)
+        XCTAssertFalse(raw.options.embedMetadata)
+    }
+
+    func testSettingsExampleName() {
+        var prefs = ExportPreferences()
+        prefs.template = NamingTemplate(pattern: "{series}_{mode}")
+        XCTAssertEqual(ExportSettingsTab.example(prefs), "rfp gfp lc3_MIP.jpg")
+        prefs.format = .png
+        prefs.separateChannels = true
+        XCTAssertEqual(ExportSettingsTab.example(prefs), "rfp gfp lc3_MIP_Ch1.png")
     }
 
     // MARK: Export placement
@@ -377,6 +504,7 @@ final class InspectorLogicTests: XCTestCase {
         XCTAssertEqual(controller.failure, .noVisibleChannels)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: out.path), [], "no staging folder")
         XCTAssertNil(controller.store.lastPreferences, "nothing remembered")
+        XCTAssertNil(defaults.object(forKey: ExportSettingsStore.lastDestinationKey))
     }
 
     @MainActor
@@ -384,7 +512,7 @@ final class InspectorLogicTests: XCTestCase {
         let suite = "odak-9b-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let store = ExportSettingsStore(defaults: defaults)
+        let store = ExportSettingsStore(defaults: defaults, fallbackFolder: dir.appendingPathComponent("Odak Exports"))
         let controller = ExportController(store: store)
         let doc = try await openDocument()
         let out = dir.appendingPathComponent("raw")
@@ -404,13 +532,58 @@ final class InspectorLogicTests: XCTestCase {
         var menu = store.menu
         menu.note(gone.path)
         store.menu = menu
-        store.destination = .folder(gone.path)
+        store.lastDestination = .folder(gone.path)
         let failed = await controller.export(doc, preferences: raw, destination: .folder(gone.path))
         XCTAssertNil(failed)
         XCTAssertEqual(controller.failure, .cannotWriteFolder)
         XCTAssertFalse(FileManager.default.fileExists(atPath: gone.path), "not re-created")
         XCTAssertFalse(store.menu.recent.contains(DestinationMenuModel.normalize(gone.path)), "dropped from recents")
-        XCTAssertEqual(store.destination, .desktop)
+        XCTAssertEqual(store.lastDestination, .defaultFolder)
+        XCTAssertNil(store.defaultFolderPath, "the default folder is never changed by an export")
+    }
+
+    @MainActor
+    func testFirstExportCreatesTheFallbackFolderAndRecentsNeverChangeTheDefault() async throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let fallback = dir.appendingPathComponent("Pictures/Odak Exports")
+        let store = ExportSettingsStore(defaults: defaults, fallbackFolder: fallback)
+        let controller = ExportController(store: store)
+        let doc = try await openDocument()
+        var raw = ExportPreferences()
+        raw.kind = .raw
+        raw.template = NamingTemplate(pattern: "{series}_{mode}")
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fallback.path))
+        let firstResult = await controller.export(doc, preferences: raw, destination: .defaultFolder)
+        let first = try XCTUnwrap(firstResult)
+        XCTAssertEqual(first.written.map { $0.deletingLastPathComponent().standardizedFileURL.path },
+                       [fallback.standardizedFileURL.path], "created lazily and written into")
+        XCTAssertEqual(store.lastPreferences, raw)
+        XCTAssertEqual(store.lastDestination, .defaultFolder)
+        XCTAssertEqual(store.menu.recent, [], "the default folder takes no recent slot")
+
+        // Using other folders fills the recents (newest first, at most 3) and never moves the default.
+        var used: [String] = []
+        for name in ["a", "b", "c", "d"] {
+            let folder = dir.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let result = await controller.export(doc, preferences: raw, destination: .folder(folder.path))
+            XCTAssertNotNil(result, name)
+            used.insert(DestinationMenuModel.normalize(folder.path), at: 0)
+        }
+        XCTAssertEqual(store.menu.recent, Array(used.prefix(3)))
+        XCTAssertNil(store.defaultFolderPath)
+        XCTAssertEqual(store.lastDestination, .folder(used[0]))
+
+        // A default folder set in Settings that has gone missing is reported, not re-created or replaced.
+        let missing = dir.appendingPathComponent("missing")
+        store.defaultFolderPath = missing.path
+        let missingResult = await controller.export(doc, preferences: raw, destination: .defaultFolder)
+        XCTAssertNil(missingResult)
+        XCTAssertEqual(controller.failure, .cannotWriteFolder)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: missing.path))
+        XCTAssertEqual(store.defaultFolderPath, DestinationMenuModel.normalize(missing.path))
     }
 
     func testMaxProjectionHistogramIsTheHistogramOfThePerPixelMaximum() throws {

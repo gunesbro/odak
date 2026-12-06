@@ -171,6 +171,16 @@
         }
       }
     },
+    "%lld-bit data for Fiji / QuPath": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fiji / QuPath için %lld-bit veri"
+          }
+        }
+      }
+    },
     "+ %lld more": {
       "localizations": {
         "tr": {
@@ -741,22 +751,22 @@
         }
       }
     },
-    "Default export folder": {
+    "Default folder": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Varsayılan dışa aktarma klasörü"
+            "value": "Varsayılan klasör"
           }
         }
       }
     },
-    "Desktop": {
+    "Default format": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Masaüstü"
+            "value": "Varsayılan biçim"
           }
         }
       }
@@ -891,6 +901,23 @@
         }
       }
     },
+    "Export (Settings tab)": {
+      "comment": "Settings window tab title; the noun, unlike the Export button.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dışa Aktarma"
+          }
+        }
+      }
+    },
     "Export Again": {
       "localizations": {
         "tr": {
@@ -961,6 +988,26 @@
         }
       }
     },
+    "Exports now, quality %lld, %lld px": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hemen aktarır, kalite %lld, %lld px"
+          }
+        }
+      }
+    },
+    "Exports use the current view: series, slice or max projection, visible channels.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dışa aktarma geçerli görünümü kullanır: seri, kesit veya maks. projeksiyon, görünür kanallar."
+          }
+        }
+      }
+    },
     "Export…": {
       "localizations": {
         "tr": {
@@ -1007,6 +1054,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dosya adı"
+          }
+        }
+      }
+    },
+    "File name template": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dosya adı şablonu"
           }
         }
       }
@@ -1231,12 +1288,22 @@
         }
       }
     },
-    "JPEG with scale bar": {
+    "JPEG quality": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ölçek çubuklu JPEG"
+            "value": "JPEG kalitesi"
+          }
+        }
+      }
+    },
+    "JPEG · 1× · scale bar": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JPEG · 1× · ölçek çubuğu"
           }
         }
       }
@@ -1307,6 +1374,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Yalnızca yerel (127.0.0.1). Hiçbir şey bu Mac’ten çıkmaz."
+          }
+        }
+      }
+    },
+    "Lossless, %lld px, exports now": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kayıpsız, %lld px, hemen aktarır"
           }
         }
       }
@@ -1501,16 +1578,6 @@
         }
       }
     },
-    "Native bit depth, no display settings": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Özgün bit derinliği, görüntü ayarı yok"
-          }
-        }
-      }
-    },
     "Next Slice": {
       "localizations": {
         "tr": {
@@ -1581,16 +1648,6 @@
         }
       }
     },
-    "Odak always writes the series name, objective and pixel size into exported files.": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Odak dışa aktarılan dosyalara her zaman seri adını, objektifi ve piksel boyutunu yazar."
-          }
-        }
-      }
-    },
     "Odak can’t save to this folder. Choose another destination.": {
       "localizations": {
         "tr": {
@@ -1641,16 +1698,6 @@
         }
       }
     },
-    "One file per visible channel": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Her görünür kanal için bir dosya"
-          }
-        }
-      }
-    },
     "Open": {
       "localizations": {
         "tr": {
@@ -1691,12 +1738,22 @@
         }
       }
     },
-    "PNG, each channel in grey": {
+    "Overlays": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "PNG, her kanal gri"
+            "value": "Bindirmeler"
+          }
+        }
+      }
+    },
+    "PNG · 2× · scale bar": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PNG · 2× · ölçek çubuğu"
           }
         }
       }
@@ -1811,12 +1868,12 @@
         }
       }
     },
-    "Raw TIFF for Fiji / QuPath": {
+    "Raw TIFF · all channels": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fiji / QuPath için ham TIFF"
+            "value": "Ham TIFF · tüm kanallar"
           }
         }
       }
@@ -1857,6 +1914,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Son klasörler"
+          }
+        }
+      }
+    },
+    "Recent folders appear in the export sheet; using them never changes this default.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Son klasörler dışa aktarma sayfasında görünür; onları kullanmak bu varsayılanı asla değiştirmez."
           }
         }
       }
@@ -2381,6 +2448,16 @@
         }
       }
     },
+    "Use %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ kullan"
+          }
+        }
+      }
+    },
     "Use a port between 1024 and 65535.": {
       "localizations": {
         "tr": {
@@ -2431,12 +2508,12 @@
         }
       }
     },
-    "What you see, for slides and notes": {
+    "Writes the series name, objective, pixel size and channel names into the file. The pixel calibration is always kept.": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Gördüğünüz gibi, sunum ve notlar için"
+            "value": "Seri adını, objektifi, piksel boyutunu ve kanal adlarını dosyaya yazar. Piksel kalibrasyonu her zaman korunur."
           }
         }
       }
@@ -2571,12 +2648,32 @@
         }
       }
     },
+    "e.g.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "örn."
+          }
+        }
+      }
+    },
     "objective, pixel size, channel names": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
             "value": "objektif, piksel boyutu, kanal adları"
+          }
+        }
+      }
+    },
+    "objective, pixel size, display settings": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "objektif, piksel boyutu, görüntü ayarları"
           }
         }
       }

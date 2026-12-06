@@ -324,23 +324,37 @@ extension SnapshotTests {
 
     @MainActor
     func testExportDestinationMenu() throws {
+        let store = ExportSettingsStore(defaults: defaults, fallbackFolder: dir.appendingPathComponent("Odak Exports"))
         var menu = DestinationMenuModel()
         for path in ["/Users/lab/Lab meeting 2026-12", "/Users/lab/ki67 analysis", "/Users/lab/Figures — LC3 paper"] {
             menu.note(path)
         }
+        store.menu = menu
         try snapshot("export-destination-menu", size: CGSize(width: 300, height: 240)) {
-            DestinationMenuPreview(menu: menu, selection: .sameFolder).padding(10)
+            DestinationMenuPreview(store: store, selection: .sameFolder).padding(10)
         }
     }
 
     @MainActor
     func testSettings() throws {
-        let store = ExportSettingsStore(defaults: defaults)
-        try snapshot("settings-general", size: CGSize(width: 600, height: 560)) {
-            GeneralSettings(store: store)
+        try snapshot("settings-general", size: CGSize(width: 600, height: 520)) {
+            GeneralSettings()
         }
         try snapshot("settings-agents", size: CGSize(width: 600, height: 600)) {
             AgentsSettings()
+        }
+    }
+
+    // MARK: Task 9c
+
+    @MainActor
+    func testSettingsExport() throws {
+        let store = ExportSettingsStore(defaults: defaults, fallbackFolder: dir.appendingPathComponent("Odak Exports"))
+        var prefs = ExportPreferences()
+        prefs.template = NamingTemplate(pattern: "{series}_{mode}")
+        store.defaultPreferences = prefs
+        try snapshot("settings-export", size: CGSize(width: 600, height: 640)) {
+            ExportSettingsTab(store: store)
         }
     }
 }

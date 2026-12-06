@@ -126,7 +126,8 @@ public final class ExportController: ObservableObject {
         blocker(document, preferences)?.message(l10n)
     }
 
-    /// Exports the current view of `document`; remembers `preferences` and `destination` on success.
+    /// Exports the current view of `document`; on success remembers `preferences` as the last used, `destination`
+    /// as the last destination, and a `.folder` among the recents. Never changes the default folder.
     /// Returns nil when refused (blocked, or another export running), on failure (`failure` says why) or when
     /// cancelled. The view is frozen synchronously at the call, and the file names come from that snapshot.
     @discardableResult
@@ -148,7 +149,11 @@ public final class ExportController: ObservableObject {
         failure = nil
         defer { isExporting = false }
 
-        let folder = destination.folderURL(lifURL: document.file.url)
+        let folder = store.folderURL(destination, lifURL: document.file.url)
+        // The fallback default folder (~/Pictures/Odak Exports) is created on first use; any other missing
+        // folder is an error.
+        let createIfMissing = store.defaultFolderIsFallback && folder.standardizedFileURL.path
+            == store.defaultFolder.standardizedFileURL.path
         let ext = preferences.fileExtension
         let names = ExportPlacement.names(
             template: preferences.template, series: snapshot.seriesName,
@@ -166,6 +171,9 @@ public final class ExportController: ObservableObject {
             let staging = try await Self.detached { () throws -> URL? in
                 let fm = FileManager.default
                 var isDirectory: ObjCBool = false
+                if createIfMissing, !fm.fileExists(atPath: folder.path) {
+                    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                }
                 guard fm.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else {
                     throw ExportFolderMissing()
                 }
@@ -200,22 +208,27 @@ public final class ExportController: ObservableObject {
     }
 
     private func remember(_ preferences: ExportPreferences, _ destination: ExportDestination) {
-        store.save(preferences)
-        store.destination = destination
-        if case .folder(let path) = destination {
+        store.saveLastUsed(preferences)
+        let canonical = DestinationMenuModel.canonical(destination, defaultFolder: store.defaultFolder.path)
+        store.lastDestination = canonical
+        if case .folder(let path) = canonical {
             var menu = store.menu
             menu.note(path)
             store.menu = menu
         }
     }
 
-    /// A chosen folder that no longer exists leaves the recents and stops being the remembered destination.
+    /// A recent folder that no longer exists leaves the recents and stops being the last destination (the
+    /// default folder takes its place). A missing default folder is only reported: Settings owns it.
     private func forget(_ destination: ExportDestination) {
         guard case .folder(let path) = destination else { return }
         var menu = store.menu
         menu.remove(path)
         store.menu = menu
-        if store.destination == destination { store.destination = .desktop }
+        if case .folder(let last) = store.lastDestination,
+           DestinationMenuModel.normalize(last) == DestinationMenuModel.normalize(path) {
+            store.lastDestination = .defaultFolder
+        }
     }
 
     private static func detached<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
