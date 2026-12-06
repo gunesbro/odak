@@ -1,0 +1,472 @@
+import XCTest
+import CoreGraphics
+import ImageIO
+import Metal
+import LIFKit
+import LIFRender
+@testable import OdakCore
+
+final class ViewerStateTests: XCTestCase {
+    private var dir: URL!
+
+    override func setUpWithError() throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("odak-core-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    // MARK: - Helpers
+
+    private typealias S = SyntheticLIFFile.Series
+
+    /// Series 0: 16x12, 2 channels (Green, Red), depth 5, negative Z length. Series 1: 8x8, 1 channel, depth 4.
+    private func twoSeriesFile(name: String = "sample.lif") throws -> URL {
+        let url = dir.appendingPathComponent(name)
+        try SyntheticLIFFile.write([
+            S(name: "Alpha", width: 16, height: 12, channels: 2, depth: 5, luts: ["Green", "Red"], zLength: -1.0e-5),
+            S(name: "Beta", width: 8, height: 8, channels: 1, depth: 4, luts: ["Blue"]),
+        ], to: url)
+        return url
+    }
+
+    private func requireMetal() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else {
+            throw XCTSkip("No Metal device available on this machine; rendering tests need a GPU.")
+        }
+    }
+
+    @MainActor
+    private func expectThrows<T>(_ expected: LIFError, file: StaticString = #filePath, line: UInt = #line,
+                                 _ body: () async throws -> T) async {
+        do {
+            _ = try await body()
+            XCTFail("expected \(expected)", file: file, line: line)
+        } catch {
+            XCTAssertEqual(error as? LIFError, expected, "\(error)", file: file, line: line)
+        }
+    }
+
+    private func isOutOfRange(_ error: Error) -> Bool {
+        if case .outOfRange? = error as? LIFError { return true }
+        return false
+    }
+
+    @MainActor
+    private func waitUntil(timeout: TimeInterval = 3, _ condition: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        return condition()
+    }
+
+    private func modificationDate(_ url: URL) throws -> Date {
+        try XCTUnwrap(FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)
+    }
+
+    private func pixelSize(_ url: URL) throws -> (Int, Int) {
+        let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+        let props = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+        return (props[kCGImagePropertyPixelWidth] as? Int ?? -1, props[kCGImagePropertyPixelHeight] as? Int ?? -1)
+    }
+
+    // MARK: - Open / select
+
+    @MainActor
+    func testOpenRejectsNonLIF() async throws {
+        let url = dir.appendingPathComponent("notes.lif")
+        try Data("definitely not a Leica file".utf8).write(to: url)
+        let state = ViewerState(renderService: RenderService())
+        await expectThrows(.notALIF) { try await state.open(url: url) }
+        XCTAssertTrue(state.documents.isEmpty)
+        XCTAssertNil(state.frontmost)
+    }
+
+    @MainActor
+    func testDefaultsOnSelect() async throws {
+        let state = ViewerState(renderService: RenderService())
+        let doc = try await state.open(url: try twoSeriesFile())
+        XCTAssertEqual(doc.selectedSeries, 0)
+        XCTAssertEqual(doc.z, 5 / 2)
+        XCTAssertEqual(doc.projection, .none)
+        XCTAssertEqual(doc.currentSettings.map(\.lut), [.green, .red])
+        XCTAssertTrue(doc.currentSettings.allSatisfy { $0.visible && $0.min == 0 && $0.max == 255 && $0.gamma == 1 })
+
+        try doc.setZ(4)
+        doc.setProjection(.max)
+        try doc.selectSeries(1)
+        XCTAssertEqual(doc.z, 4 / 2)
+        XCTAssertEqual(doc.projection, .none)
+        XCTAssertEqual(doc.currentSettings, [ChannelSettings(lut: .blue, max: 255)])
+
+        try doc.selectSeries(0)
+        XCTAssertEqual(doc.z, 2)
+        let snapshot = doc.stateSnapshot()
+        XCTAssertEqual(snapshot.series, 0)
+        XCTAssertEqual(snapshot.seriesName, "Alpha")
+        XCTAssertEqual(snapshot.depth, 5)
+        XCTAssertEqual(snapshot.frames, 1)
+        XCTAssertEqual(snapshot.channels.count, 2)
+        XCTAssertEqual(snapshot.zoom, 1)
+        XCTAssertGreaterThan(snapshot.pixelSizeMicrons, 0)
+        XCTAssertEqual(try XCTUnwrap(snapshot.zStepMicrons), 2.5, accuracy: 1e-9)   // |-10 µm| / 4 steps
+        let decoded = try JSONDecoder().decode(DocumentState.self, from: JSONEncoder().encode(snapshot))
+        XCTAssertEqual(decoded, snapshot)
+    }
+
+    @MainActor
+    func testDocumentIDsFrontmostAndClose() async throws {
+        let state = ViewerState(renderService: RenderService())
+        XCTAssertThrowsError(try state.document(nil)) { XCTAssertEqual($0 as? ViewerError, .noDocument) }
+        let url = try twoSeriesFile()
+        let a = try await state.open(url: url)
+        let b = try await state.open(url: url)
+        XCTAssertEqual(a.id.raw + 1, b.id.raw)
+        XCTAssertEqual(state.frontmost, b.id)
+        XCTAssertTrue(try state.document(nil) === b)
+        XCTAssertTrue(try state.document(a.id) === a)
+        state.close(b.id)
+        XCTAssertEqual(state.frontmost, a.id)
+        XCTAssertThrowsError(try state.document(b.id)) { XCTAssertEqual($0 as? ViewerError, .unknownDocument(b.id)) }
+        state.close(a.id)
+        XCTAssertNil(state.frontmost)
+        XCTAssertTrue(state.documents.isEmpty)
+    }
+
+    @MainActor
+    func testSetZOutOfRange() async throws {
+        let state = ViewerState(renderService: RenderService())
+        let doc = try await state.open(url: try twoSeriesFile())
+        XCTAssertThrowsError(try doc.setZ(5)) { XCTAssertTrue(self.isOutOfRange($0), "\($0)") }
+        XCTAssertThrowsError(try doc.setZ(-1)) { XCTAssertTrue(self.isOutOfRange($0), "\($0)") }
+        XCTAssertEqual(doc.z, 2)
+        try doc.setZ(4)
+        XCTAssertEqual(doc.z, 4)
+        XCTAssertThrowsError(try doc.setT(1)) { XCTAssertTrue(self.isOutOfRange($0), "\($0)") }
+        XCTAssertThrowsError(try doc.selectSeries(7)) { XCTAssertTrue(self.isOutOfRange($0), "\($0)") }
+    }
+
+    @MainActor
+    func testSetChannelClamps() async throws {
+        let state = ViewerState(renderService: RenderService())
+        let doc = try await state.open(url: try twoSeriesFile())
+        try doc.setChannel(0, min: 300)
+        XCTAssertEqual(doc.currentSettings[0].min, 254)
+        XCTAssertEqual(doc.currentSettings[0].max, 255)
+
+        try doc.setChannel(0, min: -5, max: 1000, gamma: 10)
+        XCTAssertEqual(doc.currentSettings[0].min, 0)
+        XCTAssertEqual(doc.currentSettings[0].max, 255)
+        XCTAssertEqual(doc.currentSettings[0].gamma, 5)
+
+        try doc.setChannel(1, visible: false, customColor: SIMD3(0.5, 2, -1), max: 0, gamma: 0)
+        XCTAssertEqual(doc.currentSettings[1].visible, false)
+        XCTAssertEqual(doc.currentSettings[1].customColor, SIMD3(0.5, 1, 0))
+        XCTAssertEqual(doc.currentSettings[1].max, 1)
+        XCTAssertEqual(doc.currentSettings[1].min, 0)
+        XCTAssertEqual(doc.currentSettings[1].gamma, 0.1, accuracy: 1e-6)
+
+        try doc.setChannel(1, lut: .cyan)
+        XCTAssertEqual(doc.currentSettings[1].lut, .cyan)
+        XCTAssertNil(doc.currentSettings[1].customColor, "choosing a LUT clears the custom colour")
+
+        XCTAssertThrowsError(try doc.setChannel(2, visible: true)) { XCTAssertTrue(self.isOutOfRange($0), "\($0)") }
+
+        // The settings setter goes through the same clamping.
+        var all = doc.currentSettings
+        all[0].min = 999
+        doc.currentSettings = all
+        XCTAssertEqual(doc.currentSettings[0].min, 254)
+    }
+
+    @MainActor
+    func testAutoContrastAll() async throws {
+        let state = ViewerState(renderService: RenderService())
+        let doc = try await state.open(url: try twoSeriesFile())
+        try await doc.autoContrast(channel: nil, low: 0.1, high: 99.9)
+        for c in 0..<2 {
+            let expected = try doc.file.autoContrast(series: 0, channel: c, z: doc.z, lowPercentile: 0.1,
+                                                     highPercentile: 99.9)
+            XCTAssertEqual(doc.currentSettings[c].min, expected.min, "channel \(c)")
+            XCTAssertEqual(doc.currentSettings[c].max, expected.max, "channel \(c)")
+            XCTAssertLessThan(doc.currentSettings[c].max, 255, "the 16x12 ramp does not reach 255")
+        }
+        XCTAssertGreaterThan(doc.currentSettings[1].min, doc.currentSettings[0].min, "channel 1 is offset by 37")
+
+        try await doc.autoContrast(channel: 0, low: 0, high: 50)
+        XCTAssertLessThan(doc.currentSettings[0].max, doc.currentSettings[1].max)
+        do {
+            try await doc.autoContrast(channel: 5, low: 0.1, high: 99.9)
+            XCTFail("expected outOfRange")
+        } catch {
+            XCTAssertTrue(isOutOfRange(error), "\(error)")
+        }
+    }
+
+    @MainActor
+    func testSelectUnreadableSeriesThrowsAndKeepsSelection() async throws {
+        let url = dir.appendingPathComponent("broken.lif")
+        try SyntheticLIFFile.write([
+            S(name: "Broken", width: 8, height: 8, channels: 1, depth: 2, missingBlock: true),
+            S(name: "Good", width: 8, height: 8, channels: 1, depth: 3),
+            S(name: "Good2", width: 8, height: 8, channels: 2, depth: 6),
+        ], to: url)
+        let state = ViewerState(renderService: RenderService())
+        let doc = try await state.open(url: url)
+        XCTAssertEqual(doc.selectedSeries, 1, "opening selects the first readable series")
+        try doc.selectSeries(2)
+        try doc.setZ(5)
+        XCTAssertThrowsError(try doc.selectSeries(0)) { XCTAssertEqual($0 as? LIFError, .missingBlock("M0")) }
+        XCTAssertEqual(doc.selectedSeries, 2)
+        XCTAssertEqual(doc.z, 5)
+        XCTAssertEqual(doc.currentSettings.count, 2)
+    }
+
+    // MARK: - Sidecar
+
+    @MainActor
+    func testSidecarRoundTrip() async throws {
+        let url = try twoSeriesFile()
+        let lifBytes = try Data(contentsOf: url)
+        let lifDate = try modificationDate(url)
+        let sidecar = Sidecar.url(for: url)
+        XCTAssertEqual(sidecar.lastPathComponent, "sample.lif.odak.json")
+
+        let state = ViewerState(renderService: RenderService())
+        let doc = try await state.open(url: url)
+        try doc.setChannel(1, gamma: 2.5)
+        try doc.setChannel(0, visible: false, customColor: SIMD3(0.25, 0.5, 1))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sidecar.path), "save is debounced")
+        let saved = await waitUntil { FileManager.default.fileExists(atPath: sidecar.path) }
+        XCTAssertTrue(saved, "sidecar written after the 500 ms debounce")
+        XCTAssertNil(doc.lastSidecarError)
+
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: sidecar)) as? [String: Any])
+        XCTAssertEqual(json["version"] as? Int, 1)
+        XCTAssertNotNil(json["autoApplied"] as? [Int])
+        XCTAssertNotNil((json["series"] as? [String: Any])?["0"])
+
+        state.close(doc.id)
+        let reopened = try await ViewerState(renderService: RenderService()).open(url: url)
+        XCTAssertEqual(reopened.currentSettings[1].gamma, 2.5)
+        XCTAssertEqual(reopened.currentSettings[0].visible, false)
+        XCTAssertEqual(reopened.currentSettings[0].customColor, SIMD3(0.25, 0.5, 1))
+        XCTAssertEqual(reopened.currentSettings[0].lut, .green)
+
+        XCTAssertEqual(try modificationDate(url), lifDate, ".lif mtime unchanged")
+        XCTAssertEqual(try Data(contentsOf: url), lifBytes, ".lif bytes unchanged")
+    }
+
+    @MainActor
+    func testSidecarPartialFileFallsBackToDefaults() async throws {
+        let url = try twoSeriesFile()
+        let partial = #"{ "series": { "0": [ { "gamma": 2 }, { "lut": "bogus", "max": 9999, "min": "x" } ], "9": [ {} ] }, "extra": true }"#
+        try Data(partial.utf8).write(to: Sidecar.url(for: url))
+        let doc = try await ViewerState(renderService: RenderService()).open(url: url)
+        XCTAssertEqual(doc.currentSettings[0], ChannelSettings(lut: .green, max: 255, gamma: 2))
+        XCTAssertEqual(doc.currentSettings[1], ChannelSettings(lut: .red, max: 255))
+        XCTAssertNil(doc.channelSettings[9])
+
+        // Wrong channel count for series 1 and an unreadable file both fall back to defaults.
+        try Data(#"{"version":1,"series":{"1":[{"gamma":3},{"gamma":3}]}}"#.utf8).write(to: Sidecar.url(for: url))
+        let doc2 = try await ViewerState(renderService: RenderService()).open(url: url)
+        try doc2.selectSeries(1)
+        XCTAssertEqual(doc2.currentSettings, [ChannelSettings(lut: .blue, max: 255)])
+
+        try Data("{ not json".utf8).write(to: Sidecar.url(for: url))
+        let doc3 = try await ViewerState(renderService: RenderService()).open(url: url)
+        XCTAssertEqual(doc3.currentSettings, [ChannelSettings(lut: .green, max: 255), ChannelSettings(lut: .red, max: 255)])
+    }
+
+    @MainActor
+    func testSidecarUnwritableDirectoryKeepsSettingsInMemory() async throws {
+        let url = try twoSeriesFile()
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path)
+        let doc = try await ViewerState(renderService: RenderService()).open(url: url)
+        try doc.setChannel(0, gamma: 3)
+        await doc.flushSidecar()
+        let failed = await waitUntil { doc.lastSidecarError != nil }
+        XCTAssertTrue(failed, "a failed write is recorded")
+        XCTAssertEqual(doc.currentSettings[0].gamma, 3)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: Sidecar.url(for: url).path))
+    }
+
+    // MARK: - Rendering / export
+
+    @MainActor
+    func testRenderCurrentSizeMatchesSeries() async throws {
+        try requireMetal()
+        let url = dir.appendingPathComponent("render.lif")
+        try SyntheticLIFFile.write([S(name: "R", width: 24, height: 16, channels: 2, depth: 3, bits: 12)], to: url)
+        let doc = try await ViewerState(renderService: RenderService()).open(url: url)
+        let image = try await doc.renderCurrent()
+        XCTAssertEqual(image.width, 24)
+        XCTAssertEqual(image.height, 16)
+        let doubled = try await doc.renderCurrent(scale: 2)
+        XCTAssertEqual(doubled.width, 48)
+        XCTAssertEqual(doubled.height, 32)
+        doc.setProjection(.max)
+        let projected = try await doc.renderCurrent()
+        XCTAssertEqual(projected.width, 24)
+        XCTAssertEqual(projected.height, 16)
+        try doc.setChannel(0, visible: false)
+        try doc.setChannel(1, visible: false)
+        let black = try await doc.renderCurrent()
+        XCTAssertEqual(black.width, 24)
+        do {
+            _ = try await doc.renderCurrent(scale: 3)
+            XCTFail("expected outOfRange")
+        } catch {
+            XCTAssertTrue(isOutOfRange(error), "\(error)")
+        }
+    }
+
+    @MainActor
+    func testExportCompositeWritesOneFile() async throws {
+        try requireMetal()
+        let doc = try await ViewerState(renderService: RenderService()).open(url: try twoSeriesFile())
+        let urls = try await doc.export(to: dir.appendingPathComponent("out.png"),
+                                        options: ExportOptions(format: .png, scaleBar: true, scale: 2))
+        XCTAssertEqual(urls.count, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: urls[0].path))
+        let (w, h) = try pixelSize(urls[0])
+        XCTAssertEqual(w, 32)
+        XCTAssertEqual(h, 24)
+
+        let raw = try await doc.export(to: dir.appendingPathComponent("raw.tif"),
+                                       options: ExportOptions(format: .tiffRaw))
+        XCTAssertEqual(raw.count, 1)
+        let source = try XCTUnwrap(CGImageSourceCreateWithURL(raw[0] as CFURL, nil))
+        XCTAssertEqual(CGImageSourceGetCount(source), 2, "one native page per visible channel")
+    }
+
+    @MainActor
+    func testExportSeparateWritesPerVisibleChannel() async throws {
+        try requireMetal()
+        let url = dir.appendingPathComponent("three.lif")
+        try SyntheticLIFFile.write([S(name: "T", width: 10, height: 6, channels: 3, depth: 2,
+                                      luts: ["Red", "Green", "Blue"])], to: url)
+        let doc = try await ViewerState(renderService: RenderService()).open(url: url)
+        try doc.setChannel(1, visible: false)
+        let urls = try await doc.export(to: dir.appendingPathComponent("sep.jpg"),
+                                        options: ExportOptions(format: .jpeg, channels: .separate))
+        XCTAssertEqual(urls.map(\.lastPathComponent), ["sep-Red.jpg", "sep-Blue.jpg"])
+        for u in urls {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: u.path), u.path)
+            let (w, h) = try pixelSize(u)
+            XCTAssertEqual(w, 10)
+            XCTAssertEqual(h, 6)
+        }
+        let raw = try await doc.export(to: dir.appendingPathComponent("sep.tif"),
+                                       options: ExportOptions(format: .tiffRaw, channels: .separate))
+        XCTAssertEqual(raw.count, 2)
+        XCTAssertTrue(raw.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+
+        doc.setProjection(.max)
+        await expectThrows(.outOfRange("raw export of a projection is not supported")) {
+            try await doc.export(to: self.dir.appendingPathComponent("proj.tif"),
+                                 options: ExportOptions(format: .tiffRaw))
+        }
+    }
+
+    // MARK: - Texture cache
+
+    func testByteCostLRUEvictsLeastRecentlyUsed() {
+        var lru = ByteCostLRU<String, Int>(budget: 10)
+        lru.insert(1, cost: 4, for: "a")
+        lru.insert(2, cost: 4, for: "b")
+        XCTAssertEqual(lru.value(for: "a"), 1)          // a is now most recent
+        lru.insert(3, cost: 4, for: "c")                // 12 > 10 → evict b
+        XCTAssertEqual(lru.keys, ["a", "c"])
+        XCTAssertEqual(lru.totalCost, 8)
+        lru.insert(4, cost: 11, for: "huge")            // larger than the budget: not kept
+        XCTAssertEqual(lru.keys, ["a", "c"])
+        lru.insert(5, cost: 10, for: "big")             // evicts everything else
+        XCTAssertEqual(lru.keys, ["big"])
+        XCTAssertEqual(lru.totalCost, 10)
+    }
+
+    @MainActor
+    func testTextureLRUEvictsByBytes() async throws {
+        try requireMetal()
+        let url = dir.appendingPathComponent("lru.lif")
+        try SyntheticLIFFile.write([S(name: "L", width: 16, height: 16, channels: 1, depth: 4)], to: url)
+        let service = RenderService(textureBudgetBytes: 600)   // two 256-byte planes fit, three do not
+        let doc = try await ViewerState(renderService: service).open(url: url)
+        func key(_ z: Int) -> TextureKey { TextureKey(fileURL: url, series: 0, channel: 0, z: z, t: 0) }
+
+        for z in [0, 1, 0, 2] {      // z0 is touched again after z1, so z1 is the least recently used
+            try doc.setZ(z)
+            _ = try await doc.renderCurrent()
+        }
+        let keys = await service.cachedTextureKeys()
+        let bytes = await service.cachedTextureBytes()
+        XCTAssertEqual(keys, [key(0), key(2)])
+        XCTAssertEqual(bytes, 512)
+        let budget = await service.textureBudgetBytes
+        XCTAssertEqual(budget, 600)
+        XCTAssertEqual(RenderService.defaultTextureBudgetBytes, 512 * 1024 * 1024)
+    }
+
+    // MARK: - Responsiveness
+
+    @MainActor
+    func testMainActorNeverBlocks() async throws {
+        try requireMetal()
+        let url = dir.appendingPathComponent("big.lif")
+        try SyntheticLIFFile.write([S(name: "Big", width: 1024, height: 1024, channels: 3, depth: 4)], to: url)
+        let heartbeat = Heartbeat()
+        heartbeat.start()
+        let doc = try await ViewerState(renderService: RenderService()).open(url: url)
+        for z in 0..<doc.seriesInfo.depth {
+            try doc.setZ(z)
+            _ = try await doc.renderCurrent()
+        }
+        _ = try await doc.renderCurrent(scale: 2)
+        doc.setProjection(.max)
+        _ = try await doc.renderCurrent()
+        try await doc.autoContrast(channel: nil, low: 0.1, high: 99.9)
+        _ = try await doc.export(to: dir.appendingPathComponent("big.png"), options: ExportOptions(format: .png))
+        _ = try await doc.export(to: dir.appendingPathComponent("big.jpg"),
+                                 options: ExportOptions(format: .jpeg, channels: .separate))
+        await heartbeat.stop()
+        XCTAssertGreaterThan(heartbeat.ticks, 5, "heartbeat ran during the work")
+        XCTAssertLessThan(heartbeat.maxGap, 0.050, "main actor was blocked for \(heartbeat.maxGap * 1000) ms")
+    }
+}
+
+/// Ticks on the main actor every 5 ms and records the longest gap between ticks.
+@MainActor
+private final class Heartbeat {
+    private(set) var maxGap: TimeInterval = 0
+    private(set) var ticks = 0
+    private var last: TimeInterval = 0
+    private var task: Task<Void, Never>?
+
+    func start() {
+        last = ProcessInfo.processInfo.systemUptime
+        task = Task { @MainActor in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000)
+                self.tick()
+            }
+        }
+    }
+
+    func stop() async {
+        task?.cancel()
+        await task?.value
+    }
+
+    private func tick() {
+        let now = ProcessInfo.processInfo.systemUptime
+        maxGap = max(maxGap, now - last)
+        last = now
+        ticks += 1
+    }
+}

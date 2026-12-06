@@ -1,0 +1,397 @@
+import Foundation
+import Combine
+import CoreGraphics
+import LIFKit
+import LIFRender
+
+public enum ProjectionMode: String, Codable, Sendable, CaseIterable {
+    case none, max
+}
+
+/// Identifies an open document; monotonically increasing per `ViewerState`.
+public struct DocumentID: Hashable, Codable, Sendable, CustomStringConvertible {
+    public let raw: Int
+
+    public init(raw: Int) {
+        self.raw = raw
+    }
+
+    public var description: String { String(raw) }
+}
+
+/// MCP-facing summary of a document's view state (returned after every state change).
+public struct DocumentState: Codable, Equatable {
+    public var series: Int
+    public var seriesName: String
+    public var z: Int
+    public var depth: Int
+    public var frames: Int
+    public var projection: ProjectionMode
+    public var channels: [ChannelSettings]
+    public var zoom: Double
+    /// X pixel size in µm.
+    public var pixelSizeMicrons: Double
+    /// Absolute Z step in µm (some files store it negative); nil for single-plane series.
+    public var zStepMicrons: Double?
+
+    public init(series: Int, seriesName: String, z: Int, depth: Int, frames: Int, projection: ProjectionMode,
+                channels: [ChannelSettings], zoom: Double, pixelSizeMicrons: Double, zStepMicrons: Double?) {
+        self.series = series
+        self.seriesName = seriesName
+        self.z = z
+        self.depth = depth
+        self.frames = frames
+        self.projection = projection
+        self.channels = channels
+        self.zoom = zoom
+        self.pixelSizeMicrons = pixelSizeMicrons
+        self.zStepMicrons = zStepMicrons
+    }
+}
+
+public enum ViewerError: Error, Equatable {
+    /// No document id was given and no document is frontmost.
+    case noDocument
+    case unknownDocument(DocumentID)
+}
+
+/// The selection part of a document's state, mutated only through `OpenDocument.mutateView(_:)`.
+struct ViewSelection: Equatable {
+    var series: Int
+    var z: Int
+    var t: Int
+    var projection: ProjectionMode
+}
+
+/// Percentile limits computed off the main actor.
+private struct AutoLimit: Sendable {
+    let channel: Int
+    let min: Int
+    let max: Int
+}
+
+/// A file opened and parsed off the main actor, with its sidecar.
+///
+/// `@unchecked Sendable`: `file` is immutable (see `SendableLIFFile`) and `sidecar` is plain value data.
+private struct LoadedFile: @unchecked Sendable {
+    let file: LIFFile
+    let sidecar: Sidecar.Contents?
+}
+
+// MARK: - OpenDocument
+
+/// One open .lif file and its view state. State only: file IO, histograms, GPU work and export run
+/// off the main actor (`RenderService`, detached tasks), so no method here blocks the UI.
+@MainActor
+public final class OpenDocument: ObservableObject, Identifiable {
+    public nonisolated let id: DocumentID
+    public let file: LIFFile
+
+    @Published public private(set) var selectedSeries: Int
+    @Published public private(set) var z: Int
+    @Published public private(set) var t: Int
+    @Published public private(set) var projection: ProjectionMode
+    /// Display settings per series index (filled on first selection, or from the sidecar).
+    @Published public private(set) var channelSettings: [Int: [ChannelSettings]]
+    @Published public var zoom: CGFloat = 1
+    @Published public var pan: CGPoint = .zero
+    /// Description of the last failed sidecar write (nil after a successful one). Settings stay in memory.
+    @Published public private(set) var lastSidecarError: String? = nil
+    /// Series whose auto-contrast was applied on first view (reserved for Task 14; persisted in the sidecar).
+    public private(set) var autoApplied: Set<Int>
+
+    let renderService: RenderService
+    private let sidecarWriter: SidecarWriter
+
+    init(id: DocumentID, file: LIFFile, sidecar: Sidecar.Contents?, renderService: RenderService,
+         sidecarWriter: SidecarWriter = SidecarWriter()) {
+        self.id = id
+        self.file = file
+        self.renderService = renderService
+        self.sidecarWriter = sidecarWriter
+        self.channelSettings = sidecar?.series.filter { file.series.indices.contains($0.key) } ?? [:]
+        self.autoApplied = Set(sidecar?.autoApplied ?? [])
+        let first = file.series.indices.first { file.unreadable[file.series[$0].id] == nil } ?? 0
+        self.selectedSeries = first
+        self.z = file.series.isEmpty ? 0 : file.series[first].depth / 2
+        self.t = 0
+        self.projection = .none
+        ensureSettings(for: first)
+    }
+
+    /// The selected series.
+    public var seriesInfo: LIFSeries { file.series[selectedSeries] }
+
+    /// Settings of the selected series, one per channel. Setting goes through `mutateSettings`.
+    public var currentSettings: [ChannelSettings] {
+        get { channelSettings[selectedSeries] ?? Self.defaultSettings(for: seriesInfo) }
+        set { mutateSettings { $0 = newValue } }
+    }
+
+    // MARK: Choke points
+
+    /// The single entry point for every settings change (undo and sidecar saving hook in here).
+    /// Applies `body` to the settings of `series` (default: the selected series), clamps the result to
+    /// the channels' bit depths and schedules a debounced sidecar save when anything changed.
+    func mutateSettings(series: Int? = nil, _ body: (inout [ChannelSettings]) -> Void) {
+        let index = series ?? selectedSeries
+        guard file.series.indices.contains(index) else { return }
+        let info = file.series[index]
+        let before = channelSettings[index] ?? Self.defaultSettings(for: info)
+        var settings = before
+        body(&settings)
+        settings = Self.conform(settings, to: info)
+        guard settings != before else {
+            if channelSettings[index] == nil { channelSettings[index] = settings }
+            return
+        }
+        channelSettings[index] = settings
+        scheduleSidecarSave()
+    }
+
+    /// The single entry point for selection, Z, T and projection changes. Callers validate first.
+    func mutateView(_ body: (inout ViewSelection) -> Void) {
+        let before = ViewSelection(series: selectedSeries, z: z, t: t, projection: projection)
+        var view = before
+        body(&view)
+        guard view != before else { return }
+        if view.series != selectedSeries { selectedSeries = view.series }
+        if view.z != z { z = view.z }
+        if view.t != t { t = view.t }
+        if view.projection != projection { projection = view.projection }
+        ensureSettings(for: view.series)
+    }
+
+    // MARK: Selection
+
+    /// Selects a series, resetting Z to `depth / 2`, T to 0 and projection to `.none`.
+    /// Throws `LIFError.outOfRange` for a bad index, or the series' error if it is unreadable
+    /// (the selection is then unchanged).
+    public func selectSeries(_ i: Int) throws {
+        guard file.series.indices.contains(i) else {
+            throw LIFError.outOfRange("series \(i) not in 0..<\(file.series.count)")
+        }
+        if let error = file.unreadable[file.series[i].id] { throw error }
+        let depth = file.series[i].depth
+        mutateView { $0 = ViewSelection(series: i, z: depth / 2, t: 0, projection: .none) }
+    }
+
+    /// Throws `LIFError.outOfRange` when `z` is outside `0..<depth`.
+    public func setZ(_ z: Int) throws {
+        let depth = seriesInfo.depth
+        guard z >= 0, z < depth else { throw LIFError.outOfRange("z \(z) not in 0..<\(depth)") }
+        mutateView { $0.z = z }
+    }
+
+    /// Throws `LIFError.outOfRange` when `t` is outside `0..<frames`.
+    public func setT(_ t: Int) throws {
+        let frames = seriesInfo.frames
+        guard t >= 0, t < frames else { throw LIFError.outOfRange("t \(t) not in 0..<\(frames)") }
+        mutateView { $0.t = t }
+    }
+
+    public func setProjection(_ mode: ProjectionMode) {
+        mutateView { $0.projection = mode }
+    }
+
+    // MARK: Channel settings
+
+    /// Changes the given fields of channel `c` of the selected series; nil leaves a field unchanged.
+    /// Setting `lut` without `customColor` clears any custom colour. Values are clamped:
+    /// `0 ≤ min < max ≤ 2^bits − 1` (min yields when they collide) and gamma to `0.1…5`.
+    public func setChannel(_ c: Int, visible: Bool? = nil, lut: LUTPreset? = nil, customColor: SIMD3<Float>? = nil,
+                           min: Int? = nil, max: Int? = nil, gamma: Float? = nil) throws {
+        let count = seriesInfo.channels.count
+        guard c >= 0, c < count else { throw LIFError.outOfRange("channel \(c) not in 0..<\(count)") }
+        mutateSettings { s in
+            if let visible { s[c].visible = visible }
+            if let lut {
+                s[c].lut = lut
+                if customColor == nil { s[c].customColor = nil }
+            }
+            if let customColor { s[c].customColor = customColor }
+            if let min { s[c].min = min }
+            if let max { s[c].max = max }
+            if let gamma { s[c].gamma = gamma }
+        }
+    }
+
+    /// Percentile stretch of one channel (nil: every channel) at the current Z. Histograms are computed
+    /// off the main actor; the result is applied to the series that was selected when the call started.
+    public func autoContrast(channel: Int? = nil, low: Double = 0.1, high: Double = 99.9) async throws {
+        let info = seriesInfo
+        if let channel, !info.channels.indices.contains(channel) {
+            throw LIFError.outOfRange("channel \(channel) not in 0..<\(info.channels.count)")
+        }
+        guard low.isFinite, high.isFinite, low >= 0, high <= 100, low < high else {
+            throw LIFError.outOfRange("percentiles \(low)…\(high)")
+        }
+        let channels = channel.map { [$0] } ?? Array(info.channels.indices)
+        let ref = SendableLIFFile(file: file)
+        let series = selectedSeries
+        let z = self.z
+        let limits = try await Task.detached(priority: .userInitiated) { () throws -> [AutoLimit] in
+            try channels.map { c in
+                let r = try ref.file.autoContrast(series: series, channel: c, z: z,
+                                                  lowPercentile: low, highPercentile: high)
+                return AutoLimit(channel: c, min: r.min, max: r.max)
+            }
+        }.value
+        mutateSettings(series: series) { s in
+            for limit in limits {
+                s[limit.channel].min = limit.min
+                s[limit.channel].max = limit.max
+            }
+        }
+    }
+
+    // MARK: Rendering and export
+
+    /// The full plane (or max projection) of the selected series, composited at `scale` (1 or 2).
+    /// GPU work runs in the `RenderService` actor.
+    public func renderCurrent(scale: Int = 1) async throws -> CGImage {
+        try await renderService.render(makeRequest(), scale: scale).image
+    }
+
+    /// Exports the current view as described by `options`; returns the written files.
+    /// `.tiffRaw` writes the native planes of the visible channels at the current Z (not supported
+    /// for projections).
+    public func export(to url: URL, options: ExportOptions) async throws -> [URL] {
+        try await renderService.export(makeRequest(), to: url, options: options)
+    }
+
+    public func stateSnapshot() -> DocumentState {
+        let info = seriesInfo
+        return DocumentState(series: selectedSeries, seriesName: info.name, z: z, depth: info.depth,
+                             frames: info.frames, projection: projection, channels: currentSettings,
+                             zoom: Double(zoom), pixelSizeMicrons: info.pixelSizeMicrons.x,
+                             zStepMicrons: info.zStepMicrons.map(abs))
+    }
+
+    // MARK: Sidecar
+
+    /// Writes a pending (debounced) sidecar save now and waits for it.
+    public func flushSidecar() async {
+        await sidecarWriter.flush()
+    }
+
+    private func scheduleSidecarSave() {
+        let data: Data
+        do {
+            data = try Sidecar.encode(channelSettings, autoApplied: Array(autoApplied))
+        } catch {
+            lastSidecarError = String(describing: error)
+            return
+        }
+        sidecarWriter.schedule(data, for: file.url) { error in
+            Task { @MainActor in self.lastSidecarError = error }
+        }
+    }
+
+    // MARK: Helpers
+
+    private func makeRequest() -> RenderRequest {
+        RenderRequest(file: file, series: selectedSeries, z: z, t: t, projection: projection,
+                      settings: currentSettings)
+    }
+
+    private func ensureSettings(for series: Int) {
+        guard file.series.indices.contains(series), channelSettings[series] == nil else { return }
+        channelSettings[series] = Self.defaultSettings(for: file.series[series])
+    }
+
+    /// Visible, LUT from the file's XML, full range of the channel's bit depth, gamma 1.
+    nonisolated static func defaultSettings(for channel: LIFChannel) -> ChannelSettings {
+        ChannelSettings(lut: channel.defaultLUT, max: maxValue(bitDepth: channel.bitDepth))
+    }
+
+    nonisolated static func defaultSettings(for series: LIFSeries) -> [ChannelSettings] {
+        series.channels.map(defaultSettings(for:))
+    }
+
+    nonisolated static func maxValue(bitDepth: Int) -> Int {
+        (1 << Swift.min(Swift.max(bitDepth, 1), 16)) - 1
+    }
+
+    /// Clamps to `0 ≤ min < max ≤ 2^bits − 1`, gamma `0.1…5` (non-finite → 1), colour components `0…1`.
+    nonisolated static func normalized(_ settings: ChannelSettings, bitDepth: Int) -> ChannelSettings {
+        var s = settings
+        let top = maxValue(bitDepth: bitDepth)
+        s.max = Swift.min(Swift.max(s.max, 1), top)
+        s.min = Swift.min(Swift.max(s.min, 0), s.max - 1)
+        s.gamma = s.gamma.isFinite ? Swift.min(Swift.max(s.gamma, 0.1), 5) : 1
+        if let c = s.customColor {
+            s.customColor = [c.x, c.y, c.z].allSatisfy(\.isFinite)
+                ? SIMD3(Swift.min(Swift.max(c.x, 0), 1), Swift.min(Swift.max(c.y, 0), 1), Swift.min(Swift.max(c.z, 0), 1))
+                : nil
+        }
+        return s
+    }
+
+    /// One normalised entry per channel of `series` (missing entries take defaults, extras are dropped).
+    nonisolated static func conform(_ settings: [ChannelSettings], to series: LIFSeries) -> [ChannelSettings] {
+        series.channels.map { channel in
+            let s = settings.indices.contains(channel.index) ? settings[channel.index] : defaultSettings(for: channel)
+            return normalized(s, bitDepth: channel.bitDepth)
+        }
+    }
+}
+
+// MARK: - ViewerState
+
+/// All open documents. State only; opening parses the file off the main actor.
+@MainActor
+public final class ViewerState: ObservableObject {
+    public static let shared = ViewerState()
+
+    @Published public private(set) var documents: [OpenDocument] = []
+    @Published public var frontmost: DocumentID?
+
+    public let renderService: RenderService
+    private var nextID = 1
+
+    public init(renderService: RenderService = RenderService()) {
+        self.renderService = renderService
+    }
+
+    /// Memory-maps and parses `url` off the main actor, loads its sidecar, and makes it frontmost.
+    /// Throws `LIFError.notALIF` for a file that is not a LIF container.
+    public func open(url: URL) async throws -> OpenDocument {
+        let loaded = try await Task.detached(priority: .userInitiated) { () throws -> LoadedFile in
+            let file = try LIFFile(url: url)
+            guard !file.series.isEmpty else {
+                throw LIFError.outOfRange("no image series in \(url.lastPathComponent)")
+            }
+            return LoadedFile(file: file, sidecar: Sidecar.loadContents(for: url, series: file.series))
+        }.value
+        let id = DocumentID(raw: nextID)
+        nextID += 1
+        let document = OpenDocument(id: id, file: loaded.file, sidecar: loaded.sidecar, renderService: renderService)
+        documents.append(document)
+        frontmost = id
+        return document
+    }
+
+    /// Closes a document: flushes its pending sidecar save and, when no other document shows the same
+    /// file, drops its cached textures and projections. Unknown ids are ignored.
+    public func close(_ id: DocumentID) {
+        guard let index = documents.firstIndex(where: { $0.id == id }) else { return }
+        let document = documents.remove(at: index)
+        if frontmost == id { frontmost = documents.last?.id }
+        Task { await document.flushSidecar() }
+        if !documents.contains(where: { $0.file.url == document.file.url }) {
+            let ref = SendableLIFFile(file: document.file)
+            let service = renderService
+            Task { await service.evict(ref) }
+        }
+    }
+
+    /// The document with `id`, or the frontmost one when `id` is nil.
+    public func document(_ id: DocumentID? = nil) throws -> OpenDocument {
+        guard let target = id ?? frontmost else { throw ViewerError.noDocument }
+        guard let document = documents.first(where: { $0.id == target }) else {
+            throw ViewerError.unknownDocument(target)
+        }
+        return document
+    }
+}
