@@ -8,8 +8,9 @@ public enum LIFXMLParser {
         let delegate = SeriesBuilder()
         let parser = XMLParser(data: Data(xml.utf8))
         parser.delegate = delegate
-        if !parser.parse() {
-            let msg = parser.parserError?.localizedDescription ?? "unknown XML error"
+        let ok = parser.parse()
+        if !ok || delegate.failure != nil || delegate.unbalanced {
+            let msg = parser.parserError?.localizedDescription ?? delegate.failure ?? "mismatched or unclosed tags"
             throw LIFError.badXML(msg)
         }
         return delegate.result
@@ -31,6 +32,9 @@ private final class SeriesBuilder: NSObject, XMLParserDelegate {
     }
 
     private(set) var result: [LIFSeries] = []
+    private(set) var failure: String?
+    private(set) var mismatched = false
+    var unbalanced: Bool { mismatched || !tags.isEmpty }
     private var tags: [String] = []
     private var frames: [Frame] = []
     private var nextID = 0
@@ -103,9 +107,14 @@ private final class SeriesBuilder: NSObject, XMLParserDelegate {
         }
     }
 
+    func parser(_ parser: XMLParser, parseErrorOccurred parseError: Error) {
+        failure = parseError.localizedDescription
+    }
+
     func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?,
                 qualifiedName qName: String?) {
-        defer { tags.removeLast() }
+        defer { if !tags.isEmpty { tags.removeLast() } }
+        if tags.last != elementName { mismatched = true; return }
         guard elementName == "Element", let f = frames.last, f.depth == tags.count else { return }
         frames.removeLast()
         guard f.hasImage,
