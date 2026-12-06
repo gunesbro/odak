@@ -1,0 +1,163 @@
+import SwiftUI
+import AppKit
+import LIFKit
+import OdakCore
+
+/// The menu bar (MenuBar design board). Every viewer command lives here with its shortcut, so Help ▸ Search
+/// finds it. Commands act on the key window's `WindowModel` (published with `focusedSceneObject`).
+///
+/// Shortcut notes:
+/// - ⌘1…⌘9 toggle channels, so Actual Size uses ⌥⌘0 instead of ⌘1.
+/// - The single-key shortcuts (←, →, M) are attached only while the canvas has keyboard focus (owner
+///   decision 1); otherwise they would steal keys from the search and slice fields.
+public struct OdakCommands: Commands {
+    let l10n: L10n
+    @FocusedObject private var window: WindowModel?
+
+    public init(l10n: L10n) {
+        self.l10n = l10n
+    }
+
+    public var body: some Commands {
+        SidebarCommands()
+        InspectorCommands()
+
+        // File
+        CommandGroup(replacing: .newItem) {
+            Button(l10n["Open…"]) { OpenCoordinator.shared.showOpenPanel() }
+                .keyboardShortcut("o")
+            RecentFilesMenu(l10n: l10n, recents: RecentFiles.shared)
+        }
+        CommandGroup(replacing: .importExport) {
+            // TODO(Task 9b): export sheet; TODO(Task 17): batch export and Export Again.
+            Button(l10n["Export…"]) { window?.showExportSheet = true }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .disabled(true)
+            Button(l10n["Export Max Projection…"]) {}
+                .keyboardShortcut("e", modifiers: [.command, .option, .shift])
+                .disabled(true)
+            Button(l10n["Export Again"]) {}
+                .keyboardShortcut("e")
+                .disabled(true)
+            Divider()
+            Button(l10n["Show .lif in Finder"]) {
+                if let url = window?.document?.file.url { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            }
+            .keyboardShortcut("r", modifiers: [.command, .shift])
+            .disabled(window?.document == nil)
+        }
+
+        // Edit: the system Undo/Redo items stay. They follow the key window's UndoManager and are disabled
+        // while there is nothing to undo. TODO(Task 14): register display-settings changes with the window's
+        // UndoManager so they become named ("Undo Gamma Change").
+
+        // View
+        CommandGroup(before: .sidebar) {
+            ViewMenuItems(l10n: l10n, window: window)
+        }
+
+        // Series
+        CommandMenu(l10n["Series"]) {
+            Button(l10n["Back"]) { window?.goBack() }
+                .keyboardShortcut("[")
+                .disabled(!(window?.canGoBack ?? false))
+            Button(l10n["Forward"]) { window?.goForward() }
+                .keyboardShortcut("]")
+                .disabled(!(window?.canGoForward ?? false))
+        }
+    }
+}
+
+/// File ▸ Open Recent.
+struct RecentFilesMenu: View {
+    let l10n: L10n
+    @ObservedObject var recents: RecentFiles
+
+    var body: some View {
+        Menu(l10n["Open Recent"]) {
+            ForEach(recents.items) { item in
+                Button(item.name) { OpenCoordinator.shared.open([item.url]) }
+            }
+            if !recents.items.isEmpty { Divider() }
+            Button(l10n["Clear Menu"]) { recents.clear() }
+                .disabled(recents.items.isEmpty)
+        }
+    }
+}
+
+/// The viewer part of the View menu.
+struct ViewMenuItems: View {
+    let l10n: L10n
+    let window: WindowModel?
+    @AppStorage("showScaleBar") private var showScaleBar = true
+
+    var body: some View {
+        if let window, let document = window.document {
+            DocumentViewItems(l10n: l10n, window: window, document: document)
+        } else {
+            Menu(l10n["Channels"]) {}.disabled(true)
+            Divider()
+            Button(l10n["Previous Slice"]) {}.disabled(true)
+            Button(l10n["Next Slice"]) {}.disabled(true)
+            Button(l10n["Max Projection"]) {}.disabled(true)
+        }
+        Divider()
+        Toggle(l10n["Show Scale Bar"], isOn: $showScaleBar)
+            .keyboardShortcut("b", modifiers: [.command, .shift])
+        Divider()
+        Button(l10n["Zoom In"]) { window?.viewport.zoomIn() }
+            .keyboardShortcut("+")
+            .disabled(window?.document == nil)
+        Button(l10n["Zoom Out"]) { window?.viewport.zoomOut() }
+            .keyboardShortcut("-")
+            .disabled(window?.document == nil)
+        Button(l10n["Zoom to Fit"]) { window?.viewport.zoomToFit() }
+            .keyboardShortcut("0")
+            .disabled(window?.document == nil)
+        Button(l10n["Actual Size"]) { window?.viewport.actualSize() }
+            .keyboardShortcut("0", modifiers: [.command, .option])
+            .disabled(window?.document == nil)
+        Divider()
+        Button(l10n["Show Metadata"]) { window?.showMetadata() }
+            .keyboardShortcut("i")
+            .disabled(window?.document == nil)
+        Divider()
+    }
+}
+
+/// Items that depend on the document's state (observed so checkmarks stay current).
+struct DocumentViewItems: View {
+    let l10n: L10n
+    @ObservedObject var window: WindowModel
+    @ObservedObject var document: OpenDocument
+
+    var body: some View {
+        let settings = document.currentSettings
+        let canvas = window.canvasHasFocus
+        let hasZ = document.seriesInfo.depth > 1 && !window.isMultiSelect
+        Menu(l10n["Channels"]) {
+            ForEach(Array(settings.prefix(9).enumerated()), id: \.offset) { c, channel in
+                Toggle(channelTitle(c, channel.lut), isOn: Binding(
+                    get: { channel.visible },
+                    set: { try? document.setChannel(c, visible: $0) }))
+                    .keyboardShortcut(KeyEquivalent(Character(String(c + 1))), modifiers: .command)
+            }
+        }
+        Divider()
+        Button(l10n["Previous Slice"]) { window.stepZ(by: -1) }
+            .keyboardShortcut(canvas ? KeyboardShortcut(.leftArrow, modifiers: []) : nil)
+            .disabled(!hasZ || document.projection == .max || document.z == 0)
+        Button(l10n["Next Slice"]) { window.stepZ(by: 1) }
+            .keyboardShortcut(canvas ? KeyboardShortcut(.rightArrow, modifiers: []) : nil)
+            .disabled(!hasZ || document.projection == .max || document.z >= document.seriesInfo.depth - 1)
+        Toggle(l10n["Max Projection"], isOn: Binding(
+            get: { document.projection == .max },
+            set: { document.setProjection($0 ? .max : .none) }))
+            .keyboardShortcut(canvas ? KeyboardShortcut("m", modifiers: []) : nil)
+            .disabled(!hasZ)
+    }
+
+    private func channelTitle(_ index: Int, _ lut: LUTPreset) -> String {
+        l10n.format("Ch%lld (%@)", index + 1, ViewerFormat.lutName(lut, l10n: l10n))
+    }
+}
