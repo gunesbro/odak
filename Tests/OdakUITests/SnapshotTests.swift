@@ -15,15 +15,21 @@ import OdakCore
 final class SnapshotTests: XCTestCase {
     private static let variants: [(lang: String, dark: Bool)] = [("en", false), ("en", true), ("tr", false), ("tr", true)]
     private var dir: URL!
+    /// `@AppStorage` for the views under test: a throwaway suite, never `UserDefaults.standard`.
+    private var defaultsSuite = ""
+    private var defaults: UserDefaults!
 
     override func setUp() {
         super.setUp()
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("odak-snap-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defaultsSuite = "odak-snap-\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: defaultsSuite)
     }
 
     override func tearDown() {
         try? FileManager.default.removeItem(at: dir)
+        defaults.removePersistentDomain(forName: defaultsSuite)
         super.tearDown()
     }
 
@@ -106,7 +112,8 @@ final class SnapshotTests: XCTestCase {
     // MARK: Capture
 
     /// Hosts `view` off-screen at `size`, lets the run loop settle (tasks, list rows), captures it to
-    /// `<name>-<lang>-<light|dark>.png` and returns the bitmap.
+    /// `<name>-<lang>-<light|dark>.png` and returns the bitmaps. Every snapshotted view shows text, so the
+    /// English and Turkish bitmaps must differ: that proves the language reaches the view.
     @MainActor
     @discardableResult
     private func snapshot<V: View>(_ name: String, size: CGSize, settle: TimeInterval = 0.4,
@@ -119,6 +126,7 @@ final class SnapshotTests: XCTestCase {
             let appearance = NSAppearance(named: variant.dark ? .darkAqua : .aqua)
             let root = view()
                 .localized(L10n(code: variant.lang))
+                .defaultAppStorage(defaults)
                 .frame(width: size.width, height: size.height)
                 .background(Color(nsColor: .windowBackgroundColor))
             let hosting = NSHostingView(rootView: root)
@@ -144,7 +152,17 @@ final class SnapshotTests: XCTestCase {
             window.contentView = nil
             window.close()
         }
+        for (en, tr) in [(0, 2), (1, 3)] {
+            XCTAssertTrue(Self.bitmapsDiffer(reps[en], reps[tr]),
+                          "\(name): the en and tr snapshots are identical, so the language did not reach the view")
+        }
         return reps
+    }
+
+    static func bitmapsDiffer(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) -> Bool {
+        guard a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh, a.bytesPerPlane == b.bytesPerPlane,
+              !a.isPlanar, !b.isPlanar, let pa = a.bitmapData, let pb = b.bitmapData else { return true }
+        return memcmp(pa, pb, a.bytesPerPlane) != 0
     }
 
     private func distinctColours(_ rep: NSBitmapImageRep, limit: Int = 16) -> Int {
@@ -166,8 +184,7 @@ final class SnapshotTests: XCTestCase {
     @MainActor
     func testToolbarTitle() throws {
         try snapshot("toolbar-title", size: CGSize(width: 480, height: 44)) {
-            ToolbarTitle(title: "rfp gfp lc3",
-                         subtitle: "20261201_hatali deneyler.lif · TCS SP8 · 40x/1.30")
+            LocalizedToolbarTitle()
         }
     }
 
@@ -178,13 +195,11 @@ final class SnapshotTests: XCTestCase {
                                 opened: Date(timeIntervalSince1970: 1_795_000_000)))
         recents.note(RecentFile(path: "/Users/lab/20261201_hatali deneyler.lif", seriesCount: 29,
                                 bytes: 192_000_000, opened: Date()))
-        UserDefaults.standard.removeObject(forKey: "emptyState.tipsHidden")
         try snapshot("empty-state", size: CGSize(width: 1000, height: 720)) {
             EmptyStateView(recents: recents)
         }
         try snapshot("empty-state-failure", size: CGSize(width: 1000, height: 420)) {
-            EmptyStateView(recents: RecentFiles(defaults: UserDefaults(suiteName: "odak-snap-\(UUID().uuidString)")!),
-                           isDropTargeted: true, failure: ("notes.lif", "This file isn’t a Leica LIF file."))
+            FailureEmptyState(recents: RecentFiles(defaults: UserDefaults(suiteName: "odak-snap-\(UUID().uuidString)")!))
         }
     }
 
@@ -257,6 +272,30 @@ final class SnapshotTests: XCTestCase {
         try snapshot("main-window-empty", size: CGSize(width: 1280, height: 780), settle: 0.5) {
             MainWindow(fileURL: .constant(nil), recents: recents, coordinator: OpenCoordinator())
         }
+    }
+}
+
+/// The toolbar title as an open document shows it, formatted in the current language ("40x/1,30" in Turkish).
+private struct LocalizedToolbarTitle: View {
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        ToolbarTitle(title: "rfp gfp lc3",
+                     subtitle: ViewerFormat.subtitle(fileName: "20261201_hatali deneyler.lif",
+                                                     metadata: LIFMetadata(magnification: 40, numericalAperture: 1.3,
+                                                                           systemType: "TCS SP8"),
+                                                     locale: l10n.locale))
+    }
+}
+
+/// The empty state with a failed open, worded in the current language.
+private struct FailureEmptyState: View {
+    let recents: RecentFiles
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        EmptyStateView(recents: recents, isDropTargeted: true,
+                       failure: ("notes.lif", UserFacingError.notALIF.message(l10n)))
     }
 }
 

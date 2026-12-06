@@ -104,6 +104,8 @@ public final class OpenDocument: ObservableObject, Identifiable {
     /// Description of the last genuine `requestRender` failure; nil after a successful render. A request that
     /// is superseded or cancelled is not a failure and leaves this unchanged.
     @Published public private(set) var lastRenderError: String? = nil
+    /// The error behind `lastRenderError`, for callers that word it for people (the UI). Set and cleared with it.
+    public private(set) var lastRenderFailure: (any Error)? = nil
 
     let renderService: RenderService
     private let sidecarWriter: SidecarWriter
@@ -304,10 +306,14 @@ public final class OpenDocument: ObservableObject, Identifiable {
         case .success(let result):
             if let last = lastDeliveredRevision, result.revision < last { return nil }
             lastDeliveredRevision = result.revision
+            lastRenderFailure = nil
             if lastRenderError != nil { lastRenderError = nil }
             return result
         case .failure(let error):
-            if !(error is CancellationError) { lastRenderError = String(describing: error) }
+            if !(error is CancellationError) {
+                lastRenderFailure = error
+                lastRenderError = String(describing: error)
+            }
             return nil
         }
     }

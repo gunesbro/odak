@@ -248,7 +248,7 @@ final class LogicTests: XCTestCase {
 
         await model.close()
         XCTAssertNil(model.document)
-        XCTAssertNil(model.image)
+        XCTAssertNil(model.canvas.image)
         XCTAssertTrue(viewer.documents.isEmpty)
         XCTAssertEqual(model.phase, .empty)
     }
@@ -272,14 +272,14 @@ final class LogicTests: XCTestCase {
                                 recents: RecentFiles(defaults: UserDefaults(suiteName: "odak-ui-\(UUID().uuidString)")!))
         await model.load(try sampleFile())
         let doc = try XCTUnwrap(model.document)
-        let rendered = await waitUntil { model.image != nil }
+        let rendered = await waitUntil { model.canvas.image != nil }
         XCTAssertTrue(rendered)
-        XCTAssertEqual(model.image?.width, 64)
-        let first = model.image
+        XCTAssertEqual(model.canvas.image?.width, 64)
+        let first = model.canvas.image
         model.stepZ(by: 1)
-        let followed = await waitUntil { model.image !== first }
+        let followed = await waitUntil { model.canvas.image !== first }
         XCTAssertTrue(followed)
-        XCTAssertNil(model.renderError)
+        XCTAssertNil(model.canvas.failure)
         XCTAssertEqual(model.viewport.imageSize, CGSize(width: 64, height: 48))
         _ = doc
         await model.close()

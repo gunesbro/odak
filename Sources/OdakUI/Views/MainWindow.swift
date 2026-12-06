@@ -30,7 +30,11 @@ public struct MainWindow: View {
             .navigationTitle(windowTitle)
             .navigationSubtitle(windowSubtitle)
             .toolbar { toolbar }
-            .background(WindowConfigurator())
+            .background(WindowConfigurator(onWillClose: { [model, coordinator] in
+                // The window is really closing (not a tab being hidden): release the document.
+                coordinator.windowClosed(model.id)
+                Task { await model.close() }
+            }))
             .dropDestination(for: URL.self) { urls, _ in
                 let lifs = urls.filter(OpenCoordinator.isLIF)
                 guard !lifs.isEmpty else { return false }
@@ -38,6 +42,7 @@ public struct MainWindow: View {
                 return true
             } isTargeted: { dropTargeted = $0 }
             .focusedSceneObject(model)
+            .focusedSceneObject(model.canvasFocus)
             .sheet(isPresented: $model.showExportSheet) {
                 ExportPlaceholderSheet(seriesCount: model.selection.count).localized(l10n)
             }
@@ -45,18 +50,22 @@ public struct MainWindow: View {
                 if let fileURL { await model.load(fileURL) }
             }
             .onAppear { coordinator.windowAppeared(model.id, openWindow: openWindow) }
-            .onChange(of: model.phase, initial: true) { syncRegistration() }
+            .onChange(of: model.phase, initial: true) {
+                // A failed open clears the scene value, so opening the same file again (after fixing it,
+                // or once it finished copying) runs the load again instead of matching the old task id.
+                if case .failed = model.phase { fileURL = nil }
+                syncRegistration()
+            }
             .onChange(of: activeState, initial: true) { _, state in
                 if state == .key {
                     coordinator.windowBecameKey(model.id)
                     model.becameKey()
                 }
             }
-            .onDisappear {
-                coordinator.windowClosed(model.id)
-                let model = self.model
-                Task { await model.close() }
-            }
+            // The document lives as long as the NSWindow (`WindowConfigurator.onWillClose`). `onDisappear` can also come
+            // for a window that stays open (a background tab), so it only does cleanup that is safe then:
+            // hide the pixel readout.
+            .onDisappear { model.pointerMoved(toImagePixel: nil) }
     }
 
     // MARK: Content
@@ -92,11 +101,9 @@ public struct MainWindow: View {
 
     private var failure: (name: String, message: String)? {
         guard case .failed(let url, let reason) = model.phase else { return nil }
-        switch reason {
-        case .notALIF: return (url.lastPathComponent, l10n["This file isn’t a Leica LIF file."])
-        case .other(let detail): return (url.lastPathComponent, detail)
-        }
+        return (url.lastPathComponent, reason.message(l10n))
     }
+
 
     // MARK: Title
 
@@ -212,9 +219,15 @@ struct ProjectionPickerDisabled: View {
 struct ViewerDetail: View {
     @ObservedObject var model: WindowModel
     @ObservedObject var document: OpenDocument
+    @Environment(\.l10n) private var l10n
 
     var body: some View {
-        ViewportView(model: model, probe: model.probe, pixelSizeMicrons: document.seriesInfo.pixelSizeMicrons.x)
+        let series = document.seriesInfo
+        ViewportView(model: model, canvas: model.canvas, probe: model.probe,
+                     pixelSizeMicrons: series.pixelSizeMicrons.x,
+                     accessibilityLabel: ViewerFormat.canvasAccessibilityLabel(
+                        name: series.name, z: document.z, depth: series.depth,
+                        maxProjection: document.projection == .max, l10n: l10n))
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if document.seriesInfo.depth > 1, !model.isMultiSelect {
                     ZBar(document: document) { model.setZ($0) }
@@ -223,24 +236,28 @@ struct ViewerDetail: View {
     }
 }
 
-/// The black canvas with its overlays.
+/// The black canvas with its overlays. Observes only the canvas, the readout and (through the canvas view)
+/// the viewport; `model` is not observed here, it only receives events.
 struct ViewportView: View {
-    @ObservedObject var model: WindowModel
+    let model: WindowModel
+    @ObservedObject var canvas: CanvasModel
     @ObservedObject var probe: PixelProbe
     let pixelSizeMicrons: Double
+    let accessibilityLabel: String
     @AppStorage("showScaleBar") private var showScaleBar = true
     @Environment(\.l10n) private var l10n
 
     var body: some View {
-        ImageCanvas(image: model.image, viewport: model.viewport, accessibilityLabel: l10n["Image"],
-                    onFocusChange: { model.canvasFocusChanged($0) },
+        ImageCanvas(image: canvas.image, viewport: model.viewport, accessibilityLabel: accessibilityLabel,
+                    onFocusChange: { model.canvasFocusChanged(firstResponder: $0, windowIsKey: $1,
+                                                              hasAttachedSheet: $2) },
                     onPointer: { model.pointerMoved(toImagePixel: $0) },
                     onKey: { handle($0) })
             .overlay(alignment: .topTrailing) {
                 ZoomCapsule(viewport: model.viewport).padding(12)
             }
             .overlay(alignment: .bottomTrailing) {
-                if showScaleBar, model.image != nil {
+                if showScaleBar, canvas.image != nil {
                     ScaleBarOverlay(pixelSizeMicrons: pixelSizeMicrons, viewport: model.viewport)
                         .padding(.trailing, 28)
                         .padding(.bottom, 26)
@@ -254,11 +271,12 @@ struct ViewportView: View {
             }
             .overlay(alignment: .top) {
                 Group {
-                    if model.isRenderingSlowly {
+                    if canvas.isRenderingSlowly {
                         StatusPill(text: l10n["Rendering…"],
                                    detail: l10n["You can work while the rest loads"])
-                    } else if let error = model.renderError {
-                        StatusPill(text: l10n["Couldn’t render this view"], detail: error, showsProgress: false)
+                    } else if let failure = canvas.failure {
+                        StatusPill(text: l10n["Couldn’t render this view"], detail: failure.message(l10n),
+                                   showsProgress: false)
                     }
                 }
                 .padding(.top, 12)
@@ -278,15 +296,45 @@ struct ViewportView: View {
 }
 
 /// Hides the window's own title text (the toolbar shows `ToolbarTitle` centred instead) while keeping the
-/// title for the Window menu, Mission Control and tabs.
+/// title for the Window menu, Mission Control and tabs, and reports when the NSWindow really closes
+/// (`willCloseNotification`). Hiding a native tab or other view-tree changes do not close the window.
 private struct WindowConfigurator: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { ConfiguratorView() }
-    func updateNSView(_ nsView: NSView, context: Context) {}
+    var onWillClose: () -> Void
+
+    func makeNSView(context: Context) -> ConfiguratorView {
+        let view = ConfiguratorView()
+        view.onWillClose = onWillClose
+        return view
+    }
+
+    func updateNSView(_ nsView: ConfiguratorView, context: Context) {
+        nsView.onWillClose = onWillClose
+    }
 
     final class ConfiguratorView: NSView {
+        var onWillClose: () -> Void = {}
+        private weak var observedWindow: NSWindow?
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            if let observedWindow, observedWindow !== newWindow {
+                NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification,
+                                                          object: observedWindow)
+                self.observedWindow = nil
+            }
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            window?.titleVisibility = .hidden
+            guard let window, window !== observedWindow else { return }
+            window.titleVisibility = .hidden
+            observedWindow = window
+            NotificationCenter.default.addObserver(self, selector: #selector(windowWillClose(_:)),
+                                                   name: NSWindow.willCloseNotification, object: window)
+        }
+
+        @objc private func windowWillClose(_ notification: Notification) {
+            onWillClose()
         }
     }
 }

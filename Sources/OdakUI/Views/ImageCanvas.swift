@@ -4,9 +4,29 @@ import QuartzCore
 
 /// Keys the canvas handles itself while it has keyboard focus (the View menu offers the same commands and
 /// shows these single-key shortcuts only while the canvas is focused, owner decision 1).
-enum CanvasKey {
+enum CanvasKey: Equatable {
     case previousSlice, nextSlice, toggleProjection, zoomIn
+
+    /// Plain keys the canvas handles while it is first responder (the menu's single-key shortcuts' fallback).
+    static func plainKey(keyCode: UInt16, characters: String?, flags: NSEvent.ModifierFlags) -> CanvasKey? {
+        let flags = flags.intersection(.deviceIndependentFlagsMask).subtracting([.function, .numericPad, .capsLock])
+        guard flags.isEmpty else { return nil }
+        switch keyCode {
+        case 123: return .previousSlice
+        case 124: return .nextSlice
+        default: return characters?.lowercased() == "m" ? .toggleProjection : nil
+        }
+    }
+
+    /// ⌘= zooms in, a hidden alias of View ▸ Zoom In (⌘+), as in Preview: on most layouts "+" needs Shift.
+    static func keyEquivalent(characters: String?, flags: NSEvent.ModifierFlags) -> CanvasKey? {
+        let flags = flags.intersection(.deviceIndependentFlagsMask).subtracting([.function, .numericPad, .capsLock])
+        return flags == .command && characters == "=" ? .zoomIn : nil
+    }
 }
+
+/// Whether the canvas has keyboard focus in the key window: (first responder, window is key, sheet attached).
+typealias CanvasFocusHandler = (_ firstResponder: Bool, _ windowIsKey: Bool, _ hasAttachedSheet: Bool) -> Void
 
 /// The viewport: shows the latest rendered composite and handles zoom and pan.
 ///
@@ -20,7 +40,7 @@ struct ImageCanvas: NSViewRepresentable {
     let image: CGImage?
     @ObservedObject var viewport: ViewportModel
     var accessibilityLabel: String
-    var onFocusChange: (Bool) -> Void = { _ in }
+    var onFocusChange: CanvasFocusHandler = { _, _, _ in }
     var onPointer: (CGPoint?) -> Void = { _ in }
     var onKey: (CanvasKey) -> Void = { _ in }
 
@@ -40,7 +60,7 @@ struct ImageCanvas: NSViewRepresentable {
 
 final class CanvasNSView: NSView {
     var viewport: ViewportModel?
-    var onFocusChange: (Bool) -> Void = { _ in }
+    var onFocusChange: CanvasFocusHandler = { _, _, _ in }
     var onPointer: (CGPoint?) -> Void = { _ in }
     var onKey: (CanvasKey) -> Void = { _ in }
 
@@ -49,6 +69,8 @@ final class CanvasNSView: NSView {
     private var transform = ViewportTransform()
     private var lastDragPoint: CGPoint?
     private var tracking: NSTrackingArea?
+    private var isFirstResponder = false
+    private weak var observedWindow: NSWindow?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -56,7 +78,8 @@ final class CanvasNSView: NSView {
         layerContentsRedrawPolicy = .never
         layer?.backgroundColor = NSColor.black.cgColor
         imageLayer.magnificationFilter = .nearest
-        imageLayer.minificationFilter = .linear
+        // Trilinear (mipmapped) when zoomed out, so dense puncta do not alias into noise.
+        imageLayer.minificationFilter = .trilinear
         imageLayer.contentsGravity = .resize
         imageLayer.isOpaque = true
         layer?.addSublayer(imageLayer)
@@ -104,20 +127,65 @@ final class CanvasNSView: NSView {
     // MARK: Focus
 
     override func becomeFirstResponder() -> Bool {
-        onFocusChange(true)
+        isFirstResponder = true
+        reportFocus()
         return true
     }
 
     override func resignFirstResponder() -> Bool {
-        onFocusChange(false)
+        isFirstResponder = false
+        reportFocus()
         return true
+    }
+
+    /// Reports focus as the menu needs it: first responder in a key window without a sheet. A sheet (the Open
+    /// panel, an export sheet) or another window becoming key turns the single-key shortcuts off.
+    private func reportFocus() {
+        onFocusChange(isFirstResponder, window?.isKeyWindow ?? false, window?.attachedSheet != nil)
+    }
+
+    private static let windowNotifications: [Notification.Name] = [
+        NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+        NSWindow.willBeginSheetNotification, NSWindow.didEndSheetNotification,
+    ]
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if let observedWindow, observedWindow !== newWindow {
+            for name in Self.windowNotifications {
+                NotificationCenter.default.removeObserver(self, name: name, object: observedWindow)
+            }
+            self.observedWindow = nil
+        }
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        guard let window else {
+            isFirstResponder = false
+            reportFocus()
+            return
+        }
+        if window !== observedWindow {
+            observedWindow = window
+            for name in Self.windowNotifications {
+                NotificationCenter.default.addObserver(self, selector: #selector(windowStateChanged(_:)),
+                                                       name: name, object: window)
+            }
+        }
         // Take keyboard focus when the window opens so ←/→/M work at once.
-        if let window, window.firstResponder === window || window.firstResponder == nil {
+        if window.firstResponder === window || window.firstResponder == nil {
             window.makeFirstResponder(self)
+        }
+        reportFocus()
+    }
+
+    @objc private func windowStateChanged(_ notification: Notification) {
+        // willBeginSheet arrives before `attachedSheet` is set: the sheet is about to be attached.
+        if notification.name == NSWindow.willBeginSheetNotification {
+            onFocusChange(isFirstResponder, false, true)
+        } else {
+            reportFocus()
         }
     }
 
@@ -199,22 +267,26 @@ final class CanvasNSView: NSView {
         }
     }
 
-    // MARK: Keys (fallback when the menu does not claim them)
+    // MARK: Keys
 
+    /// Fallback for ←/→/M when the menu does not claim them.
     override func keyDown(with event: NSEvent) {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        switch event.keyCode {
-        case 123 where flags.subtracting([.function, .numericPad]).isEmpty: onKey(.previousSlice)
-        case 124 where flags.subtracting([.function, .numericPad]).isEmpty: onKey(.nextSlice)
-        default:
-            let chars = event.charactersIgnoringModifiers?.lowercased()
-            if flags.isEmpty, chars == "m" {
-                onKey(.toggleProjection)
-            } else if flags == .command, chars == "=" {
-                onKey(.zoomIn)
-            } else {
-                super.keyDown(with: event)
-            }
+        if let key = CanvasKey.plainKey(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers,
+                                        flags: event.modifierFlags) {
+            onKey(key)
+        } else {
+            super.keyDown(with: event)
         }
+    }
+
+    /// The hidden ⌘= alias for Zoom In. Key equivalents reach every view of the key window, so it works
+    /// wherever focus is in the window, and never while a sheet or another window is key.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, image != nil,
+           let key = CanvasKey.keyEquivalent(characters: event.charactersIgnoringModifiers, flags: event.modifierFlags) {
+            onKey(key)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
     }
 }

@@ -8,11 +8,16 @@ import OdakCore
 ///
 /// Shortcut notes:
 /// - ⌘1…⌘9 toggle channels, so Actual Size uses ⌥⌘0 instead of ⌘1.
-/// - The single-key shortcuts (←, →, M) are attached only while the canvas has keyboard focus (owner
-///   decision 1); otherwise they would steal keys from the search and slice fields.
+/// - The single-key shortcuts (←, →, M) are attached only while the canvas has keyboard focus in the key
+///   window with no sheet attached (owner decision 1, `CanvasFocus.shortcutsEnabled`); otherwise they would
+///   steal keys from the search and slice fields, the Open panel or a sheet's text fields.
+/// - ⌘= is a hidden alias of Zoom In, handled by the canvas as a key equivalent (`CanvasKey.keyEquivalent`).
+/// - `WindowModel` changes only on selection, history and sheet state, and `CanvasFocus` only on focus changes,
+///   so rendered frames never re-evaluate the menu bar.
 public struct OdakCommands: Commands {
     let l10n: L10n
     @FocusedObject private var window: WindowModel?
+    @FocusedObject private var canvasFocus: CanvasFocus?
 
     public init(l10n: L10n) {
         self.l10n = l10n
@@ -53,7 +58,7 @@ public struct OdakCommands: Commands {
 
         // View
         CommandGroup(before: .sidebar) {
-            ViewMenuItems(l10n: l10n, window: window)
+            ViewMenuItems(l10n: l10n, window: window, canvasHasFocus: canvasFocus?.isActive ?? false)
         }
 
         // Series
@@ -89,11 +94,12 @@ struct RecentFilesMenu: View {
 struct ViewMenuItems: View {
     let l10n: L10n
     let window: WindowModel?
+    let canvasHasFocus: Bool
     @AppStorage("showScaleBar") private var showScaleBar = true
 
     var body: some View {
         if let window, let document = window.document {
-            DocumentViewItems(l10n: l10n, window: window, document: document)
+            DocumentViewItems(l10n: l10n, window: window, document: document, canvasHasFocus: canvasHasFocus)
         } else {
             Menu(l10n["Channels"]) {}.disabled(true)
             Divider()
@@ -130,10 +136,11 @@ struct DocumentViewItems: View {
     let l10n: L10n
     @ObservedObject var window: WindowModel
     @ObservedObject var document: OpenDocument
+    let canvasHasFocus: Bool
 
     var body: some View {
         let settings = document.currentSettings
-        let canvas = window.canvasHasFocus
+        let canvas = canvasHasFocus
         let hasZ = document.seriesInfo.depth > 1 && !window.isMultiSelect
         Menu(l10n["Channels"]) {
             ForEach(Array(settings.prefix(9).enumerated()), id: \.offset) { c, channel in

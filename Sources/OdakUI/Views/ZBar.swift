@@ -63,7 +63,9 @@ public struct ZBar: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .layoutPriority(-1)
+                // Laid out before the flexible slider, so the slider gives up width first and the divider is
+                // never left without its text; the text only truncates once the slider is at its minimum.
+                .layoutPriority(1)
         }
         .padding(.horizontal, 16)
         .frame(height: 48)

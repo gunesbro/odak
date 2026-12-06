@@ -37,10 +37,18 @@ jobs:
           path: ${{ runner.temp }}/snapshots
           if-no-files-found: warn
       - run: swift build -c release
-      - run: ls -l .build/release/Odak && du -sh .build/release/Odak_OdakUI.bundle || true
+      - name: Check release binary and resource bundles
+        run: |
+          ls -l .build/release/Odak
+          test -d .build/release/Odak_OdakUI.bundle
+          test -d .build/release/Odak_LIFRender.bundle
+          du -sh .build/release/*.bundle
       - uses: actions/upload-artifact@v4
         with:
           name: odak-binaries
+          # Odak loads resources through Bundle.module from the bundles next to the executable (strings from
+          # Odak_OdakUI.bundle, shaders from Odak_LIFRender.bundle); without them it stops at launch.
           path: |
             .build/release/Odak
+            .build/release/*.bundle
             .build/release/odak-mcp

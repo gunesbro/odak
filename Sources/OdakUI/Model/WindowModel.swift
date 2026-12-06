@@ -4,20 +4,20 @@ import CoreGraphics
 import LIFKit
 import LIFRender
 import OdakCore
+import os
 
 /// Inspector tabs; Task 9b fills them.
 public enum InspectorTab: String, CaseIterable, Sendable {
     case channels, info, export
 }
 
-/// Why a file could not be opened (the view words it).
-public enum OpenFailure: Equatable, Sendable {
-    case notALIF
-    case other(String)
-}
+/// Why a file could not be opened (the view words it with `UserFacingError.message`).
+public typealias OpenFailure = UserFacingError
 
-/// Per-window view state: the window's document, its rendered image, sidebar selection and history.
-/// State only; opening, rendering, thumbnails and the pixel readout run off the main actor.
+/// Per-window view state: the window's document, sidebar selection and history. The rendered image lives in
+/// `canvas` and the canvas focus in `canvasFocus`, so frames and focus changes never re-evaluate the views and
+/// menus that observe this object. State only; opening, rendering, thumbnails and the pixel readout run off
+/// the main actor.
 @MainActor
 public final class WindowModel: ObservableObject {
     public enum Phase: Equatable {
@@ -31,22 +31,20 @@ public final class WindowModel: ObservableObject {
     @Published public private(set) var phase: Phase = .empty
     @Published public private(set) var document: OpenDocument?
     @Published public private(set) var thumbnails: ThumbnailStore?
-    /// The latest delivered render of the current view; released when the window closes.
-    @Published public private(set) var image: CGImage?
-    /// Shown when a render has taken longer than `pillDelay` (never a modal spinner).
-    @Published public private(set) var isRenderingSlowly = false
-    @Published public private(set) var renderError: String?
     /// Sidebar selection (⌘/⇧-click for several). One selected series is shown in the canvas.
     @Published public private(set) var selection: Set<Int> = []
     @Published public var searchText = ""
     @Published public var showInspector = false
     @Published public var inspectorTab: InspectorTab = .channels
     @Published public var showExportSheet = false
-    @Published public private(set) var canvasHasFocus = false
     @Published public private(set) var backStack: [Int] = []
     @Published public private(set) var forwardStack: [Int] = []
     @Published public private(set) var fileBytes: Int64?
 
+    /// The image, slow-render pill and render failure (observed only by the viewport).
+    public let canvas = CanvasModel()
+    /// Whether the canvas has keyboard focus in the key window (observed by the menu bar).
+    public let canvasFocus = CanvasFocus()
     public let viewport = ViewportModel()
     public let probe = PixelProbe()
     public let viewer: ViewerState
@@ -88,10 +86,9 @@ public final class WindowModel: ObservableObject {
             fileBytes = bytes
             recents.note(RecentFile(path: url.path, seriesCount: doc.file.series.count, bytes: bytes ?? 0,
                                     opened: Date()))
-        } catch let error as LIFError where error == .notALIF {
-            phase = .failed(url, .notALIF)
         } catch {
-            phase = .failed(url, .other(String(describing: error)))
+            Logger.ui.error("Opening \(url.lastPathComponent, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+            phase = .failed(url, UserFacingError(error))
         }
     }
 
@@ -105,13 +102,11 @@ public final class WindowModel: ObservableObject {
         probe.stop()
         thumbnails?.removeAll()
         thumbnails = nil
-        image = nil
+        canvas.reset()
         selection = []
         backStack = []
         forwardStack = []
         fileBytes = nil
-        isRenderingSlowly = false
-        renderError = nil
         let doc = document
         document = nil
         phase = .empty
@@ -149,28 +144,43 @@ public final class WindowModel: ObservableObject {
     /// render of the newest revision, so scrubbing shows frames continuously instead of cancelling every one.
     private func scheduleRender() {
         guard let doc = document, !renderInFlight else { return }
-        renderInFlight = true
         requestedRevision = doc.revision
+        let info = doc.seriesInfo
+        // No tiling yet: a plane larger than one GPU texture gets a clear message instead of a failed render.
+        if CanvasModel.isTooLarge(width: info.width, height: info.height) {
+            pillTask?.cancel()
+            if canvas.image != nil { canvas.image = nil }
+            if canvas.isRenderingSlowly { canvas.isRenderingSlowly = false }
+            let failure = UserFacingError.planeTooLarge(width: info.width, height: info.height)
+            if canvas.failure != failure { canvas.failure = failure }
+            return
+        }
+        renderInFlight = true
         pillTask?.cancel()
         pillTask = Task { [weak self] in
             try? await Task.sleep(for: Self.pillDelay)
             guard !Task.isCancelled, let self, self.renderInFlight else { return }
-            self.isRenderingSlowly = true
+            self.canvas.isRenderingSlowly = true
         }
         Task { [weak self] in
             let result = await doc.requestRender(scale: 1)
             guard let self, self.document === doc else { return }
             self.renderInFlight = false
+            let canvas = self.canvas
             if let result {
-                self.image = result.image
+                canvas.image = result.image
                 self.viewport.setImageSize(CGSize(width: result.image.width, height: result.image.height))
             }
-            self.renderError = doc.lastRenderError
+            let failure = doc.lastRenderFailure.map { UserFacingError($0) }
+            if let raw = doc.lastRenderError, failure != canvas.failure {
+                Logger.ui.error("Render failed: \(raw, privacy: .public)")
+            }
+            if canvas.failure != failure { canvas.failure = failure }
             if doc.revision != self.requestedRevision {
                 self.scheduleRender()
             } else {
                 self.pillTask?.cancel()
-                self.isRenderingSlowly = false
+                if canvas.isRenderingSlowly { canvas.isRenderingSlowly = false }
             }
         }
     }
@@ -259,8 +269,10 @@ public final class WindowModel: ObservableObject {
 
     // MARK: Canvas
 
-    func canvasFocusChanged(_ focused: Bool) {
-        if canvasHasFocus != focused { canvasHasFocus = focused }
+    /// The canvas's first-responder status, or its window's key or sheet status, changed.
+    func canvasFocusChanged(firstResponder: Bool, windowIsKey: Bool, hasAttachedSheet: Bool) {
+        canvasFocus.update(canvasIsFirstResponder: firstResponder, windowIsKey: windowIsKey,
+                           hasAttachedSheet: hasAttachedSheet)
     }
 
     /// The pointer moved over image pixel (x, y), or left the image (nil).

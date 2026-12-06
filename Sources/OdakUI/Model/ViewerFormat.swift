@@ -46,6 +46,15 @@ public enum ViewerFormat {
         return parts.joined(separator: " · ")
     }
 
+    /// The canvas's VoiceOver label: "rfp gfp lc3 2, slice 3 of 5", "rfp gfp lc3 2, max projection", or the
+    /// series name alone for a single plane.
+    public static func canvasAccessibilityLabel(name: String, z: Int, depth: Int, maxProjection: Bool,
+                                                l10n: L10n) -> String {
+        guard depth > 1 else { return name }
+        if maxProjection { return l10n.format("%@, max projection", name) }
+        return l10n.format("%@, slice %lld of %lld", name, z + 1, depth)
+    }
+
     /// Deepest channel bit depth of a series.
     public static func bitDepth(_ series: LIFSeries) -> Int {
         series.channels.map(\.bitDepth).max() ?? 8

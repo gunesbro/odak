@@ -49,9 +49,14 @@ public struct SeriesList: View {
                             Spacer(minLength: 4)
                             Text(verbatim: "\(group.members.count)")
                                 .fontWeight(.regular)
+                                .monospacedDigit()
                                 .foregroundStyle(.secondary)
+                                .fixedSize()
+                                .layoutPriority(1)
                                 .accessibilityLabel(l10n.format("%lld series", group.members.count))
                         }
+                        // The header runs to the column's edge; inset the count like the rows' trailing content.
+                        .padding(.trailing, SeriesRow.trailingInset)
                         .contextMenu {
                             Button(l10n.format("Select All in “%@”", group.name)) { selectAll(in: group) }
                         }
@@ -63,7 +68,7 @@ public struct SeriesList: View {
         .overlay {
             if groups.isEmpty {
                 Text(l10n["No Matches"])
-                    .font(.system(size: 12))
+                    .font(.callout)
                     .foregroundStyle(.secondary)
             }
         }
@@ -109,6 +114,8 @@ public struct SeriesList: View {
             }
             Button(sorted.count > 1 ? l10n.format("Export %lld Series…", sorted.count) : l10n["Export…"]) {}
                 .disabled(true)   // Task 9b (single) and Task 17 (batch)
+            Button(l10n["Export Max Projection…"]) {}
+                .disabled(true)   // Task 9b
             Divider()
             Button(sorted.count > 1 ? l10n["Copy Names"] : l10n["Copy Name"]) {
                 let names = sorted.map { file.series[$0].name }.joined(separator: "\n")
@@ -129,6 +136,10 @@ public struct SeriesList: View {
 
 /// One sidebar row: 36 pt thumbnail, name, dimensions line and a Z badge for stacks.
 struct SeriesRow: View {
+    /// Space between the row's trailing content (the Z badge) and the list row's edge; group header counts
+    /// use the same inset so they line up and are not clipped.
+    static let trailingInset: CGFloat = 6
+
     let series: LIFSeries
     let index: Int
     let error: LIFError?
@@ -148,12 +159,12 @@ struct SeriesRow: View {
                     .foregroundStyle(error == nil ? HierarchicalShapeStyle.primary : HierarchicalShapeStyle.secondary)
                 if error != nil {
                     Text(l10n["Can’t read this series"])
-                        .font(.system(size: 11))
+                        .font(.subheadline)
                         .foregroundStyle(.orange)
                         .lineLimit(1)
                 } else {
                     Text(ViewerFormat.dims(series, l10n: l10n))
-                        .font(.system(size: 11))
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -161,7 +172,7 @@ struct SeriesRow: View {
             Spacer(minLength: 0)
             if series.depth > 1, error == nil {
                 Text(verbatim: "Z")
-                    .font(.system(size: 10).monospaced())
+                    .font(.caption.monospaced())
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
                     .background(Color.secondary.opacity(0.22), in: RoundedRectangle(cornerRadius: 4))
@@ -170,6 +181,7 @@ struct SeriesRow: View {
             }
         }
         .padding(.vertical, 6)
+        .padding(.trailing, Self.trailingInset)
         .help(error.map(errorHelp) ?? series.name)
         .accessibilityElement(children: .combine)
         .task(id: index) {
@@ -184,7 +196,7 @@ struct SeriesRow: View {
         Group {
             if error != nil {
                 Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 16))
+                    .font(.title3)
                     .foregroundStyle(.orange)
                     .frame(width: 36, height: 36)
                     .background(.quaternary, in: shape)
@@ -238,7 +250,7 @@ struct SidebarFooter: View {
             Spacer(minLength: 6)
             MCPStatusView(status: mcpStatus)
         }
-        .font(.system(size: 11))
+        .font(.subheadline)
         .foregroundStyle(.secondary)
         .padding(.horizontal, 14)
         .frame(height: 30)

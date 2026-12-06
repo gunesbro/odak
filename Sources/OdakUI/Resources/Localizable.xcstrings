@@ -1,6 +1,26 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "%@, max projection": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@, maks. projeksiyon"
+          }
+        }
+      }
+    },
+    "%@, slice %lld of %lld": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@, kesit %lld / %lld"
+          }
+        }
+      }
+    },
     "%lld bit": {
       "localizations": {
         "tr": {
@@ -451,6 +471,16 @@
         }
       }
     },
+    "Image data is missing from the file. It may be incomplete.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dosyada görüntü verisi eksik. Dosya tamamlanmamış olabilir."
+          }
+        }
+      }
+    },
     "Info": {
       "localizations": {
         "tr": {
@@ -631,6 +661,16 @@
         }
       }
     },
+    "Odak doesn’t have permission to read this file.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odak’ın bu dosyayı okuma izni yok."
+          }
+        }
+      }
+    },
     "Open": {
       "localizations": {
         "tr": {
@@ -667,6 +707,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Aç…"
+          }
+        }
+      }
+    },
+    "Part of the file is damaged.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dosyanın bir kısmı bozuk."
           }
         }
       }
@@ -831,6 +881,16 @@
         }
       }
     },
+    "Something went wrong while reading this file.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu dosya okunurken bir sorun oluştu."
+          }
+        }
+      }
+    },
     "Step %@": {
       "localizations": {
         "tr": {
@@ -841,12 +901,102 @@
         }
       }
     },
+    "The file can’t be found. It may have been moved or deleted.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dosya bulunamıyor. Taşınmış ya da silinmiş olabilir."
+          }
+        }
+      }
+    },
+    "The file ends early. It may be incomplete or still copying.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dosya beklenenden önce bitiyor. Eksik olabilir ya da hâlâ kopyalanıyor olabilir."
+          }
+        }
+      }
+    },
+    "The file’s description of its images can’t be read.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dosyadaki görüntü tanımları okunamıyor."
+          }
+        }
+      }
+    },
+    "The graphics processor couldn’t draw this image.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grafik işlemci bu görüntüyü çizemedi."
+          }
+        }
+      }
+    },
+    "The image couldn’t be saved.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Görüntü kaydedilemedi."
+          }
+        }
+      }
+    },
+    "The requested image isn’t in this file.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "İstenen görüntü bu dosyada yok."
+          }
+        }
+      }
+    },
+    "This Mac has no graphics processor Odak can use.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu Mac’te Odak’ın kullanabileceği bir grafik işlemci yok."
+          }
+        }
+      }
+    },
     "This file isn’t a Leica LIF file.": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
             "value": "Bu dosya bir Leica LIF dosyası değil."
+          }
+        }
+      }
+    },
+    "This image is %lld × %lld pixels. Odak can show images up to %lld pixels on a side.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu görüntü %lld × %lld piksel. Odak, bir kenarı en fazla %lld piksel olan görüntüleri gösterebilir."
+          }
+        }
+      }
+    },
+    "This series stores its image data in a way Odak can’t read.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu seri, görüntü verisini Odak’ın okuyamadığı bir biçimde saklıyor."
           }
         }
       }
