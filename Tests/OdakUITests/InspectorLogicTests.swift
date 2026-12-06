@@ -395,7 +395,8 @@ final class InspectorLogicTests: XCTestCase {
         let task = Task { await controller.export(doc, preferences: raw, destination: .folder(out.path)) }
         await Task.yield()   // the export starts and freezes the view (z = 2) before its first suspension
         try doc.setZ(4)   // changes after the call must not leak into the names or the content
-        let outcome = try XCTUnwrap(await task.value)
+        let result = await task.value
+        let outcome = try XCTUnwrap(result)
         XCTAssertEqual(outcome.written.map(\.lastPathComponent).sorted(), ["A_z3_Ch1.tif", "A_z3_Ch2.tif"])
         XCTAssertEqual(store.menu.recent, [DestinationMenuModel.normalize(out.path)])
 
