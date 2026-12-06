@@ -9,23 +9,25 @@ public enum GammaScale {
     public static let neutral: Float = 1
     /// Half-width of the detent around 1.0.
     public static let detent: Float = 0.04
+    private static let lowD = 0.1, highD = 5.0
 
     /// Slider position (0…1) of `gamma`, clamped.
     public static func position(for gamma: Float) -> Double {
         let g = Double(min(max(gamma.isFinite ? gamma : neutral, minimum), maximum))
-        return log(g / Double(minimum)) / log(Double(maximum / minimum))
+        return min(max(log(g / lowD) / log(highD / lowD), 0), 1)
     }
 
     /// Gamma at slider position `p` (clamped to 0…1), snapped to the detent and rounded to 0.01.
     public static func gamma(at p: Double) -> Float {
         let t = min(max(p.isFinite ? p : 0, 0), 1)
-        let g = Double(minimum) * pow(Double(maximum / minimum), t)
+        let g = lowD * pow(highD / lowD, t)
         return snapped(Float((g * 100).rounded() / 100))
     }
 
     /// 1.0 when `gamma` is within the detent, otherwise `gamma` clamped to 0.1…5.
     public static func snapped(_ gamma: Float) -> Float {
-        if abs(gamma - neutral) <= detent { return neutral }
+        // A small tolerance so 0.96 and 1.04 (not exact in binary) are inside.
+        if abs(gamma - neutral) <= detent + 1e-5 { return neutral }
         return min(max(gamma, minimum), maximum)
     }
 

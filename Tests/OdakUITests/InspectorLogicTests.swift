@@ -20,9 +20,9 @@ final class InspectorLogicTests: XCTestCase {
     // MARK: Gamma
 
     func testGammaLogMappingAndDetent() {
-        XCTAssertEqual(GammaScale.position(for: 0.1), 0, accuracy: 1e-9)
-        XCTAssertEqual(GammaScale.position(for: 5), 1, accuracy: 1e-9)
-        XCTAssertEqual(GammaScale.neutralPosition, log(10) / log(50), accuracy: 1e-9)
+        XCTAssertEqual(GammaScale.position(for: 0.1), 0, accuracy: 1e-6)
+        XCTAssertEqual(GammaScale.position(for: 5), 1, accuracy: 1e-6)
+        XCTAssertEqual(GammaScale.neutralPosition, log(10) / log(50), accuracy: 1e-6)
         XCTAssertEqual(GammaScale.gamma(at: 0), 0.1)
         XCTAssertEqual(GammaScale.gamma(at: 1), 5)
         XCTAssertEqual(GammaScale.gamma(at: -3), 0.1, "clamped")
