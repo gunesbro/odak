@@ -1868,12 +1868,12 @@
         }
       }
     },
-    "Raw TIFF · all channels": {
+    "Raw TIFF · visible channels": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ham TIFF · tüm kanallar"
+            "value": "Ham TIFF · görünür kanallar"
           }
         }
       }
@@ -2664,16 +2664,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "objektif, piksel boyutu, kanal adları"
-          }
-        }
-      }
-    },
-    "objective, pixel size, display settings": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "objektif, piksel boyutu, görüntü ayarları"
           }
         }
       }

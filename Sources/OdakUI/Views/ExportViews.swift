@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 import LIFKit
 import LIFRender
 import OdakCore
@@ -130,10 +131,23 @@ struct ExportTab: View {
     @ObservedObject var document: OpenDocument
     @ObservedObject var exporter: ExportController
     @State private var destination: ExportDestination = .defaultFolder
+    /// Settings ▸ Export as last seen; refreshed when `export.defaults` or `export.defaultFolder` change, so the
+    /// subtitles, the blockers and the Default folder badge follow Settings while the tab is open.
+    @State private var defaults: ExportPreferences?
+    @State private var defaultFolderPath: String?
     @Environment(\.l10n) private var l10n
 
+    /// The preset's choices on top of the export defaults *as stored now*: the buttons call this when clicked,
+    /// so a change in Settings ▸ Export is never missed.
+    nonisolated static func presetPreferences(_ preset: ExportPreset, store: ExportSettingsStore) -> ExportPreferences {
+        preset.apply(to: store.defaultPreferences)
+    }
+
     var body: some View {
-        let base = exporter.store.defaultPreferences
+        let base = defaults ?? exporter.store.defaultPreferences
+        // Both @State values are read here, so a change in Settings re-renders the tab.
+        let defaultPath = defaults == nil ? exporter.store.defaultFolder.path
+            : (defaultFolderPath ?? exporter.store.fallbackFolder.path)
         let series = document.seriesInfo
         VStack(alignment: .leading, spacing: 8) {
             Text(l10n["Quick export"].uppercased(with: l10n.locale))
@@ -144,7 +158,9 @@ struct ExportTab: View {
                 let prefs = preset.apply(to: base)
                 let blocker = ExportController.blocker(document, prefs, l10n: l10n)
                 Button {
-                    Task { await model.export(preferences: prefs, destination: destination, l10n: l10n) }
+                    // Read at click time; the export refuses a blocked choice itself (and says why).
+                    let current = Self.presetPreferences(preset, store: exporter.store)
+                    Task { await model.export(preferences: current, destination: destination, l10n: l10n) }
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: icon(preset))
@@ -180,8 +196,7 @@ struct ExportTab: View {
                 HStack(spacing: 6) {
                     DestinationPicker(selection: $destination, lifURL: document.file.url, store: exporter.store)
                         .frame(maxWidth: .infinity)
-                    if DestinationMenuModel.canonical(destination, defaultFolder: exporter.store.defaultFolder.path)
-                        == .defaultFolder {
+                    if DestinationMenuModel.canonical(destination, defaultFolder: defaultPath) == .defaultFolder {
                         Text(l10n["Default folder"]).font(.system(size: 11)).foregroundStyle(.secondary)
                             .lineLimit(1).fixedSize()
                     }
@@ -215,8 +230,23 @@ struct ExportTab: View {
             Spacer()
         }
         .padding(EdgeInsets(top: 10, leading: 12, bottom: 12, trailing: 12))
-        .onAppear { destination = exporter.store.lastDestination }
-        .onChange(of: destination) { _, new in exporter.store.lastDestination = new }
+        .onAppear {
+            // The pop-up starts at the last destination used; picking another one is not remembered until an
+            // export to it succeeds (ExportController.remember).
+            destination = exporter.store.lastDestination
+            refreshDefaults()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: RunLoop.main)) { _ in refreshDefaults() }
+    }
+
+    /// Re-reads the two Settings ▸ Export values the tab shows; assigns only on change (no extra renders).
+    private func refreshDefaults() {
+        let store = exporter.store
+        let stored = store.defaultPreferences
+        if defaults != stored { defaults = stored }
+        let folder = store.defaultFolderPath
+        if defaultFolderPath != folder { defaultFolderPath = folder }
     }
 
     private func icon(_ preset: ExportPreset) -> String {
@@ -231,7 +261,7 @@ struct ExportTab: View {
         switch preset {
         case .jpeg1x: return l10n["JPEG · 1× · scale bar"]
         case .png2x: return l10n["PNG · 2× · scale bar"]
-        case .rawTIFF: return l10n["Raw TIFF · all channels"]
+        case .rawTIFF: return l10n["Raw TIFF · visible channels"]
         }
     }
 

@@ -7,7 +7,7 @@ public struct SettingsView: View {
     let store: ExportSettingsStore
     @Environment(\.l10n) private var l10n
 
-    public init(store: ExportSettingsStore = ExportSettingsStore()) {
+    public init(store: ExportSettingsStore) {
         self.store = store
     }
 
@@ -147,7 +147,7 @@ struct ExportSettingsTab: View {
                 LabeledContent(l10n["Metadata"]) {
                     Toggle(l10n["Embed metadata"], isOn: $prefs.embedMetadata)
                 }
-                note(l10n["objective, pixel size, display settings"])
+                note(l10n["objective, pixel size, channel names"])
             }
             Divider().padding(.vertical, 4)
             Section {

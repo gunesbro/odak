@@ -21,7 +21,7 @@ struct OdakApp: App {
         .commands { OdakCommands(l10n: l10n) }
 
         Settings {
-            SettingsView()
+            SettingsView(store: .shared)
                 .localized(l10n)
         }
     }

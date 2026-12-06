@@ -90,10 +90,30 @@ public struct DestinationMenuModel: Equatable, Sendable {
         }
     }
 
+    /// Lexical only, never the file system (this runs on the main actor; a folder may be on a slow or
+    /// unmounted volume): expands `~`, drops empty and `.` components, applies `..`, removes a trailing slash.
+    /// Symbolic links (`/var` ↔ `/private/var`) are resolved once, off the main actor, by the export's
+    /// pre-flight (`resolved(_:)`) before a folder is remembered.
     static func normalize(_ path: String) -> String {
-        var p = (path as NSString).standardizingPath
-        if p.count > 1, p.hasSuffix("/") { p.removeLast() }
-        return p
+        let expanded = (path as NSString).expandingTildeInPath
+        let absolute = expanded.hasPrefix("/")
+        var parts: [Substring] = []
+        for part in expanded.split(separator: "/", omittingEmptySubsequences: true) {
+            switch part {
+            case ".": continue
+            case "..": if !parts.isEmpty, parts.last != ".." { parts.removeLast() } else if !absolute { parts.append(part) }
+            default: parts.append(part)
+            }
+        }
+        let joined = parts.joined(separator: "/")
+        if absolute { return "/" + joined }
+        return joined.isEmpty ? "." : joined
+    }
+
+    /// `path` with symbolic links resolved (and a leading `/private` stripped where macOS does), then
+    /// normalised. Touches the file system: call it off the main actor.
+    static func resolved(_ path: String) -> String {
+        normalize(URL(fileURLWithPath: normalize(path), isDirectory: true).resolvingSymlinksInPath().path)
     }
 }
 
@@ -212,6 +232,10 @@ public enum ExportPreset: String, CaseIterable, Sendable {
 /// UserDefaults only, no file system: safe on the main actor.
 /// `@unchecked Sendable`: `UserDefaults` is thread-safe.
 public struct ExportSettingsStore: @unchecked Sendable {
+    /// The app's store on `UserDefaults.standard`, shared by the windows and Settings (its init, and so the
+    /// legacy migration, runs once per launch).
+    public static let shared = ExportSettingsStore()
+
     public static let defaultsKey = "export.defaults"
     public static let lastUsedKey = "export.lastUsed"
     public static let defaultFolderKey = "export.defaultFolder"

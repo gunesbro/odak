@@ -92,6 +92,18 @@ enum ExportPlacement {
 /// Thrown when the destination folder does not exist any more.
 private struct ExportFolderMissing: Error {}
 
+/// The destination and the default folder with symbolic links resolved (by the pre-flight, off the main actor).
+struct ResolvedFolders: Sendable, Equatable {
+    let folder: String
+    let defaultFolder: String
+}
+
+/// What the export's pre-flight found: the staging folder (nil when Skip has nothing to do) and the paths.
+private struct Preflight: Sendable {
+    let staging: URL?
+    let paths: ResolvedFolders
+}
+
 /// Runs exports for one window and remembers the last choices for ⌘E. The sheet and the inspector's Export
 /// tab observe it (only `isExporting` and `failure` change, and only around an export).
 @MainActor
@@ -152,8 +164,9 @@ public final class ExportController: ObservableObject {
         let folder = store.folderURL(destination, lifURL: document.file.url)
         // The fallback default folder (~/Pictures/Odak Exports) is created on first use; any other missing
         // folder is an error.
-        let createIfMissing = store.defaultFolderIsFallback && folder.standardizedFileURL.path
-            == store.defaultFolder.standardizedFileURL.path
+        let defaultFolder = store.defaultFolder
+        let createIfMissing = store.defaultFolderIsFallback
+            && DestinationMenuModel.normalize(folder.path) == DestinationMenuModel.normalize(defaultFolder.path)
         let ext = preferences.fileExtension
         let names = ExportPlacement.names(
             template: preferences.template, series: snapshot.seriesName,
@@ -168,7 +181,7 @@ public final class ExportController: ObservableObject {
             // Checks and staging off the main actor (a network volume can stall). A missing folder is not
             // re-created: the destination was moved or deleted. Staging sits next to the targets (same volume,
             // so placing is a rename and a half-written file never carries a real name).
-            let staging = try await Self.detached { () throws -> URL? in
+            let preflight = try await Self.detached { () throws -> Preflight in
                 let fm = FileManager.default
                 var isDirectory: ObjCBool = false
                 if createIfMissing, !fm.fileExists(atPath: folder.path) {
@@ -177,13 +190,19 @@ public final class ExportController: ObservableObject {
                 guard fm.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else {
                     throw ExportFolderMissing()
                 }
-                if policy == .skip, ExportPlacement.allExist(names, fileExtension: ext, in: folder) { return nil }
+                // Symbolic links are resolved here, once, so the recents and the default-folder comparison
+                // see one spelling per folder (/var and /private/var are the same folder).
+                let paths = ResolvedFolders(folder: DestinationMenuModel.resolved(folder.path),
+                                            defaultFolder: DestinationMenuModel.resolved(defaultFolder.path))
+                if policy == .skip, ExportPlacement.allExist(names, fileExtension: ext, in: folder) {
+                    return Preflight(staging: nil, paths: paths)
+                }
                 let staging = folder.appendingPathComponent(".odak-export-\(UUID().uuidString)", isDirectory: true)
                 try fm.createDirectory(at: staging, withIntermediateDirectories: false)
-                return staging
+                return Preflight(staging: staging, paths: paths)
             }
-            guard let staging else {
-                remember(preferences, destination)
+            guard let staging = preflight.staging else {
+                remember(preferences, destination, preflight.paths)
                 return ExportOutcome(written: [], skipped: names.count)
             }
             defer { Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: staging) } }
@@ -192,7 +211,7 @@ public final class ExportController: ObservableObject {
             let outcome = try await Self.detached {
                 try ExportPlacement.place(produced, names: names, fileExtension: ext, in: folder, policy: policy)
             }
-            remember(preferences, destination)
+            remember(preferences, destination, preflight.paths)
             return outcome
         } catch is CancellationError {
             return nil
@@ -207,15 +226,23 @@ public final class ExportController: ObservableObject {
         }
     }
 
-    private func remember(_ preferences: ExportPreferences, _ destination: ExportDestination) {
+    /// The only writer of the last used choices and the last destination: called after a successful export.
+    /// A `.folder` is remembered by its resolved path; one that is the default folder counts as the default and
+    /// takes no recent slot.
+    private func remember(_ preferences: ExportPreferences, _ destination: ExportDestination, _ paths: ResolvedFolders) {
         store.saveLastUsed(preferences)
-        let canonical = DestinationMenuModel.canonical(destination, defaultFolder: store.defaultFolder.path)
-        store.lastDestination = canonical
-        if case .folder(let path) = canonical {
-            var menu = store.menu
-            menu.note(path)
-            store.menu = menu
+        guard case .folder = destination else {
+            store.lastDestination = destination
+            return
         }
+        if paths.folder == paths.defaultFolder {
+            store.lastDestination = .defaultFolder
+            return
+        }
+        store.lastDestination = .folder(paths.folder)
+        var menu = store.menu
+        menu.note(paths.folder)
+        store.menu = menu
     }
 
     /// A recent folder that no longer exists leaves the recents and stops being the last destination (the

@@ -526,7 +526,7 @@ final class InspectorLogicTests: XCTestCase {
         let result = await task.value
         let outcome = try XCTUnwrap(result)
         XCTAssertEqual(outcome.written.map(\.lastPathComponent).sorted(), ["A_z3_Ch1.tif", "A_z3_Ch2.tif"])
-        XCTAssertEqual(store.menu.recent, [DestinationMenuModel.normalize(out.path)])
+        XCTAssertEqual(store.menu.recent, [DestinationMenuModel.resolved(out.path)])
 
         let gone = dir.appendingPathComponent("gone")
         var menu = store.menu
@@ -540,6 +540,82 @@ final class InspectorLogicTests: XCTestCase {
         XCTAssertFalse(store.menu.recent.contains(DestinationMenuModel.normalize(gone.path)), "dropped from recents")
         XCTAssertEqual(store.lastDestination, .defaultFolder)
         XCTAssertNil(store.defaultFolderPath, "the default folder is never changed by an export")
+    }
+
+    func testNormalizeIsLexical() {
+        typealias M = DestinationMenuModel
+        XCTAssertEqual(M.normalize("/Users/lab/A/"), "/Users/lab/A")
+        XCTAssertEqual(M.normalize("/Users//lab/./B/../A"), "/Users/lab/A")
+        XCTAssertEqual(M.normalize("/../x"), "/x")
+        XCTAssertEqual(M.normalize("/"), "/")
+        XCTAssertEqual(M.normalize("~/Pictures"), NSHomeDirectory() + "/Pictures")
+        // No file system: /private/var stays as written (resolution happens off the main actor).
+        XCTAssertEqual(M.normalize("/private/var/x"), "/private/var/x")
+        XCTAssertEqual(M.normalize("/var/x"), "/var/x")
+        XCTAssertEqual(M.normalize("/Volumes/Not Mounted/exports/"), "/Volumes/Not Mounted/exports")
+    }
+
+    @MainActor
+    func testPrivateVarAndVarAreOneRecentFolder() async throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ExportSettingsStore(defaults: defaults, fallbackFolder: dir.appendingPathComponent("Odak Exports"))
+        let controller = ExportController(store: store)
+        let doc = try await openDocument()
+        let out = dir.appendingPathComponent("aliased")
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let path = out.path
+        let alias: String
+        if path.hasPrefix("/private/var/") {
+            alias = String(path.dropFirst("/private".count))
+        } else if path.hasPrefix("/var/") {
+            alias = "/private" + path
+        } else {
+            throw XCTSkip("temporary folder is not under /var: \(path)")
+        }
+        var raw = ExportPreferences()
+        raw.kind = .raw
+        let viaPath = await controller.export(doc, preferences: raw, destination: .folder(path))
+        XCTAssertNotNil(viaPath)
+        let viaAlias = await controller.export(doc, preferences: raw, destination: .folder(alias + "/"))
+        XCTAssertNotNil(viaAlias)
+        XCTAssertEqual(store.menu.recent.count, 1, "one folder, one entry: \(store.menu.recent)")
+        XCTAssertEqual(store.menu.recent, [DestinationMenuModel.resolved(path)])
+        XCTAssertEqual(DestinationMenuModel.resolved(alias), DestinationMenuModel.resolved(path))
+
+        // The default folder spelled the other way is still the default folder: no recent slot.
+        store.defaultFolderPath = alias
+        let viaDefault = await controller.export(doc, preferences: raw, destination: .folder(path))
+        XCTAssertNotNil(viaDefault)
+        XCTAssertEqual(store.lastDestination, .defaultFolder)
+        XCTAssertEqual(store.menu.recent.count, 1)
+    }
+
+    func testPresetsReadTheDefaultsAtClickTime() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ExportSettingsStore(defaults: defaults, fallbackFolder: dir.appendingPathComponent("Odak Exports"))
+        XCTAssertTrue(ExportTab.presetPreferences(.jpeg1x, store: store).embedMetadata)
+        // Settings ▸ Export changes while the inspector is open: the next click sees it.
+        var changed = store.defaultPreferences
+        changed.embedMetadata = false
+        changed.quality = 0.7
+        changed.template = NamingTemplate(pattern: "{series}")
+        store.defaultPreferences = changed
+        for preset in ExportPreset.allCases {
+            let prefs = ExportTab.presetPreferences(preset, store: store)
+            XCTAssertFalse(prefs.embedMetadata, "\(preset)")
+            XCTAssertFalse(prefs.options.embedMetadata, "\(preset)")
+            XCTAssertEqual(prefs.template.pattern, "{series}", "\(preset)")
+            XCTAssertEqual(prefs, preset.apply(to: changed), "\(preset)")
+        }
+        XCTAssertEqual(ExportTab.presetPreferences(.jpeg1x, store: store).quality, 0.7)
+    }
+
+    func testSettingsExportTabTitle() {
+        XCTAssertEqual(L10n(code: "en")["Export (Settings tab)"], "Export")
+        XCTAssertEqual(L10n(code: "tr")["Export (Settings tab)"], "Dışa Aktarma")
+        XCTAssertEqual(L10n(code: "tr")["Raw TIFF · visible channels"], "Ham TIFF · görünür kanallar")
     }
 
     @MainActor
@@ -570,7 +646,7 @@ final class InspectorLogicTests: XCTestCase {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let result = await controller.export(doc, preferences: raw, destination: .folder(folder.path))
             XCTAssertNotNil(result, name)
-            used.insert(DestinationMenuModel.normalize(folder.path), at: 0)
+            used.insert(DestinationMenuModel.resolved(folder.path), at: 0)
         }
         XCTAssertEqual(store.menu.recent, Array(used.prefix(3)))
         XCTAssertNil(store.defaultFolderPath)

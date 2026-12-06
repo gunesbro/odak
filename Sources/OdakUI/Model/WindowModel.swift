@@ -70,7 +70,7 @@ public final class WindowModel: ObservableObject {
     private var pillTask: Task<Void, Never>?
 
     public init(viewer: ViewerState = .shared, recents: RecentFiles = .shared,
-                exportStore: ExportSettingsStore = ExportSettingsStore()) {
+                exportStore: ExportSettingsStore = .shared) {
         self.viewer = viewer
         self.recents = recents
         self.exporter = ExportController(store: exportStore)
