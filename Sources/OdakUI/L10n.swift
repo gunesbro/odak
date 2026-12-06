@@ -24,9 +24,10 @@ public enum AppLanguage: String, CaseIterable, Sendable {
 /// Looks up UI strings in `Localizable.xcstrings` for an explicit language.
 ///
 /// SwiftUI's `Text(_:bundle:)` uses `\.locale` only for formatting, not for choosing the table, so a language
-/// override needs its own lookup: strings come from `<lang>.lproj` inside the module bundle (SwiftPM compiles
-/// the String Catalog into one per language). Keys are the English strings. Views read it from the
-/// environment (`@Environment(\.l10n)`), so changing the language re-renders without a relaunch.
+/// override needs its own lookup. Strings come from `<lang>.lproj` in the module bundle when the build compiled
+/// the String Catalog (Xcode does); the SwiftPM command-line build copies `Localizable.xcstrings` as is, and
+/// then the catalog's JSON is read directly (CI exercises this path). Keys are the English strings. Views read
+/// it from the environment (`@Environment(\.l10n)`), so changing the language re-renders without a relaunch.
 ///
 /// `@unchecked Sendable`: `Bundle` is thread-safe for lookups and the table is immutable after init.
 public struct L10n: @unchecked Sendable, Equatable {
@@ -46,7 +47,7 @@ public struct L10n: @unchecked Sendable, Equatable {
             bundle = lproj
             table = nil
         } else {
-            // Fallback for a toolchain that copies the catalog instead of compiling it.
+            // SwiftPM CLI builds copy the catalog instead of compiling it: read its JSON.
             bundle = nil
             table = XCStringsTable.shared.strings(for: code)
         }

@@ -148,7 +148,7 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(frame1.minY - frame0.minY, 25, accuracy: 1e-6)
 
         // Panning far away keeps the view centre over the image.
-        let far = zoomed.panned(by: CGSize(width: 1e6, height: -1e6), image: image)
+        let far = zoomed.panned(by: CGSize(width: 1e6, height: 1e6), image: image)
         XCTAssertEqual(far.center.x, 0)
         XCTAssertEqual(far.center.y, 1024)
         XCTAssertEqual(ViewportTransform.clampScale(1e9), ViewportTransform.maxScale)

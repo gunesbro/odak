@@ -21,7 +21,7 @@ public enum SeriesGrouping {
     /// The experiment prefix of a series name: whitespace is trimmed and collapsed, then a trailing number is
     /// removed when it is a separate token ("lc3 2" → "lc3", "Position_07" → "Position") or a zero-padded
     /// counter of three or more digits glued to the name ("Series003" → "Series"). Digits that are part of a
-    /// word stay ("rfp gfp lc3" keeps "lc3"). A name that is only a number is its own prefix.
+    /// word stay ("rfp gfp lc3" keeps "lc3", "a549" stays). A name that is only a number is its own prefix.
     public static func prefix(of name: String) -> String {
         let collapsed = name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard let last = collapsed.last, last.isASCII, last.isNumber else { return collapsed }
@@ -34,7 +34,8 @@ public enum SeriesGrouping {
             while let c = result.last, separators.contains(c) { result.removeLast() }
             return result.isEmpty ? collapsed : result
         }
-        if digits >= 3 { return String(stem) }
+        // A glued run counts only as a zero-padded counter ("Series003"), not as part of a name ("a549").
+        if digits >= 3, collapsed.suffix(digits).first == "0" { return String(stem) }
         return collapsed
     }
 

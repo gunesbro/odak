@@ -103,6 +103,7 @@ final class RenderLoopAndGroupingTests: XCTestCase {
         XCTAssertEqual(SeriesGrouping.prefix(of: "Series003"), "Series")
         XCTAssertEqual(SeriesGrouping.prefix(of: "LLC2 ki67 map3"), "LLC2 ki67 map3")
         XCTAssertEqual(SeriesGrouping.prefix(of: "map12"), "map12", "two glued digits are part of the word")
+        XCTAssertEqual(SeriesGrouping.prefix(of: "wt a549"), "wt a549", "a glued number without a leading zero stays")
         XCTAssertEqual(SeriesGrouping.prefix(of: "42"), "42")
         XCTAssertEqual(SeriesGrouping.prefix(of: ""), "")
     }
