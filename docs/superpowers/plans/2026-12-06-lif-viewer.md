@@ -484,6 +484,66 @@ README.md
 
 ## Self-review notes
 
+- Tasks 14–16 added 2026-12-06 after owner approval of the power-UX list and the format question (see spec amendments).
 - Spec coverage: goals 1–6 → Tasks 2–4 (open/list), 5 + 8 + 9 (channels), 6 + 9 (Z/projection), 7 + 8 (export), 10–12 (MCP incl. snapshot/state), 9 + 13 (native app). Non-goals untouched. Sidecar → Task 8. Scale bar rules → Task 7. Host/Origin validation → Task 10. Stdio bridge → Task 12. Performance targets → Task 4 (open time) and Task 13.
 - Review Focus items 1–5 each have named tests in Tasks 2, 3, 4, 11.
 - Names used consistently: `LIFFile.plane(series:channel:z:t:)`, `ChannelSettings`, `OpenDocument.setChannel`, `ExportOptions`, `LIFMCPHost`, `MCPController`.
+
+---
+
+### Task 14: Power UX — clipping overlay, palettes, solo, undo, zero-friction open
+
+**Files:**
+- Modify: `Sources/LIFRender/Shaders.metal`, `Sources/LIFRender/CompositeRenderer.swift`, `Sources/LIFRender/ChannelSettings.swift`
+- Modify: `Sources/OdakCore/ViewerState.swift`; Create: `Sources/OdakCore/UndoStack.swift`, `Sources/OdakCore/Palettes.swift`
+- Modify: `Sources/Odak/Views/ChannelPanel.swift`, `ImageCanvas.swift`, `LIFViewerApp.swift` (menu items + shortcuts)
+- Test: `Tests/LIFRenderTests/ClippingOverlayTests.swift`, `Tests/OdakCoreTests/PowerUXTests.swift`
+
+**Interfaces:**
+- Consumes: Task 5/6/8 APIs.
+- Produces:
+  ```swift
+  public struct RenderOptions: Equatable, Codable { public var clippingOverlay = false }  // passed to composite/render
+  // CompositeRenderer.composite/render gain `options: RenderOptions = .init()`
+  public enum Palette: String, CaseIterable, Codable { case rgb, publicationSafe /* magenta, green, cyan, yellow */, grey }
+  extension OpenDocument {
+      public var clippingOverlay: Bool { get set }
+      public func applyPalette(_ p: Palette)                  // sets lut per visible channel index
+      public func soloChannel(_ c: Int)                       // toggles solo; restores previous visibility set
+      public func undo(); public func redo(); public var canUndo: Bool { get }; public var canRedo: Bool { get }
+  }
+  ```
+- Overlay shader rule: for visible channel i, if `s < min` → pixel = (0,0,1); if `s >= max` → pixel = (1,0,0); overlay wins over composite; applies only when `options.clippingOverlay`.
+- Undo: `UndoStack<DocumentState>` (bounded to 200), pushed on every settings mutation via one choke point (`mutateSettings(_:)`); slider drags coalesce (push once on drag end: UI calls `beginBatch()/endBatch()`).
+- Zero-friction open: in `ViewerState.open`, after `selectSeries(0)`, if no sidecar → `autoContrast(channel: nil, 0.1, 99.9)` once and record `autoApplied = true` in the sidecar so it is not reapplied.
+
+- [ ] **Step 1: Write failing tests** — `testClippingOverlayColours` (8-bit plane values 0, 128, 255 with min 10, max 200 → (0,0,255), composite colour, (255,0,0)); `testOverlayOffIsPlainComposite`; `testPublicationSafePaletteMapsMagentaGreenCyan` (3 channels → [.magenta,.green,.cyan]); `testSoloThenRestore` (hide ch0, solo ch2 → only ch2 visible; solo ch2 again → visibility back to [false,true,true]); `testUndoRedoSettings` (gamma 1→2→undo→1→redo→2); `testUndoCoalescesBatch`; `testOpenAppliesAutoContrastOnce` (synthetic ramp → min/max changed from defaults; reopen with sidecar → not reapplied).
+- [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** **Step 4: Run** → PASS.
+- [ ] **Step 5: Commit** `feat: clipping overlay, palettes, channel solo, undo, auto-contrast on open`.
+
+---
+
+### Task 15: Command registry + ⌘K command palette (shared with MCP)
+
+**Files:**
+- Create: `Sources/OdakCore/CommandRegistry.swift`, `Sources/Odak/Views/CommandPalette.swift`
+- Modify: `Sources/OdakCore/MCPBridge.swift` (tools are built from the registry), `Sources/Odak/LIFViewerApp.swift` (⌘K, menus from registry)
+- Test: `Tests/OdakCoreTests/CommandRegistryTests.swift`
+
+**Interfaces:**
+  ```swift
+  public struct Command: Identifiable { public let id: String /* e.g. "channel.toggle" */; public let title: String /* localized */; public let keywords: [String]; public let shortcut: KeyboardShortcut?; public let arguments: [CommandArgument]; public let run: (CommandContext, [String: JSONValue]) async throws -> JSONValue }
+  public struct CommandArgument { public let name: String; public let type: ArgType; public let required: Bool; public let description: String }
+  public final class CommandRegistry { public static let shared: CommandRegistry; public func register(_ c: Command); public func search(_ query: String, limit: Int = 12) -> [Command] /* fuzzy: subsequence match on title+keywords, ranked */; public var all: [Command] }
+  ```
+- Every MCP tool from Task 11 becomes a `Command` (same name, same argument schema); `ViewerMCPHost.tools` is derived from the registry (one source of truth). Palette entries with required arguments prompt inline (e.g. "set_z" → number field) and also accept inline syntax `set_z 3`.
+- Palette UI: sheet over the window, search field autofocused, ↑↓ + ⏎, shows shortcut and a one-line description; Esc closes; results in < 16 ms for 200 commands.
+
+- [ ] **Step 1: Write failing tests** — `testRegistryContainsAllMCPTools` (names match Task 11's 13 tools + new `solo_channel`, `set_overlay`, `apply_palette`, `undo`, `redo`), `testFuzzySearchRanksPrefixFirst` ("max" → `set_projection` first), `testInlineArgumentParsing` ("set_z 3" → tool set_z, z=3), `testToolsListDerivedFromRegistry` (MCP `tools/list` equals registry count).
+- [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** **Step 4: Run** → PASS. **Step 5: Commit** `feat: command registry and ⌘K palette shared with MCP`.
+
+---
+
+### Task 16: `.lof` reader extension (blocked on a sample file from the owner)
+
+- `LIFFile.init(url:)` accepts `.lof`: detect by extension or magic; a `.lof` is one memory block + XML describing a single image. Reuse `LIFContainer`/`LIFXMLParser`; add `LIFFileTests.testOpensLOF` against a synthetic `.lof` built to match the sample's layout (document the layout in `docs/formats/lof.md` after inspecting the sample with a hex dump). Register the UTI in `Info.plist` (Task 13). If no sample arrives before Task 13, ship v1 without it and leave this task open.

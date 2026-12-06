@@ -238,6 +238,24 @@ Resources: `lif://{document}/{series}/metadata` for read-only browsing.
 - Design canvas (`Odak UI tasarımı`) carries a `lang` tweak (en/tr) mirroring
   this.
 
+
+### Power-user UX (owner request, 2026-12-06: "match scientific viewers, beat them on UX")
+
+In v1:
+- **Saturation/clipping overlay**: toggle (`S`, toolbar button, MCP `set_overlay(clipping: Bool)`) that paints pixels below `min` in blue and at/above `max` in red for visible channels, rendered in the compositor (no CPU pass).
+- **Colour-blind-safe palettes**: palette presets in the channel colour menu and a global "Publication-safe palette" command that maps channels to magenta/green/cyan (3 ch) or magenta/green/cyan/yellow (4 ch) instead of red/green/blue; `LUTPreset` already has the colours.
+- **Command palette (⌘K)**: fuzzy search over every command (menus, channel toggles, projection, export presets, open recent series) — the same registry the MCP tools are generated from, so human and agent surfaces never drift.
+- **Channel solo**: ⌥-click a channel checkbox (or `⌥⌘1…9`, MCP `solo_channel`) shows only that channel; repeat restores the previous visibility set.
+- **Zero-friction open**: dropping/opening a file selects the first series, applies per-channel auto-contrast (0.1–99.9 %) once unless a sidecar exists, no dialogs.
+- **Undo/redo** (⌘Z/⇧⌘Z) for every display-settings change, per document; raw data is never touched.
+
+v1.1 (not in this plan): named display presets applied across series/files; side-by-side compare with linked zoom/pan.
+
+### File formats (owner question)
+
+- `.lif` is v1. **`.lof`** (Leica Object File — one image per file, same block structure as a LIF memory block with its own XML) is added to v1 as a reader extension once the owner supplies a sample; it is small work because the container and XML parsers are shared.
+- LAS X **TIFF export folders** (`<series>/MetaData/*.xml` + `.tif`), which the owner already has many of, and **`.xlef`/`.xlif`/`.xlcf`** project files (XML indices pointing at `.lof` files) are v1.1 candidates; **OME-TIFF** reading is v2.
+
 ## Left to the builder
 
 - Swift MCP library choice vs hand-written JSON-RPC over HTTP.
