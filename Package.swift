@@ -35,11 +35,6 @@ targets += [
 // Complete concurrency checking everywhere (Swift 5 language mode); the build must stay warning-free.
 for target in targets {
     target.swiftSettings = (target.swiftSettings ?? []) + [.enableExperimentalFeature("StrictConcurrency")]
-    // SwiftUI views are size-heavy and not on any hot path (rendering, IO and histograms live elsewhere):
-    // optimise the UI module for size in release builds (owner priority: smallest binary).
-    if target.name == "OdakUI" {
-        target.swiftSettings! += [.unsafeFlags(["-Osize"], .when(configuration: .release))]
-    }
 }
 
 let package = Package(
