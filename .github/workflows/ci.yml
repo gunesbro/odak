@@ -43,6 +43,8 @@ jobs:
           test -d .build/release/Odak_OdakUI.bundle
           test -d .build/release/Odak_LIFRender.bundle
           du -sh .build/release/*.bundle
+          # Size as shipped (symbols stripped, as Task 13's packaging will do); diagnostic only.
+          cp .build/release/Odak /tmp/Odak-stripped && strip -x /tmp/Odak-stripped && ls -l /tmp/Odak-stripped
       - uses: actions/upload-artifact@v4
         with:
           name: odak-binaries
