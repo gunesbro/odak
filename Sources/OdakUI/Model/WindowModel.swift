@@ -69,11 +69,15 @@ public final class WindowModel: ObservableObject {
     private var requestedRevision: UInt64?
     private var pillTask: Task<Void, Never>?
 
+    /// MCP's view of the windows: snapshots, bringing forward, adopting documents agents open.
+    let bridge: AppUIBridge
+
     public init(viewer: ViewerState = .shared, recents: RecentFiles = .shared,
-                exportStore: ExportSettingsStore = .shared) {
+                exportStore: ExportSettingsStore = .shared, bridge: AppUIBridge = .shared) {
         self.viewer = viewer
         self.recents = recents
         self.exporter = ExportController(store: exportStore)
+        self.bridge = bridge
     }
 
     public var isMultiSelect: Bool { selection.count > 1 }
@@ -90,7 +94,13 @@ public final class WindowModel: ObservableObject {
         if document != nil { await close() }
         phase = .opening(url)
         do {
-            let doc = try await viewer.open(url: url)
+            // A document an agent opened (MCP `open_file`) is adopted, not opened a second time.
+            let doc: OpenDocument
+            if let adopted = bridge.claim(url, in: viewer) {
+                doc = adopted
+            } else {
+                doc = try await viewer.open(url: url)
+            }
             attach(doc)
             phase = .open
             let bytes = await Task.detached(priority: .utility) { () -> Int64? in
@@ -126,6 +136,7 @@ public final class WindowModel: ObservableObject {
         document = nil
         phase = .empty
         if let doc {
+            bridge.unregister(document: doc.id)
             ColourPanelBridge.shared.release(document: doc)
             await viewer.close(doc.id)
         }
@@ -138,6 +149,7 @@ public final class WindowModel: ObservableObject {
 
     private func attach(_ doc: OpenDocument) {
         document = doc
+        bridge.register(self, document: doc.id)
         thumbnails = ThumbnailStore(file: doc.file)
         selection = [doc.selectedSeries]
         observation = doc.objectWillChange.sink { [weak self] _ in

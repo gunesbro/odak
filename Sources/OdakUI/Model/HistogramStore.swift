@@ -103,38 +103,9 @@ public final class HistogramStore: ObservableObject {
         }
     }
 
-    /// 256-bin histogram of the per-pixel maximum over Z (T = 0) of one channel: the image a max projection
-    /// shows. Reads one mapped plane at a time into a running maximum; checks for cancellation between planes.
+    /// 256-bin histogram of the max projection of one channel (see `Histograms.maxProjection`, shared with MCP).
     nonisolated static func maxProjectionHistogram(_ file: LIFFile, series: Int, channel: Int) throws -> [Int] {
-        let info = file.series[series]
-        let count = info.width * info.height
-        var maximum = [UInt16](repeating: 0, count: count)
-        var bitDepth = info.channels[channel].bitDepth
-        for z in 0..<max(info.depth, 1) {
-            try Task.checkCancellation()
-            let p = try file.plane(series: series, channel: channel, z: z)
-            bitDepth = p.bitDepth
-            p.data.withUnsafeBytes { raw in
-                maximum.withUnsafeMutableBufferPointer { out in
-                    for y in 0..<p.height {
-                        let row = y * p.rowBytes
-                        for x in 0..<p.width {
-                            let o = row + x * p.bytesPerSample
-                            guard o + p.bytesPerSample <= raw.count else { continue }
-                            let v: UInt16 = p.bytesPerSample == 2
-                                ? UInt16(raw[o]) | UInt16(raw[o + 1]) << 8
-                                : UInt16(raw[o])
-                            let i = y * p.width + x
-                            if v > out[i] { out[i] = v }
-                        }
-                    }
-                }
-            }
-        }
-        let shift = max(bitDepth - 8, 0)
-        var bins = [Int](repeating: 0, count: 256)
-        for v in maximum { bins[min(Int(v) >> shift, 255)] += 1 }
-        return bins
+        try Histograms.maxProjection(file, series: series, channel: channel)
     }
 
     /// Cached histogram, if any (tests).

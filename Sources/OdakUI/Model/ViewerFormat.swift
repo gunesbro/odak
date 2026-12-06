@@ -1,6 +1,7 @@
 import Foundation
 import LIFKit
 import LIFRender
+import OdakCore
 
 /// Display strings shared by the toolbar, sidebar and Z bar. Pure functions of their inputs (tested).
 public enum ViewerFormat {
@@ -112,7 +113,7 @@ public enum ViewerFormat {
 
     /// A channel's name in export file names and the `{channel}` token: always "Ch1", so file names do not
     /// depend on the UI language.
-    public static func fileChannelName(_ index: Int) -> String { "Ch\(index + 1)" }
+    public static func fileChannelName(_ index: Int) -> String { ExportPlacement.fileChannelName(index) }
 
     /// Localized colour name of a LUT preset.
     public static func lutName(_ lut: LUTPreset, l10n: L10n) -> String {

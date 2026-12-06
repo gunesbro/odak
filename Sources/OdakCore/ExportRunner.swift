@@ -1,0 +1,242 @@
+import Foundation
+import LIFKit
+import LIFRender
+
+// The non-UI half of an export, shared by the export sheet (`OdakUI.ExportController`) and MCP `export_image`
+// (`ViewerMCPHost`): file names, the pre-flight and staging folder, the export itself and the atomic placement
+// under the conflict policy. Moved here from OdakUI unchanged (Task 11) so both callers run the same path.
+
+/// What an export produced.
+public struct ExportOutcome: Equatable, Sendable {
+    public var written: [URL]
+    /// Targets left alone because they existed and the policy was Skip.
+    public var skipped: Int
+
+    public init(written: [URL], skipped: Int) {
+        self.written = written
+        self.skipped = skipped
+    }
+}
+
+/// Lexical and resolved spellings of folder paths (one spelling per folder for the recents).
+public enum FolderPath {
+    /// Lexical only, never the file system (safe on the main actor; a folder may be on a slow or unmounted
+    /// volume): expands `~`, drops empty and `.` components, applies `..`, removes a trailing slash.
+    public static func normalize(_ path: String) -> String {
+        let expanded = (path as NSString).expandingTildeInPath
+        let absolute = expanded.hasPrefix("/")
+        var parts: [Substring] = []
+        for part in expanded.split(separator: "/", omittingEmptySubsequences: true) {
+            switch part {
+            case ".": continue
+            case "..": if !parts.isEmpty, parts.last != ".." { parts.removeLast() } else if !absolute { parts.append(part) }
+            default: parts.append(part)
+            }
+        }
+        let joined = parts.joined(separator: "/")
+        if absolute { return "/" + joined }
+        return joined.isEmpty ? "." : joined
+    }
+
+    /// `path` with symbolic links resolved (and a leading `/private` stripped where macOS does), then
+    /// normalised. Touches the file system: call it off the main actor.
+    public static func resolved(_ path: String) -> String {
+        normalize(URL(fileURLWithPath: normalize(path), isDirectory: true).resolvingSymlinksInPath().path)
+    }
+}
+
+/// Moves freshly exported files from a staging folder to their final names, applying the conflict policy.
+/// File IO only; runs off the main actor. Tested without a GPU.
+public enum ExportPlacement {
+    /// Longest file name (with extension) most file systems accept, in UTF-8 bytes.
+    public static let maxNameBytes = 255
+
+    /// A channel's name in export file names and the `{channel}` token: always "Ch1", so file names do not
+    /// depend on the UI language.
+    public static func fileChannelName(_ index: Int) -> String { "Ch\(index + 1)" }
+
+    /// `produced[i]` goes to `folder/names[i].ext`, resolved with `policy`. Replace swaps the file in with
+    /// `replaceItemAt`, so the old file survives a failed replacement; Skip leaves it and drops the new one.
+    public static func place(_ produced: [URL], names: [String], fileExtension ext: String, in folder: URL,
+                             policy: ConflictPolicy, fileManager: FileManager = .default) throws -> ExportOutcome {
+        var outcome = ExportOutcome(written: [], skipped: 0)
+        for (source, name) in zip(produced, names) {
+            try Task.checkCancellation()
+            let wanted = folder.appendingPathComponent(name).appendingPathExtension(ext)
+            guard let target = resolveConflict(wanted, policy: policy, fileManager: fileManager) else {
+                outcome.skipped += 1
+                try? fileManager.removeItem(at: source)
+                continue
+            }
+            if fileManager.fileExists(atPath: target.path) {
+                let result = try fileManager.replaceItemAt(target, withItemAt: source)
+                outcome.written.append(result ?? target)
+            } else {
+                try fileManager.moveItem(at: source, to: target)
+                outcome.written.append(target)
+            }
+        }
+        return outcome
+    }
+
+    /// True when every target exists (Skip then has nothing to do).
+    public static func allExist(_ names: [String], fileExtension ext: String, in folder: URL,
+                                fileManager: FileManager = .default) -> Bool {
+        names.allSatisfy {
+            fileManager.fileExists(atPath: folder.appendingPathComponent($0).appendingPathExtension(ext).path)
+        }
+    }
+
+    /// The final names (without extension), one per output file in the order `OpenDocument.export` returns
+    /// them: one composite file, or one per visible channel. For separate channels a template without
+    /// `{channel}` gets "_<channel>" appended to every name. Each name plus "." and `ext` fits in 255 UTF-8
+    /// bytes: the series part is shortened first, the rest is kept.
+    public static func names(template: NamingTemplate, series: String, channels: [String], separate: Bool,
+                             mode: String, date: Date, fileExtension ext: String) -> [String] {
+        let limit = maxNameBytes - 1 - ext.utf8.count
+        let hasChannelToken = template.pattern.contains("{channel}")
+        func build(_ series: String, _ channel: String?) -> String {
+            if let channel, !hasChannelToken {
+                return template.expand(series: series, channel: nil, mode: mode, date: date) + "_"
+                    + NamingTemplate.sanitize(channel)
+            }
+            return template.expand(series: series, channel: channel, mode: mode, date: date)
+        }
+        func fitted(_ channel: String?) -> String {
+            var s = series
+            var name = build(s, channel)
+            while name.utf8.count > limit, !s.isEmpty {
+                s.removeLast()
+                name = build(s, channel)
+            }
+            while name.utf8.count > limit { name.removeLast() }   // an overlong literal pattern
+            return name
+        }
+        guard separate else { return [fitted(nil)] }
+        var used = Set<String>()
+        return channels.enumerated().map { i, channel in
+            var name = fitted(channel)
+            if used.contains(name) {
+                var numbered = name + "_\(i + 1)"
+                while numbered.utf8.count > limit { numbered.removeFirst() }
+                name = numbered
+            }
+            used.insert(name)
+            return name
+        }
+    }
+
+    /// The names for exporting `snapshot`: its series name, visible channels and mode (`{mode}` from its
+    /// projection and Z). The export sheet and MCP `export_image` both name files with this.
+    public static func names(for snapshot: ExportSnapshot, template: NamingTemplate, separate: Bool, date: Date,
+                             fileExtension ext: String) -> [String] {
+        names(template: template, series: snapshot.seriesName,
+              channels: snapshot.visibleChannels.map(fileChannelName),
+              separate: separate,
+              mode: NamingTemplate.mode(maxProjection: snapshot.projection == .max, z: snapshot.z,
+                                        depth: snapshot.depth),
+              date: date, fileExtension: ext)
+    }
+}
+
+/// The destination and the default folder with symbolic links resolved (by the pre-flight, off the main actor).
+public struct ResolvedFolders: Sendable, Equatable {
+    public let folder: String
+    public let defaultFolder: String
+
+    public init(folder: String, defaultFolder: String) {
+        self.folder = folder
+        self.defaultFolder = defaultFolder
+    }
+}
+
+/// Everything an export needs besides the document and its snapshot.
+public struct ExportPlan: Sendable {
+    /// Where the files go.
+    public var folder: URL
+    /// One name (without extension) per output file, from `ExportPlacement.names`.
+    public var names: [String]
+    public var fileExtension: String
+    public var policy: ConflictPolicy
+    public var options: ExportOptions
+    /// Create `folder` when it is missing (only the fallback default folder); any other missing folder fails
+    /// with `ExportRunError.folderMissing`.
+    public var createFolderIfMissing: Bool
+    /// The default folder, resolved with the destination for the recents rule ("the default folder takes no
+    /// recent slot").
+    public var defaultFolder: URL
+
+    public init(folder: URL, names: [String], fileExtension: String, policy: ConflictPolicy, options: ExportOptions,
+                createFolderIfMissing: Bool = false, defaultFolder: URL? = nil) {
+        self.folder = folder
+        self.names = names
+        self.fileExtension = fileExtension
+        self.policy = policy
+        self.options = options
+        self.createFolderIfMissing = createFolderIfMissing
+        self.defaultFolder = defaultFolder ?? folder
+    }
+}
+
+public enum ExportRunError: Error, Equatable, Sendable {
+    /// The destination folder does not exist (or is not a folder).
+    case folderMissing(URL)
+}
+
+/// What `ExportRunner.run` did.
+public struct ExportRunResult: Sendable, Equatable {
+    public var outcome: ExportOutcome
+    public var paths: ResolvedFolders
+}
+
+/// Runs one export: pre-flight and staging off the main actor, `OpenDocument.export` (GPU work in the render
+/// actor, encoding and IO detached), then the placement under the conflict policy. The caller freezes the view
+/// with `exportSnapshot()` and derives the names from that snapshot.
+public enum ExportRunner {
+    public static func run(_ document: OpenDocument, snapshot: ExportSnapshot,
+                           plan: ExportPlan) async throws -> ExportRunResult {
+        let folder = plan.folder
+        let defaultFolder = plan.defaultFolder
+        let names = plan.names
+        let ext = plan.fileExtension
+        let policy = plan.policy
+        let createIfMissing = plan.createFolderIfMissing
+        // Checks and staging off the main actor (a network volume can stall). A missing folder is not
+        // re-created: the destination was moved or deleted. Staging sits next to the targets (same volume,
+        // so placing is a rename and a half-written file never carries a real name).
+        let preflight = try await detached { () throws -> (staging: URL?, paths: ResolvedFolders) in
+            let fm = FileManager.default
+            var isDirectory: ObjCBool = false
+            if createIfMissing, !fm.fileExists(atPath: folder.path) {
+                try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            }
+            guard fm.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+                throw ExportRunError.folderMissing(folder)
+            }
+            // Symbolic links are resolved here, once, so the recents and the default-folder comparison
+            // see one spelling per folder (/var and /private/var are the same folder).
+            let paths = ResolvedFolders(folder: FolderPath.resolved(folder.path),
+                                        defaultFolder: FolderPath.resolved(defaultFolder.path))
+            if policy == .skip, ExportPlacement.allExist(names, fileExtension: ext, in: folder) {
+                return (nil, paths)
+            }
+            let staging = folder.appendingPathComponent(".odak-export-\(UUID().uuidString)", isDirectory: true)
+            try fm.createDirectory(at: staging, withIntermediateDirectories: false)
+            return (staging, paths)
+        }
+        guard let staging = preflight.staging else {
+            return ExportRunResult(outcome: ExportOutcome(written: [], skipped: names.count), paths: preflight.paths)
+        }
+        defer { Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: staging) } }
+        let base = staging.appendingPathComponent("export").appendingPathExtension(ext)
+        let produced = try await document.export(snapshot, to: base, options: plan.options)
+        let outcome = try await detached {
+            try ExportPlacement.place(produced, names: names, fileExtension: ext, in: folder, policy: policy)
+        }
+        return ExportRunResult(outcome: outcome, paths: preflight.paths)
+    }
+
+    private static func detached<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
+        try await Task.detached(priority: .userInitiated, operation: body).value
+    }
+}

@@ -27,8 +27,8 @@ targets += [
     .executableTarget(name: "Odak", dependencies: ["OdakUI", "OdakCore", "LIFKit", "LIFRender", "LIFMCP"]),
     .executableTarget(name: "odak-mcp"),
     .testTarget(name: "LIFRenderTests", dependencies: ["LIFRender"]),
-    .testTarget(name: "OdakCoreTests", dependencies: ["OdakCore"]),
-    .testTarget(name: "OdakUITests", dependencies: ["OdakUI", "OdakCore", "LIFKit", "LIFRender"]),
+    .testTarget(name: "OdakCoreTests", dependencies: ["OdakCore", "LIFMCP"]),
+    .testTarget(name: "OdakUITests", dependencies: ["OdakUI", "OdakCore", "LIFKit", "LIFRender", "LIFMCP"]),
 ]
 #endif
 

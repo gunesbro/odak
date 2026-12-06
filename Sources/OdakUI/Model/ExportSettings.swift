@@ -90,31 +90,13 @@ public struct DestinationMenuModel: Equatable, Sendable {
         }
     }
 
-    /// Lexical only, never the file system (this runs on the main actor; a folder may be on a slow or
-    /// unmounted volume): expands `~`, drops empty and `.` components, applies `..`, removes a trailing slash.
-    /// Symbolic links (`/var` ↔ `/private/var`) are resolved once, off the main actor, by the export's
-    /// pre-flight (`resolved(_:)`) before a folder is remembered.
-    static func normalize(_ path: String) -> String {
-        let expanded = (path as NSString).expandingTildeInPath
-        let absolute = expanded.hasPrefix("/")
-        var parts: [Substring] = []
-        for part in expanded.split(separator: "/", omittingEmptySubsequences: true) {
-            switch part {
-            case ".": continue
-            case "..": if !parts.isEmpty, parts.last != ".." { parts.removeLast() } else if !absolute { parts.append(part) }
-            default: parts.append(part)
-            }
-        }
-        let joined = parts.joined(separator: "/")
-        if absolute { return "/" + joined }
-        return joined.isEmpty ? "." : joined
-    }
+    /// Lexical only, never the file system (see `FolderPath.normalize`). Symbolic links (`/var` ↔
+    /// `/private/var`) are resolved once, off the main actor, by the export's pre-flight (`resolved(_:)`)
+    /// before a folder is remembered.
+    static func normalize(_ path: String) -> String { FolderPath.normalize(path) }
 
-    /// `path` with symbolic links resolved (and a leading `/private` stripped where macOS does), then
-    /// normalised. Touches the file system: call it off the main actor.
-    static func resolved(_ path: String) -> String {
-        normalize(URL(fileURLWithPath: normalize(path), isDirectory: true).resolvingSymlinksInPath().path)
-    }
+    /// `path` with symbolic links resolved, then normalised. Touches the file system: call it off the main actor.
+    static func resolved(_ path: String) -> String { FolderPath.resolved(path) }
 }
 
 /// Every choice of the export sheet except the destination. Two copies are stored: the defaults (Settings ▸
@@ -316,6 +298,18 @@ public struct ExportSettingsStore: @unchecked Sendable {
         nonmutating set { defaults.set(newValue.recent, forKey: Self.recentFoldersKey) }
     }
 
+    /// Records the folder an export wrote to (paths resolved by the export's pre-flight) among the recents, as
+    /// every export does (the sheet, the inspector and MCP `export_image`). The default folder takes no recent
+    /// slot: returns false for it and leaves the recents alone.
+    @discardableResult
+    public func noteExportFolder(_ paths: ResolvedFolders) -> Bool {
+        guard paths.folder != paths.defaultFolder else { return false }
+        var menu = self.menu
+        menu.note(paths.folder)
+        self.menu = menu
+        return true
+    }
+
     /// The pop-up's entries for `selection`.
     public func menuItems(selection: ExportDestination) -> [DestinationMenuModel.Item] {
         menu.items(selection: selection, defaultFolder: defaultFolder.path)
@@ -359,4 +353,10 @@ public struct ExportSettingsStore: @unchecked Sendable {
     private func encode<T: Encodable>(_ value: T, _ key: String) {
         if let data = try? JSONEncoder().encode(value) { defaults.set(data, forKey: key) }
     }
+}
+
+/// MCP `export_image` names files into a folder with the Settings ▸ Export template and records the folder among
+/// the recents, as the sheet does.
+extension ExportSettingsStore: ExportSettingsProviding {
+    public var exportNamingTemplate: NamingTemplate { defaultPreferences.template }
 }
