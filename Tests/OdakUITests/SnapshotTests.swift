@@ -1,0 +1,270 @@
+import XCTest
+import SwiftUI
+import AppKit
+import LIFKit
+import LIFRender
+import OdakCore
+@testable import OdakUI
+
+/// Renders the main views to PNGs (light and dark, English and Turkish) for a visual check on CI. The files go
+/// to `$SNAPSHOT_DIR`, else `$RUNNER_TEMP/snapshots`, else `/tmp/odak-snapshots`; CI uploads the folder as
+/// the `ui-snapshots` artifact. Views are hosted in an off-screen window and captured with `cacheDisplay`,
+/// which, unlike `ImageRenderer`, also draws AppKit-backed controls (lists, sliders, fields, segmented
+/// pickers). The Core Animation canvas layer is not captured, so the canvas overlays are shot over a stub
+/// image instead.
+final class SnapshotTests: XCTestCase {
+    private static let variants: [(lang: String, dark: Bool)] = [("en", false), ("en", true), ("tr", false), ("tr", true)]
+    private var dir: URL!
+
+    override func setUp() {
+        super.setUp()
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("odak-snap-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: dir)
+        super.tearDown()
+    }
+
+    static var outputDirectory: URL {
+        let env = ProcessInfo.processInfo.environment
+        if let path = env["SNAPSHOT_DIR"], !path.isEmpty { return URL(fileURLWithPath: path) }
+        if let temp = env["RUNNER_TEMP"], !temp.isEmpty {
+            return URL(fileURLWithPath: temp).appendingPathComponent("snapshots")
+        }
+        return URL(fileURLWithPath: "/tmp/odak-snapshots")
+    }
+
+    // MARK: Fixtures
+
+    private typealias S = SyntheticLIFFile.Series
+
+    private func sampleFile() throws -> URL {
+        let url = dir.appendingPathComponent("20261201_hatali deneyler.lif")
+        try SyntheticLIFFile.write([
+            S(name: "rfp gfp lc3", width: 128, height: 128, channels: 3, depth: 5, luts: ["Blue", "Green", "Red"]),
+            S(name: "rfp gfp lc3 1", width: 128, height: 128, channels: 3, depth: 5, luts: ["Blue", "Green", "Red"]),
+            S(name: "rfp gfp lc3 2", width: 128, height: 128, channels: 3, depth: 1, luts: ["Blue", "Green", "Red"]),
+            S(name: "LLC2 ki67 map3", width: 64, height: 64, channels: 3, depth: 1, luts: ["Red", "Green", "Blue"]),
+            S(name: "LLC2 ki67 map3 1", width: 64, height: 64, channels: 3, depth: 1, luts: ["Red", "Green", "Blue"]),
+            S(name: "wt a549 tim23 pink1 with a rather long experiment name", width: 64, height: 64, channels: 2,
+              depth: 3, luts: ["Green", "Red"]),
+            S(name: "ko a549 tim23 pink1", width: 16, height: 16, channels: 1, depth: 1, missingBlock: true),
+        ], to: url)
+        return url
+    }
+
+    @MainActor
+    private func openModel() throws -> WindowModel {
+        let url = try sampleFile()
+        let recents = RecentFiles(defaults: UserDefaults(suiteName: "odak-snap-\(UUID().uuidString)")!)
+        let model = WindowModel(viewer: ViewerState(renderService: RenderService()), recents: recents)
+        let done = expectation(description: "open")
+        Task { @MainActor in
+            await model.load(url)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 20)
+        XCTAssertNotNil(model.document)
+        return model
+    }
+
+    @MainActor
+    private func closeModel(_ model: WindowModel) {
+        let done = expectation(description: "close")
+        Task { @MainActor in
+            await model.close()
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 20)
+    }
+
+    /// A synthetic "cells" image for the canvas overlay shots.
+    private func stubImage(width: Int = 900, height: Int = 600) -> CGImage {
+        var rgb = [Float](repeating: 0, count: width * height * 3)
+        let blobs: [(Double, Double, Double, SIMD3<Float>)] = [
+            (0.38, 0.42, 60, SIMD3(0.29, 0.48, 1)), (0.63, 0.58, 52, SIMD3(0.29, 0.48, 1)),
+            (0.40, 0.45, 150, SIMD3(0.2, 0.8, 0.35)), (0.62, 0.60, 140, SIMD3(0.2, 0.8, 0.35)),
+            (0.33, 0.38, 6, SIMD3(1, 0.35, 0.35)), (0.58, 0.50, 7, SIMD3(1, 0.35, 0.35)),
+        ]
+        for y in 0..<height {
+            for x in 0..<width {
+                for (bx, by, r, c) in blobs {
+                    let dx = Double(x) - bx * Double(width), dy = Double(y) - by * Double(height)
+                    let v = Float(exp(-(dx * dx + dy * dy) / (2 * r * r)))
+                    let o = (y * width + x) * 3
+                    rgb[o] += v * c.x
+                    rgb[o + 1] += v * c.y
+                    rgb[o + 2] += v * c.z
+                }
+            }
+        }
+        return Thumbnailer.makeImage(rgb, width: width, height: height)!
+    }
+
+    // MARK: Capture
+
+    /// Hosts `view` off-screen at `size`, lets the run loop settle (tasks, list rows), captures it to
+    /// `<name>-<lang>-<light|dark>.png` and returns the bitmap.
+    @MainActor
+    @discardableResult
+    private func snapshot<V: View>(_ name: String, size: CGSize, settle: TimeInterval = 0.4,
+                                   @ViewBuilder _ view: () -> V) throws -> [NSBitmapImageRep] {
+        _ = NSApplication.shared
+        let out = Self.outputDirectory
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        var reps: [NSBitmapImageRep] = []
+        for variant in Self.variants {
+            let appearance = NSAppearance(named: variant.dark ? .darkAqua : .aqua)
+            let root = view()
+                .localized(L10n(code: variant.lang))
+                .frame(width: size.width, height: size.height)
+                .background(Color(nsColor: .windowBackgroundColor))
+            let hosting = NSHostingView(rootView: root)
+            hosting.frame = CGRect(origin: .zero, size: size)
+            hosting.appearance = appearance
+            let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered,
+                                  defer: false)
+            window.isReleasedWhenClosed = false
+            window.appearance = appearance
+            window.contentView = hosting
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(settle))
+            hosting.layoutSubtreeIfNeeded()
+            hosting.display()
+            let rep = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+            let file = out.appendingPathComponent("\(name)-\(variant.lang)-\(variant.dark ? "dark" : "light").png")
+            try png.write(to: file)
+            XCTAssertGreaterThan(png.count, 1000, file.lastPathComponent)
+            XCTAssertGreaterThan(distinctColours(rep), 3, "\(file.lastPathComponent) looks blank")
+            reps.append(rep)
+            window.contentView = nil
+            window.close()
+        }
+        return reps
+    }
+
+    private func distinctColours(_ rep: NSBitmapImageRep, limit: Int = 16) -> Int {
+        var seen = Set<UInt32>()
+        let stepX = max(1, rep.pixelsWide / 64), stepY = max(1, rep.pixelsHigh / 64)
+        for y in stride(from: 0, to: rep.pixelsHigh, by: stepY) {
+            for x in stride(from: 0, to: rep.pixelsWide, by: stepX) {
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                let v = UInt32(c.redComponent * 255) << 16 | UInt32(c.greenComponent * 255) << 8 | UInt32(c.blueComponent * 255)
+                seen.insert(v)
+                if seen.count >= limit { return seen.count }
+            }
+        }
+        return seen.count
+    }
+
+    // MARK: Views
+
+    @MainActor
+    func testToolbarTitle() throws {
+        try snapshot("toolbar-title", size: CGSize(width: 480, height: 44)) {
+            ToolbarTitle(title: "rfp gfp lc3",
+                         subtitle: "20261201_hatali deneyler.lif · TCS SP8 · 40x/1.30")
+        }
+    }
+
+    @MainActor
+    func testEmptyState() throws {
+        let recents = RecentFiles(defaults: UserDefaults(suiteName: "odak-snap-\(UUID().uuidString)")!)
+        recents.note(RecentFile(path: "/Users/lab/20261124_lc3 flux.lif", seriesCount: 18, bytes: 141_000_000,
+                                opened: Date(timeIntervalSince1970: 1_795_000_000)))
+        recents.note(RecentFile(path: "/Users/lab/20261201_hatali deneyler.lif", seriesCount: 29,
+                                bytes: 192_000_000, opened: Date()))
+        UserDefaults.standard.removeObject(forKey: "emptyState.tipsHidden")
+        try snapshot("empty-state", size: CGSize(width: 1000, height: 720)) {
+            EmptyStateView(recents: recents)
+        }
+        try snapshot("empty-state-failure", size: CGSize(width: 1000, height: 420)) {
+            EmptyStateView(recents: RecentFiles(defaults: UserDefaults(suiteName: "odak-snap-\(UUID().uuidString)")!),
+                           isDropTargeted: true, failure: ("notes.lif", "This file isn’t a Leica LIF file."))
+        }
+    }
+
+    @MainActor
+    func testSeriesList() throws {
+        let model = try openModel()
+        let doc = try XCTUnwrap(model.document)
+        let thumbnails = try XCTUnwrap(model.thumbnails)
+        try snapshot("series-list", size: CGSize(width: 272, height: 620), settle: 0.8) {
+            NavigationStack {
+                SeriesList(model: model, document: doc, thumbnails: thumbnails, mcpStatus: .on(port: 7421))
+            }
+        }
+        model.setSelection([0, 1, 5])
+        try snapshot("series-list-multi", size: CGSize(width: 272, height: 620), settle: 0.4) {
+            NavigationStack {
+                SeriesList(model: model, document: doc, thumbnails: thumbnails)
+            }
+        }
+        closeModel(model)
+    }
+
+    @MainActor
+    func testZBar() throws {
+        let model = try openModel()
+        let doc = try XCTUnwrap(model.document)
+        try snapshot("zbar", size: CGSize(width: 1000, height: 48)) {
+            ZBar(document: doc) { _ in }
+        }
+        doc.setProjection(.max)
+        try snapshot("zbar-projection", size: CGSize(width: 1000, height: 48)) {
+            ZBar(document: doc) { _ in }
+        }
+        closeModel(model)
+    }
+
+    @MainActor
+    func testCanvasOverlays() throws {
+        let viewport = ViewportModel()
+        let size = CGSize(width: 900, height: 600)
+        viewport.setViewSize(size)
+        viewport.setImageSize(CGSize(width: 1024, height: 1024))
+        let image = stubImage()
+        let readout = PixelReadout(x: 512, y: 388, values: [142, 61, 9],
+                                   colors: [SIMD3(0.29, 0.48, 1), SIMD3(0.2, 0.82, 0.35), SIMD3(1, 0.35, 0.35)])
+        try snapshot("canvas-overlays", size: size) {
+            Image(decorative: image, scale: 1)
+                .resizable()
+                .interpolation(.none)
+                .overlay(alignment: .topTrailing) { ZoomCapsule(viewport: viewport).padding(12) }
+                .overlay(alignment: .bottomTrailing) {
+                    ScaleBarOverlay(pixelSizeMicrons: 0.142, viewport: viewport)
+                        .padding(.trailing, 28)
+                        .padding(.bottom, 26)
+                }
+                .overlay(alignment: .bottomLeading) { PixelReadoutView(readout: readout).padding(12) }
+                .overlay(alignment: .top) { RenderingPill().padding(.top, 12) }
+        }
+    }
+
+    @MainActor
+    func testMainWindowBestEffort() throws {
+        let url = try sampleFile()
+        let recents = RecentFiles(defaults: UserDefaults(suiteName: "odak-snap-\(UUID().uuidString)")!)
+        let model = WindowModel(viewer: ViewerState(renderService: RenderService()), recents: recents)
+        try snapshot("main-window", size: CGSize(width: 1280, height: 780), settle: 1.5) {
+            MainWindow(fileURL: .constant(url), model: model, recents: recents, coordinator: OpenCoordinator())
+        }
+        closeModel(model)
+        try snapshot("main-window-empty", size: CGSize(width: 1280, height: 780), settle: 0.5) {
+            MainWindow(fileURL: .constant(nil), recents: recents, coordinator: OpenCoordinator())
+        }
+    }
+}
+
+/// The "Rendering…" pill in the current language.
+private struct RenderingPill: View {
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        StatusPill(text: l10n["Rendering…"], detail: l10n["You can work while the rest loads"])
+    }
+}

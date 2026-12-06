@@ -25,8 +25,19 @@ jobs:
           if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
       - run: swift --version
       - run: swift build --build-tests
-      - run: swift test
+      - name: swift test
+        run: swift test
+        env:
+          SNAPSHOT_DIR: ${{ runner.temp }}/snapshots
+      - name: Upload UI snapshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-snapshots
+          path: ${{ runner.temp }}/snapshots
+          if-no-files-found: warn
       - run: swift build -c release
+      - run: ls -l .build/release/Odak && du -sh .build/release/Odak_OdakUI.bundle || true
       - uses: actions/upload-artifact@v4
         with:
           name: odak-binaries
