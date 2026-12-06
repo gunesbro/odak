@@ -101,6 +101,9 @@ public final class OpenDocument: ObservableObject, Identifiable {
     public private(set) var autoApplied: Set<Int>
     /// Bumped by every view or settings change. A `RenderResult` carries the revision it was rendered at.
     public private(set) var revision: UInt64 = 0
+    /// Description of the last genuine `requestRender` failure; nil after a successful render. A request that
+    /// is superseded or cancelled is not a failure and leaves this unchanged.
+    @Published public private(set) var lastRenderError: String? = nil
 
     let renderService: RenderService
     private let sidecarWriter: SidecarWriter
@@ -274,8 +277,9 @@ public final class OpenDocument: ObservableObject, Identifiable {
     }
 
     /// Latest-wins render for the UI: cancels this document's previous in-flight `requestRender` and
-    /// returns nil when this one is superseded, cancelled or fails, or when a newer revision has already
-    /// been delivered. Results are therefore delivered in increasing revision order.
+    /// returns nil when this one is superseded (a newer request replaced it), cancelled or fails, or when
+    /// a newer revision has already been delivered. Results are therefore delivered in increasing revision
+    /// order. A genuine failure (not a supersede or cancellation) is recorded in `lastRenderError`.
     public func requestRender(scale: Int = 1) async -> RenderResult? {
         renderTask?.cancel()
         let request = makeRequest()
@@ -286,16 +290,26 @@ public final class OpenDocument: ObservableObject, Identifiable {
             return RenderResult(image: rendered.image, revision: revision)
         }
         renderTask = task
-        let result = await withTaskCancellationHandler {
-            try? await task.value
+        let outcome = await withTaskCancellationHandler {
+            await task.result
         } onCancel: {
             task.cancel()
         }
-        if renderTask == task { renderTask = nil }
-        guard let result, !task.isCancelled, !Task.isCancelled else { return nil }
-        if let last = lastDeliveredRevision, result.revision < last { return nil }
-        lastDeliveredRevision = result.revision
-        return result
+        // Superseded is decided by identity: a newer request replaced `renderTask`. (The cancel flag alone
+        // cannot tell a superseded render from one whose caller went away.)
+        let wasLatest = renderTask == task
+        if wasLatest { renderTask = nil }
+        guard wasLatest, !Task.isCancelled else { return nil }
+        switch outcome {
+        case .success(let result):
+            if let last = lastDeliveredRevision, result.revision < last { return nil }
+            lastDeliveredRevision = result.revision
+            if lastRenderError != nil { lastRenderError = nil }
+            return result
+        case .failure(let error):
+            if !(error is CancellationError) { lastRenderError = String(describing: error) }
+            return nil
+        }
     }
 
     /// Exports the current view as described by `options`; returns the written files.
@@ -447,14 +461,16 @@ public final class ViewerState: ObservableObject {
         return document
     }
 
-    /// Closes a document: removes it at once, then waits for its pending sidecar save to be written and,
-    /// when no other document shows the same file, drops its cached textures and projections.
+    /// Closes a document: removes it at once and writes its pending sidecar save synchronously, then, when
+    /// no other document shows the same file, drops its cached textures and projections.
     /// Unknown ids are ignored.
     public func close(_ id: DocumentID) async {
         guard let index = documents.firstIndex(where: { $0.id == id }) else { return }
         let document = documents.remove(at: index)
         if frontmost == id { frontmost = documents.last?.id }
-        await document.flushSidecar()
+        // Synchronous, before the first suspension: a pending save is on disk even if the app quits while
+        // the rest of the close is still running.
+        document.flushSidecarNow()
         if !documents.contains(where: { $0.file.url == document.file.url }) {
             await renderService.evict(SendableLIFFile(file: document.file))
         }
