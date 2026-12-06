@@ -16,7 +16,10 @@ final class LIFXMLParserTests: XCTestCase {
         """
 
     func testParsesRealExcerpt() throws {
-        let url = try XCTUnwrap(Bundle.module.url(forResource: "sp8-header-excerpt", withExtension: "xml", subdirectory: "Fixtures"))
+        // Read next to the source file rather than via `Bundle.module`: SwiftPM 5.10 on Linux generates a
+        // resource accessor that fails complete concurrency checking.
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/sp8-header-excerpt.xml")
         let xml = try String(contentsOf: url, encoding: .utf8)
         let all = try LIFXMLParser.series(from: xml)
         XCTAssertEqual(all.count, 1)

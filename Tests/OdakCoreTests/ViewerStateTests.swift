@@ -40,7 +40,7 @@ final class ViewerStateTests: XCTestCase {
     }
 
     @MainActor
-    private func expectThrows<T>(_ expected: LIFError, file: StaticString = #filePath, line: UInt = #line,
+    private func expectThrows<T: Sendable>(_ expected: LIFError, file: StaticString = #filePath, line: UInt = #line,
                                  _ body: () async throws -> T) async {
         do {
             _ = try await body()

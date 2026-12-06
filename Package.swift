@@ -9,7 +9,7 @@ var products: [Product] = [
 var targets: [Target] = [
     .target(name: "LIFKit"),
     .target(name: "LIFMCP"),
-    .testTarget(name: "LIFKitTests", dependencies: ["LIFKit"], resources: [.copy("Fixtures")]),
+    .testTarget(name: "LIFKitTests", dependencies: ["LIFKit"], exclude: ["Fixtures"]),
     .testTarget(name: "LIFMCPTests", dependencies: ["LIFMCP"]),
 ]
 
