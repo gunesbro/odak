@@ -86,6 +86,7 @@ public enum ImageExporter {
         }
         CGImageDestinationAddImage(destination, image, properties as CFDictionary)
         guard CGImageDestinationFinalize(destination) else {
+            try? FileManager.default.removeItem(at: url)
             throw LIFRenderError.exportFailed("could not write \(url.lastPathComponent)")
         }
     }
@@ -93,11 +94,10 @@ public enum ImageExporter {
     /// Writes a multi-page TIFF with one grey page per plane at native bit depth.
     /// 8-bit planes become 8-bit pages; 12/16-bit planes become 16-bit little-endian pages with the
     /// sample values stored as-is (a 12-bit value 4095 stays 4095, i.e. not rescaled to 65535).
-    /// Each page is built from a private copy of its plane (one plane copied at a time).
+    /// Pages read straight from each plane's (typically memory-mapped) bytes, with no copy.
     /// X/YResolution is written as pixels per µm (1 / pixel size), which is what ImageJ expects together
     /// with the `unit=micron` ImageJ-style description on the first page (`spacing=<z step>`). ImageIO
-    /// chooses the TIFF ResolutionUnit tag itself (it may report inch), so other readers should use
-    /// the JSON-free ImageJ description rather than the unit tag.
+    /// chooses the ResolutionUnit tag itself (inch), so non-ImageJ readers will see a meaningless dpi.
     public static func writeRawTIFF(planes: [LIFPlane], to url: URL, description: ExportDescription) throws {
         guard !planes.isEmpty else { throw LIFRenderError.invalidPlane("no planes to export") }
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, "public.tiff" as CFString,
@@ -106,9 +106,10 @@ public enum ImageExporter {
         }
         let pixelsPerMicron = description.pixelSizeMicrons > 0 && description.pixelSizeMicrons.isFinite
             ? 1 / description.pixelSizeMicrons : nil
-        let spacing = description.zStepMicrons.map { String($0) } ?? "0"
-        let imageJ = "ImageJ=1.54\nimages=\(planes.count)\nchannels=\(planes.count)\nslices=1\n"
-            + "hyperstack=true\nunit=micron\nspacing=\(spacing)\n"
+        // No `images=`/`slices=`: ImageJ would then assume N contiguous planes after the first strip, but
+        // ImageIO interleaves IFDs and strips. Without them ImageJ walks every IFD as the stack.
+        var imageJ = "ImageJ=1.54\nchannels=\(planes.count)\nhyperstack=true\nmode=grayscale\nunit=micron\n"
+        if let z = description.zStepMicrons { imageJ += "spacing=\(z)\n" }
 
         for (index, plane) in planes.enumerated() {
             let image = try greyImage(plane)
@@ -116,17 +117,17 @@ public enum ImageExporter {
             var page: [CFString: Any] = [:]
             if let perMicron = pixelsPerMicron {
                 // ImageIO derives the TIFF X/YResolution tags from the DPI properties (it ignores
-                // XResolution in the TIFF dictionary), so the value is passed as "DPI". ImageJ reads
-                // X/YResolution as pixels per `unit=` of the ImageDescription, i.e. pixels per µm.
+                // XResolution and ResolutionUnit in the TIFF dictionary), so the value is passed as
+                // "DPI". ImageJ reads X/YResolution as pixels per `unit=` of the ImageDescription.
                 page[kCGImagePropertyDPIWidth] = perMicron
                 page[kCGImagePropertyDPIHeight] = perMicron
-                tiff[kCGImagePropertyTIFFResolutionUnit] = 1
             }
             if index == 0 { tiff[kCGImagePropertyTIFFImageDescription] = imageJ }
             page[kCGImagePropertyTIFFDictionary] = tiff
             CGImageDestinationAddImage(destination, image, page as CFDictionary)
         }
         guard CGImageDestinationFinalize(destination) else {
+            try? FileManager.default.removeItem(at: url)
             throw LIFRenderError.exportFailed("could not write \(url.lastPathComponent)")
         }
     }
@@ -138,11 +139,19 @@ public enum ImageExporter {
         guard options.channels == .separate else { return [base] }
         let ext = base.pathExtension.isEmpty ? fileExtension(for: options.format) : base.pathExtension
         let stem = base.deletingPathExtension()
+        var used = Set<String>()
         return channelNames.map { name in
-            let safe = String(name.unicodeScalars.map { scalar -> Character in
-                scalar == "/" || scalar == ":" || CharacterSet.whitespacesAndNewlines.contains(scalar) ? "-" : Character(scalar)
+            var safe = String(name.unicodeScalars.map { scalar -> Character in
+                scalar == "/" || scalar == "\\" || scalar == ":" || scalar.value == 0
+                    || CharacterSet.whitespacesAndNewlines.contains(scalar) ? "-" : Character(scalar)
             })
-            return URL(fileURLWithPath: stem.path + "-" + safe).appendingPathExtension(ext)
+            if safe.hasPrefix(".") { safe = "_" + safe.dropFirst() }
+            if safe.isEmpty { safe = "channel" }
+            var unique = safe
+            var n = 2
+            while used.contains(unique) { unique = "\(safe)-\(n)"; n += 1 }
+            used.insert(unique)
+            return URL(fileURLWithPath: stem.path + "-" + unique).appendingPathExtension(ext)
         }
     }
 
@@ -159,10 +168,16 @@ public enum ImageExporter {
     private static func descriptionJSON(_ description: ExportDescription) throws -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        guard let json = String(data: try encoder.encode(description), encoding: .utf8) else {
-            throw LIFRenderError.exportFailed("description is not valid UTF-8")
+        do {
+            guard let json = String(data: try encoder.encode(description), encoding: .utf8) else {
+                throw LIFRenderError.exportFailed("description is not valid UTF-8")
+            }
+            return json
+        } catch let error as LIFRenderError {
+            throw error
+        } catch {
+            throw LIFRenderError.exportFailed("cannot encode description: \(error)")
         }
-        return json
     }
 
     private static func greyImage(_ plane: LIFPlane) throws -> CGImage {
@@ -171,9 +186,12 @@ public enum ImageExporter {
               plane.data.count >= (plane.height - 1) * plane.rowBytes + plane.width * plane.bytesPerSample else {
             throw LIFRenderError.invalidPlane("inconsistent plane \(plane.width)x\(plane.height)")
         }
-        // `Data(_:)` rebases the slice to startIndex 0 and copies just this plane.
-        let copy = Data(plane.data)
-        guard let provider = CGDataProvider(data: copy as CFData) else { throw LIFRenderError.textureFailed }
+        // No copy: a sequential provider reads on demand from the plane's own bytes, so the (mapped)
+        // file pages are not duplicated and ImageIO retaining every page until finalize costs no extra
+        // memory. `withUnsafeBytes` starts at the slice's first byte, as `rowBytes` rows require.
+        guard let provider = PlaneBytes(plane).makeProvider() else {
+            throw LIFRenderError.exportFailed("cannot create data provider")
+        }
         let bits = plane.bytesPerSample * 8
         let info: CGBitmapInfo = plane.bytesPerSample == 2 ? .byteOrder16Little : []
         guard let image = CGImage(width: plane.width, height: plane.height, bitsPerComponent: bits,
@@ -183,5 +201,49 @@ public enum ImageExporter {
             throw LIFRenderError.invalidPlane("cannot build a \(bits)-bit grey image")
         }
         return image
+    }
+}
+
+/// Serves a plane's bytes (`rowBytes * height`, zero-padded past the end of the last short row)
+/// to a `CGDataProvider` without copying them.
+private final class PlaneBytes {
+    let data: Data
+    let total: Int
+    var position = 0
+
+    init(_ plane: LIFPlane) {
+        data = plane.data
+        total = plane.rowBytes * plane.height
+    }
+
+    func makeProvider() -> CGDataProvider? {
+        var callbacks = CGDataProviderSequentialCallbacks(
+            version: 0,
+            getBytes: { info, buffer, count in
+                let box = Unmanaged<PlaneBytes>.fromOpaque(info!).takeUnretainedValue()
+                let n = max(0, min(count, box.total - box.position))
+                let available = max(0, min(n, box.data.count - box.position))
+                box.data.withUnsafeBytes { raw in
+                    if available > 0 {
+                        buffer.copyMemory(from: raw.baseAddress! + box.position, byteCount: available)
+                    }
+                }
+                if n > available { (buffer + available).initializeMemory(as: UInt8.self, repeating: 0, count: n - available) }
+                box.position += n
+                return n
+            },
+            skipForward: { info, count in
+                let box = Unmanaged<PlaneBytes>.fromOpaque(info!).takeUnretainedValue()
+                let n = max(0, min(Int(count), box.total - box.position))
+                box.position += n
+                return off_t(n)
+            },
+            rewind: { info in
+                Unmanaged<PlaneBytes>.fromOpaque(info!).takeUnretainedValue().position = 0
+            },
+            releaseInfo: { info in
+                Unmanaged<PlaneBytes>.fromOpaque(info!).release()
+            })
+        return CGDataProvider(sequentialInfo: Unmanaged.passRetained(self).toOpaque(), callbacks: &callbacks)
     }
 }
