@@ -1,6 +1,6 @@
 import Foundation
 
-public struct LIFMemoryBlock: Equatable {
+public struct LIFMemoryBlock: Equatable, Sendable {
     public let name: String
     public let offset: Int
     public let size: Int

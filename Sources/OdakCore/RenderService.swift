@@ -35,6 +35,76 @@ struct RenderedImage: @unchecked Sendable {
     let image: CGImage
 }
 
+/// A rendered view of a document, tagged with the document `revision` its request was taken at.
+///
+/// `@unchecked Sendable`: `CGImage` is immutable once created.
+public struct RenderResult: @unchecked Sendable {
+    public let image: CGImage
+    public let revision: UInt64
+
+    public init(image: CGImage, revision: UInt64) {
+        self.image = image
+        self.revision = revision
+    }
+}
+
+/// One composited export image, ready to be annotated and encoded outside the render actor.
+///
+/// `@unchecked Sendable`: `CGImage` is immutable once created; the rest is value data.
+struct RenderedExport: @unchecked Sendable {
+    let url: URL
+    let image: CGImage
+    let description: ExportDescription
+    /// Pixel size for the scale bar (`pixelSizeMicrons / scale`), or nil for no scale bar.
+    let scaleBarPixelSize: Double?
+}
+
+/// File writing for exports: scale bar drawing, image encoding and IO. Runs in detached tasks, never in
+/// the `RenderService` actor, so interactive renders are not queued behind an export.
+enum ExportWriter {
+    /// Draws the scale bars and writes the rendered images; checks for cancellation between files.
+    static func write(_ items: [RenderedExport], options: ExportOptions) throws -> [URL] {
+        for item in items {
+            try Task.checkCancellation()
+            var image = item.image
+            if let pixelSize = item.scaleBarPixelSize { image = ScaleBar.draw(on: image, pixelSizeMicrons: pixelSize) }
+            try ImageExporter.writeRendered(image, to: item.url, format: options.format,
+                                            quality: options.jpegQuality, description: item.description)
+        }
+        return items.map(\.url)
+    }
+
+    /// `.tiffRaw`: the native planes of the visible channels at the current Z/T (one multi-page file for
+    /// `.composite`, one file per channel for `.separate`). Projections are rejected.
+    static func writeRaw(_ request: RenderRequest, to url: URL, options: ExportOptions) throws -> [URL] {
+        guard request.projection == .none else {
+            throw LIFError.outOfRange("raw export of a projection is not supported")
+        }
+        let info = request.info
+        let visible = request.settings.indices.filter { request.settings[$0].visible }
+        guard !visible.isEmpty else { throw LIFError.outOfRange("no visible channels to export") }
+        let names = visible.map { RenderService.channelName(info.channels[$0]) }
+        let planes = try visible.map { try request.file.plane(series: request.series, channel: $0,
+                                                              z: request.z, t: request.t) }
+        let description = ExportDescription(seriesName: info.name, objective: info.metadata.objective,
+                                            pixelSizeMicrons: info.pixelSizeMicrons.x,
+                                            zStepMicrons: info.zStepMicrons.map(abs), channelNames: names)
+        let urls = ImageExporter.outputURLs(base: url, options: options, channelNames: names)
+        if options.channels == .separate {
+            for (i, target) in urls.enumerated() {
+                try Task.checkCancellation()
+                var single = description
+                single.channelNames = [names[i]]
+                try ImageExporter.writeRawTIFF(planes: [planes[i]], to: target, description: single)
+            }
+        } else {
+            try Task.checkCancellation()
+            try ImageExporter.writeRawTIFF(planes: planes, to: urls[0], description: description)
+        }
+        return urls
+    }
+}
+
 /// Cache key of one uploaded plane texture.
 public struct TextureKey: Hashable, Sendable, CustomStringConvertible {
     public let fileURL: URL
@@ -105,11 +175,14 @@ struct ByteCostLRU<Key: Hashable, Value> {
     }
 }
 
-/// Owns all GPU and export work, off the main actor.
+/// Owns all GPU work, off the main actor. Export encoding and file IO are not done here (see
+/// `ExportWriter`): the actor only composites, so an export never queues interactive renders for long.
 ///
-/// One shared `CompositeRenderer` (created on first use), one `ProjectionCache`, and a byte-bounded
-/// LRU of uploaded plane textures. Max projections are bounded by the same budget: when their summed
-/// size exceeds it, whole files' projections are dropped (least recently used file first).
+/// One shared `CompositeRenderer` (created on first use), one `ProjectionCache`, and two separate
+/// memory pools, each capped at `textureBudgetBytes`: an LRU of uploaded plane textures, and the cached
+/// max projections (when their summed size exceeds the cap, whole files' projections are dropped, least
+/// recently used file first, because `ProjectionCache` can only invalidate per file).
+/// Every render checks for task cancellation at entry and after each texture upload or projection.
 public actor RenderService {
     public static let defaultTextureBudgetBytes = 512 * 1024 * 1024
 
@@ -151,6 +224,7 @@ public actor RenderService {
 
     /// Composites the visible channels of the request (all planes of a max projection, or one Z plane).
     func render(_ request: RenderRequest, scale: Int) throws -> RenderedImage {
+        try Task.checkCancellation()
         try validate(scale: scale)
         var visible = request.settings.indices.filter { request.settings[$0].visible }
         if visible.isEmpty { visible = [0] }   // nothing visible: render black (channel 0, visible = false)
@@ -158,39 +232,18 @@ public actor RenderService {
                                                   settings: visible.map { request.settings[$0] }, scale: scale))
     }
 
-    /// Writes the request's image(s) as described by `options`; returns the written files.
-    func export(_ request: RenderRequest, to url: URL, options: ExportOptions) throws -> [URL] {
+    /// Composites the image(s) of a rendered export (`.jpeg`, `.png`, `.tiff8`) on the GPU. Scale bars,
+    /// encoding and writing happen afterwards in `ExportWriter.write`, outside the actor.
+    func renderExport(_ request: RenderRequest, to url: URL, options: ExportOptions) throws -> [RenderedExport] {
+        try Task.checkCancellation()
+        precondition(options.format != .tiffRaw, "raw TIFF export does not render")
+        try validate(scale: options.scale)
         let info = request.info
         let visible = request.settings.indices.filter { request.settings[$0].visible }
         guard !visible.isEmpty else { throw LIFError.outOfRange("no visible channels to export") }
         let names = visible.map { Self.channelName(info.channels[$0]) }
-        let pixelSize = info.pixelSizeMicrons.x
+        let scaledPixel = info.pixelSizeMicrons.x / Double(options.scale)
         let zStep = info.zStepMicrons.map(abs)
-
-        if options.format == .tiffRaw {
-            guard request.projection == .none else {
-                throw LIFError.outOfRange("raw export of a projection is not supported")
-            }
-            let planes = try visible.map { try request.file.plane(series: request.series, channel: $0,
-                                                                  z: request.z, t: request.t) }
-            let description = ExportDescription(seriesName: info.name, objective: info.metadata.objective,
-                                                pixelSizeMicrons: pixelSize, zStepMicrons: zStep,
-                                                channelNames: names)
-            let urls = ImageExporter.outputURLs(base: url, options: options, channelNames: names)
-            if options.channels == .separate {
-                for (i, target) in urls.enumerated() {
-                    var single = description
-                    single.channelNames = [names[i]]
-                    try ImageExporter.writeRawTIFF(planes: [planes[i]], to: target, description: single)
-                }
-            } else {
-                try ImageExporter.writeRawTIFF(planes: planes, to: urls[0], description: description)
-            }
-            return urls
-        }
-
-        try validate(scale: options.scale)
-        let scaledPixel = pixelSize / Double(options.scale)
         let urls = ImageExporter.outputURLs(base: url, options: options, channelNames: names)
         var jobs: [(url: URL, channels: [Int], settings: [ChannelSettings], names: [String])] = []
         if options.channels == .separate {
@@ -202,16 +255,14 @@ public actor RenderService {
         } else {
             jobs.append((urls[0], visible, visible.map { request.settings[$0] }, names))
         }
-        for job in jobs {
-            var image = try composite(request, channels: job.channels, settings: job.settings, scale: options.scale)
-            if options.scaleBar { image = ScaleBar.draw(on: image, pixelSizeMicrons: scaledPixel) }
+        return try jobs.map { job -> RenderedExport in
+            let image = try composite(request, channels: job.channels, settings: job.settings, scale: options.scale)
             let description = ExportDescription(seriesName: info.name, objective: info.metadata.objective,
                                                 pixelSizeMicrons: scaledPixel, zStepMicrons: zStep,
                                                 channelNames: job.names)
-            try ImageExporter.writeRendered(image, to: job.url, format: options.format,
-                                            quality: options.jpegQuality, description: description)
+            return RenderedExport(url: job.url, image: image, description: description,
+                                  scaleBarPixelSize: options.scaleBar ? scaledPixel : nil)
         }
-        return urls
     }
 
     static func channelName(_ channel: LIFChannel) -> String {
@@ -238,8 +289,13 @@ public actor RenderService {
                            scale: Int) throws -> CGImage {
         let renderer = try makeRenderer()
         let info = request.info
-        let textures = try channels.map { try texture(request, channel: $0) }
+        let textures = try channels.map { channel -> MTLTexture in
+            let uploaded = try self.texture(request, channel: channel)
+            try Task.checkCancellation()   // after each upload / projection
+            return uploaded
+        }
         let bitDepth = channels.map { info.channels[$0].bitDepth }.max() ?? 8
+        try Task.checkCancellation()
         return try renderer.render(textures: textures, settings: settings, bitDepth: min(max(bitDepth, 1), 16),
                                    width: info.width, height: info.height, scale: scale)
     }

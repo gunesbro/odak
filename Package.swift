@@ -29,6 +29,11 @@ targets += [
 ]
 #endif
 
+// Complete concurrency checking everywhere (Swift 5 language mode); the build must stay warning-free.
+for target in targets {
+    target.swiftSettings = (target.swiftSettings ?? []) + [.enableExperimentalFeature("StrictConcurrency")]
+}
+
 let package = Package(
     name: "Odak",
     platforms: [.macOS(.v14)],

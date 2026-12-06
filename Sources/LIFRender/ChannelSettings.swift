@@ -4,7 +4,7 @@ import LIFKit
 ///
 /// `min` and `max` are in raw sample units of the channel (e.g. 0...4095 for 12-bit data stored in
 /// 16-bit samples), not normalised values.
-public struct ChannelSettings: Codable, Equatable {
+public struct ChannelSettings: Codable, Equatable, Sendable {
     public var visible = true
     public var lut: LUTPreset
     public var customColor: SIMD3<Float>? = nil

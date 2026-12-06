@@ -1,10 +1,10 @@
 import Foundation
 
-public enum LIFDimensionID: Int {
+public enum LIFDimensionID: Int, Sendable {
     case x = 1, y = 2, z = 3, t = 4, lambda = 5, rotation = 6, xt = 7, tslice = 8, mosaic = 10
 }
 
-public struct LIFDimension: Equatable {
+public struct LIFDimension: Equatable, Sendable {
     public let id: LIFDimensionID
     public let count: Int
     /// Metres, whole axis (first to last pixel centre).
@@ -19,11 +19,11 @@ public struct LIFDimension: Equatable {
     }
 }
 
-public enum LUTPreset: String, CaseIterable, Codable {
+public enum LUTPreset: String, CaseIterable, Codable, Sendable {
     case red, green, blue, cyan, magenta, yellow, grey
 }
 
-public struct LIFChannel: Equatable {
+public struct LIFChannel: Equatable, Sendable {
     public let index: Int
     public let bitDepth: Int
     public let bytesPerSample: Int
@@ -44,7 +44,7 @@ public struct LIFChannel: Equatable {
     }
 }
 
-public struct LIFMetadata: Equatable, Codable {
+public struct LIFMetadata: Equatable, Codable, Sendable {
     public var objective: String?
     public var magnification: Double?
     public var numericalAperture: Double?
@@ -70,7 +70,7 @@ public struct LIFMetadata: Equatable, Codable {
     }
 }
 
-public struct PixelSize: Equatable, Codable {
+public struct PixelSize: Equatable, Codable, Sendable {
     public let x: Double
     public let y: Double
 
@@ -80,7 +80,7 @@ public struct PixelSize: Equatable, Codable {
     }
 }
 
-public struct LIFSeries: Identifiable, Equatable {
+public struct LIFSeries: Identifiable, Equatable, Sendable {
     public let id: Int
     public let name: String
     /// Folder names (ancestor Elements below the document's top Element).

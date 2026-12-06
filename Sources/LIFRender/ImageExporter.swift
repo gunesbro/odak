@@ -3,17 +3,17 @@ import CoreGraphics
 import ImageIO
 import LIFKit
 
-public enum ExportFormat: String, Codable, CaseIterable {
+public enum ExportFormat: String, Codable, CaseIterable, Sendable {
     case jpeg, png, tiff8, tiffRaw
 }
 
-public enum ExportChannels: Codable, Equatable {
+public enum ExportChannels: Codable, Equatable, Sendable {
     case composite
     /// One file per visible channel.
     case separate
 }
 
-public struct ExportOptions: Codable, Equatable {
+public struct ExportOptions: Codable, Equatable, Sendable {
     public var format: ExportFormat = .jpeg
     public var jpegQuality: Double = 0.9
     public var scaleBar = true
@@ -32,7 +32,7 @@ public struct ExportOptions: Codable, Equatable {
     }
 }
 
-public struct ExportDescription: Codable {
+public struct ExportDescription: Codable, Sendable {
     public var seriesName: String
     public var objective: String?
     public var pixelSizeMicrons: Double

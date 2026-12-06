@@ -3,7 +3,7 @@ import Metal
 import CoreGraphics
 import LIFKit
 
-public enum LIFRenderError: Error {
+public enum LIFRenderError: Error, Sendable {
     case noDevice
     case shaderLibraryUnavailable
     case pipelineFailed(String)

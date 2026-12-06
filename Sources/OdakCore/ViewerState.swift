@@ -20,7 +20,7 @@ public struct DocumentID: Hashable, Codable, Sendable, CustomStringConvertible {
 }
 
 /// MCP-facing summary of a document's view state (returned after every state change).
-public struct DocumentState: Codable, Equatable {
+public struct DocumentState: Codable, Equatable, Sendable {
     public var series: Int
     public var seriesName: String
     public var z: Int
@@ -99,9 +99,18 @@ public final class OpenDocument: ObservableObject, Identifiable {
     @Published public private(set) var lastSidecarError: String? = nil
     /// Series whose auto-contrast was applied on first view (reserved for Task 14; persisted in the sidecar).
     public private(set) var autoApplied: Set<Int>
+    /// Bumped by every view or settings change. A `RenderResult` carries the revision it was rendered at.
+    public private(set) var revision: UInt64 = 0
 
     let renderService: RenderService
     private let sidecarWriter: SidecarWriter
+    /// True when the sidecar on disk has a newer schema: it is neither applied nor overwritten.
+    private let sidecarLocked: Bool
+    /// The in-flight `requestRender` task (latest wins).
+    private var renderTask: Task<RenderResult, Error>?
+    private var lastDeliveredRevision: UInt64?
+    /// Test hook: awaited in the export's writing phase (outside the render actor), before any file is written.
+    var exportWriteHook: (@Sendable () async -> Void)?
 
     init(id: DocumentID, file: LIFFile, sidecar: Sidecar.Contents?, renderService: RenderService,
          sidecarWriter: SidecarWriter = SidecarWriter()) {
@@ -111,12 +120,17 @@ public final class OpenDocument: ObservableObject, Identifiable {
         self.sidecarWriter = sidecarWriter
         self.channelSettings = sidecar?.series.filter { file.series.indices.contains($0.key) } ?? [:]
         self.autoApplied = Set(sidecar?.autoApplied ?? [])
+        self.sidecarLocked = sidecar?.unsupportedVersion != nil
         let first = file.series.indices.first { file.unreadable[file.series[$0].id] == nil } ?? 0
         self.selectedSeries = first
         self.z = file.series.isEmpty ? 0 : file.series[first].depth / 2
         self.t = 0
         self.projection = .none
         ensureSettings(for: first)
+        if let version = sidecar?.unsupportedVersion {
+            self.lastSidecarError = "\(Sidecar.url(for: file.url).lastPathComponent) has unsupported version \(version); "
+                + "it is ignored and will not be overwritten"
+        }
     }
 
     /// The selected series.
@@ -146,6 +160,7 @@ public final class OpenDocument: ObservableObject, Identifiable {
             return
         }
         channelSettings[index] = settings
+        revision &+= 1
         scheduleSidecarSave()
     }
 
@@ -160,6 +175,7 @@ public final class OpenDocument: ObservableObject, Identifiable {
         if view.t != t { t = view.t }
         if view.projection != projection { projection = view.projection }
         ensureSettings(for: view.series)
+        revision &+= 1
     }
 
     // MARK: Selection
@@ -247,17 +263,70 @@ public final class OpenDocument: ObservableObject, Identifiable {
 
     // MARK: Rendering and export
 
-    /// The full plane (or max projection) of the selected series, composited at `scale` (1 or 2).
-    /// GPU work runs in the `RenderService` actor.
-    public func renderCurrent(scale: Int = 1) async throws -> CGImage {
-        try await renderService.render(makeRequest(), scale: scale).image
+    /// The full plane (or max projection) of the selected series, composited at `scale` (1 or 2), tagged
+    /// with the `revision` it shows. GPU work runs in the `RenderService` actor. Throws `CancellationError`
+    /// when the calling task is cancelled.
+    public func renderCurrent(scale: Int = 1) async throws -> RenderResult {
+        let request = makeRequest()
+        let revision = self.revision
+        let rendered = try await renderService.render(request, scale: scale)
+        return RenderResult(image: rendered.image, revision: revision)
+    }
+
+    /// Latest-wins render for the UI: cancels this document's previous in-flight `requestRender` and
+    /// returns nil when this one is superseded, cancelled or fails, or when a newer revision has already
+    /// been delivered. Results are therefore delivered in increasing revision order.
+    public func requestRender(scale: Int = 1) async -> RenderResult? {
+        renderTask?.cancel()
+        let request = makeRequest()
+        let revision = self.revision
+        let service = renderService
+        let task = Task<RenderResult, Error> {
+            let rendered = try await service.render(request, scale: scale)
+            return RenderResult(image: rendered.image, revision: revision)
+        }
+        renderTask = task
+        let result = await withTaskCancellationHandler {
+            try? await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        if renderTask == task { renderTask = nil }
+        guard let result, !task.isCancelled, !Task.isCancelled else { return nil }
+        if let last = lastDeliveredRevision, result.revision < last { return nil }
+        lastDeliveredRevision = result.revision
+        return result
     }
 
     /// Exports the current view as described by `options`; returns the written files.
-    /// `.tiffRaw` writes the native planes of the visible channels at the current Z (not supported
-    /// for projections).
+    /// Only GPU compositing runs in the render actor; scale bars, encoding and file IO run in a detached
+    /// task, so interactive renders are not held up. `.tiffRaw` writes the native planes of the visible
+    /// channels at the current Z (not supported for projections). Cancelling the calling task stops the
+    /// export between files.
     public func export(to url: URL, options: ExportOptions) async throws -> [URL] {
-        try await renderService.export(makeRequest(), to: url, options: options)
+        let request = makeRequest()
+        let hook = exportWriteHook
+        if options.format == .tiffRaw {
+            return try await Self.detached {
+                await hook?()
+                return try ExportWriter.writeRaw(request, to: url, options: options)
+            }
+        }
+        let rendered = try await renderService.renderExport(request, to: url, options: options)
+        return try await Self.detached {
+            await hook?()
+            return try ExportWriter.write(rendered, options: options)
+        }
+    }
+
+    /// Runs `body` in a detached task, forwarding cancellation of the calling task to it.
+    private static func detached<T: Sendable>(_ body: @escaping @Sendable () async throws -> T) async throws -> T {
+        let task = Task.detached(priority: .userInitiated, operation: body)
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     public func stateSnapshot() -> DocumentState {
@@ -275,7 +344,13 @@ public final class OpenDocument: ObservableObject, Identifiable {
         await sidecarWriter.flush()
     }
 
+    /// Writes a pending sidecar save now, blocking until it is on disk. Only for application termination.
+    public func flushSidecarNow() {
+        sidecarWriter.flushNow()
+    }
+
     private func scheduleSidecarSave() {
+        guard !sidecarLocked else { return }
         let data: Data
         do {
             data = try Sidecar.encode(channelSettings, autoApplied: Array(autoApplied))
@@ -372,18 +447,29 @@ public final class ViewerState: ObservableObject {
         return document
     }
 
-    /// Closes a document: flushes its pending sidecar save and, when no other document shows the same
-    /// file, drops its cached textures and projections. Unknown ids are ignored.
-    public func close(_ id: DocumentID) {
+    /// Closes a document: removes it at once, then waits for its pending sidecar save to be written and,
+    /// when no other document shows the same file, drops its cached textures and projections.
+    /// Unknown ids are ignored.
+    public func close(_ id: DocumentID) async {
         guard let index = documents.firstIndex(where: { $0.id == id }) else { return }
         let document = documents.remove(at: index)
         if frontmost == id { frontmost = documents.last?.id }
-        Task { await document.flushSidecar() }
+        await document.flushSidecar()
         if !documents.contains(where: { $0.file.url == document.file.url }) {
-            let ref = SendableLIFFile(file: document.file)
-            let service = renderService
-            Task { await service.evict(ref) }
+            await renderService.evict(SendableLIFFile(file: document.file))
         }
+    }
+
+    /// Writes every document's pending sidecar save and waits for them.
+    public func flushAllSidecars() async {
+        for document in documents { await document.flushSidecar() }
+    }
+
+    /// Writes every pending sidecar save synchronously (blocks until done; debounced saves are at most
+    /// a few hundred bytes each). The app's `applicationShouldTerminate` MUST call this (wired in Task 9),
+    /// otherwise changes made in the last 500 ms before quitting are lost.
+    public func flushAllSidecarsNow() {
+        for document in documents { document.flushSidecarNow() }
     }
 
     /// The document with `id`, or the frontmost one when `id` is nil.

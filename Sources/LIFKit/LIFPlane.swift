@@ -1,7 +1,7 @@
 import Foundation
 
 /// One 2-D plane (a single channel at one Z/T position) of a memory-mapped LIF file.
-public struct LIFPlane {
+public struct LIFPlane: Sendable {
     public let width: Int
     public let height: Int
     public let bytesPerSample: Int

@@ -130,10 +130,10 @@ final class ViewerStateTests: XCTestCase {
         XCTAssertEqual(state.frontmost, b.id)
         XCTAssertTrue(try state.document(nil) === b)
         XCTAssertTrue(try state.document(a.id) === a)
-        state.close(b.id)
+        await state.close(b.id)
         XCTAssertEqual(state.frontmost, a.id)
         XCTAssertThrowsError(try state.document(b.id)) { XCTAssertEqual($0 as? ViewerError, .unknownDocument(b.id)) }
-        state.close(a.id)
+        await state.close(a.id)
         XCTAssertNil(state.frontmost)
         XCTAssertTrue(state.documents.isEmpty)
     }
@@ -251,7 +251,7 @@ final class ViewerStateTests: XCTestCase {
         XCTAssertNotNil(json["autoApplied"] as? [Int])
         XCTAssertNotNil((json["series"] as? [String: Any])?["0"])
 
-        state.close(doc.id)
+        await state.close(doc.id)
         let reopened = try await ViewerState(renderService: RenderService()).open(url: url)
         XCTAssertEqual(reopened.currentSettings[1].gamma, 2.5)
         XCTAssertEqual(reopened.currentSettings[0].visible, false)
@@ -265,12 +265,19 @@ final class ViewerStateTests: XCTestCase {
     @MainActor
     func testSidecarPartialFileFallsBackToDefaults() async throws {
         let url = try twoSeriesFile()
-        let partial = #"{ "series": { "0": [ { "gamma": 2 }, { "lut": "bogus", "max": 9999, "min": "x" } ], "9": [ {} ] }, "extra": true }"#
+        let partial = #"{ "version": "one", "series": { "0": [ { "gamma": 2 }, { "lut": "bogus", "max": 9999, "min": "x" } ], "1": 5, "9": [ {} ] }, "autoApplied": "x", "extra": true }"#
         try Data(partial.utf8).write(to: Sidecar.url(for: url))
         let doc = try await ViewerState(renderService: RenderService()).open(url: url)
         XCTAssertEqual(doc.currentSettings[0], ChannelSettings(lut: .green, max: 255, gamma: 2))
         XCTAssertEqual(doc.currentSettings[1], ChannelSettings(lut: .red, max: 255))
         XCTAssertNil(doc.channelSettings[9])
+        XCTAssertNil(doc.lastSidecarError)
+
+        // A malformed channel entry falls back to that channel's defaults only.
+        try Data(#"{"series":{"0":[7,{"gamma":4}]}}"#.utf8).write(to: Sidecar.url(for: url))
+        let docLossy = try await ViewerState(renderService: RenderService()).open(url: url)
+        XCTAssertEqual(docLossy.currentSettings, [ChannelSettings(lut: .green, max: 255),
+                                                  ChannelSettings(lut: .red, max: 255, gamma: 4)])
 
         // Wrong channel count for series 1 and an unreadable file both fall back to defaults.
         try Data(#"{"version":1,"series":{"1":[{"gamma":3},{"gamma":3}]}}"#.utf8).write(to: Sidecar.url(for: url))
@@ -304,19 +311,19 @@ final class ViewerStateTests: XCTestCase {
         let url = dir.appendingPathComponent("render.lif")
         try SyntheticLIFFile.write([S(name: "R", width: 24, height: 16, channels: 2, depth: 3, bits: 12)], to: url)
         let doc = try await ViewerState(renderService: RenderService()).open(url: url)
-        let image = try await doc.renderCurrent()
+        let image = try await doc.renderCurrent().image
         XCTAssertEqual(image.width, 24)
         XCTAssertEqual(image.height, 16)
-        let doubled = try await doc.renderCurrent(scale: 2)
+        let doubled = try await doc.renderCurrent(scale: 2).image
         XCTAssertEqual(doubled.width, 48)
         XCTAssertEqual(doubled.height, 32)
         doc.setProjection(.max)
-        let projected = try await doc.renderCurrent()
+        let projected = try await doc.renderCurrent().image
         XCTAssertEqual(projected.width, 24)
         XCTAssertEqual(projected.height, 16)
         try doc.setChannel(0, visible: false)
         try doc.setChannel(1, visible: false)
-        let black = try await doc.renderCurrent()
+        let black = try await doc.renderCurrent().image
         XCTAssertEqual(black.width, 24)
         do {
             _ = try await doc.renderCurrent(scale: 3)
@@ -372,6 +379,142 @@ final class ViewerStateTests: XCTestCase {
             try await doc.export(to: self.dir.appendingPathComponent("proj.tif"),
                                  options: ExportOptions(format: .tiffRaw))
         }
+    }
+
+    @MainActor
+    func testSidecarNewerVersionIsIgnoredAndNotOverwritten() async throws {
+        let url = try twoSeriesFile()
+        let future = Data(#"{"version":2,"series":{"0":[{"gamma":3},{"gamma":3}]}}"#.utf8)
+        try future.write(to: Sidecar.url(for: url))
+        let doc = try await ViewerState(renderService: RenderService()).open(url: url)
+        XCTAssertEqual(doc.currentSettings[0].gamma, 1, "a newer schema is not interpreted")
+        XCTAssertNotNil(doc.lastSidecarError)
+        try doc.setChannel(0, gamma: 2)
+        await doc.flushSidecar()
+        XCTAssertEqual(try Data(contentsOf: Sidecar.url(for: url)), future, "a newer sidecar is not overwritten")
+    }
+
+    @MainActor
+    func testFlushAllSidecarsNowWritesImmediately() async throws {
+        let url = try twoSeriesFile()
+        let state = ViewerState(renderService: RenderService())
+        let doc = try await state.open(url: url)
+        try doc.setChannel(1, gamma: 3.5)
+        state.flushAllSidecarsNow()
+        let data = try Data(contentsOf: Sidecar.url(for: url))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let series0 = try XCTUnwrap((json["series"] as? [String: Any])?["0"] as? [[String: Any]])
+        XCTAssertEqual((series0[1]["gamma"] as? NSNumber)?.floatValue, 3.5)
+
+        try doc.setChannel(0, gamma: 0.5)
+        await state.flushAllSidecars()
+        XCTAssertEqual(Sidecar.load(for: url, series: doc.file.series)?[0]?[0].gamma, 0.5)
+    }
+
+    @MainActor
+    func testExportAtScaleTwoUsesHalfPixelSize() async throws {
+        try requireMetal()
+        let url = dir.appendingPathComponent("scale.lif")
+        try SyntheticLIFFile.write([S(name: "Scale", width: 64, height: 48, channels: 2, depth: 2)], to: url)
+        let doc = try await ViewerState(renderService: RenderService()).open(url: url)
+        let pixel = doc.seriesInfo.pixelSizeMicrons.x
+        let out = try await doc.export(to: dir.appendingPathComponent("s2.png"),
+                                       options: ExportOptions(format: .png, scaleBar: true, scale: 2))
+        let source = try XCTUnwrap(CGImageSourceCreateWithURL(out[0] as CFURL, nil))
+        let props = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+        let dpi = try XCTUnwrap(props[kCGImagePropertyDPIWidth] as? Double)
+        XCTAssertEqual(dpi, 25400 / (pixel / 2), accuracy: 25400 / (pixel / 2) * 0.01, "resolution of a 2x pixel")
+
+        // The scale bar is drawn for pixelSize / 2: the exported pixels equal that drawing exactly (PNG is lossless).
+        let base = try await doc.renderCurrent(scale: 2).image
+        let expected = ScaleBar.draw(on: base, pixelSizeMicrons: pixel / 2)
+        let wrong = ScaleBar.draw(on: base, pixelSizeMicrons: pixel)
+        let written = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        XCTAssertEqual(Self.rgba(written), Self.rgba(expected))
+        XCTAssertNotEqual(Self.rgba(expected), Self.rgba(wrong), "the test can tell the two pixel sizes apart")
+    }
+
+    @MainActor
+    func testExportWritingDoesNotBlockRenders() async throws {
+        try requireMetal()
+        let url = dir.appendingPathComponent("export-big.lif")
+        try SyntheticLIFFile.write([S(name: "Big", width: 1024, height: 1024, channels: 3, depth: 2)], to: url)
+        let doc = try await ViewerState(renderService: RenderService()).open(url: url)
+        let gate = Gate()
+        doc.exportWriteHook = { await gate.arriveAndWait() }
+        let order = RevisionRecorder()
+        let target = dir.appendingPathComponent("big2x.png")
+        let export = Task { @MainActor in
+            let urls = try await doc.export(to: target,
+                                            options: ExportOptions(format: .png, scaleBar: true, scale: 2))
+            order.events.append("export")
+            return urls
+        }
+        await gate.waitForArrival()          // the export has composited and is now in its writing phase
+        let rendered = try await doc.renderCurrent()
+        order.events.append("render")
+        XCTAssertEqual(rendered.image.width, 1024)
+        await gate.open()
+        let urls = try await export.value
+        XCTAssertEqual(order.events, ["render", "export"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: urls[0].path))
+        XCTAssertEqual(try pixelSize(urls[0]).0, 2048)
+    }
+
+    static func rgba(_ image: CGImage) -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let ctx = CGContext(data: &bytes, width: image.width, height: image.height, bitsPerComponent: 8,
+                            bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return bytes
+    }
+
+    // MARK: - Cancellation / latest wins
+
+    @MainActor
+    func testRequestRenderLatestWins() async throws {
+        try requireMetal()
+        let url = dir.appendingPathComponent("latest.lif")
+        try SyntheticLIFFile.write([S(name: "L", width: 256, height: 256, channels: 3, depth: 8)], to: url)
+        let doc = try await ViewerState(renderService: RenderService()).open(url: url)
+        let recorder = RevisionRecorder()
+        var tasks: [Task<RenderResult?, Never>] = []
+        for i in 0..<20 {
+            try doc.setZ(i % 8)
+            tasks.append(Task { @MainActor in
+                let result = await doc.requestRender()
+                if let result { recorder.revisions.append(result.revision) }
+                return result
+            })
+            await Task.yield()
+        }
+        var results: [RenderResult?] = []
+        for task in tasks { results.append(await task.value) }
+        XCTAssertNotNil(results.last ?? nil, "the latest request is never superseded")
+        XCTAssertEqual(recorder.revisions.last, doc.revision)
+        XCTAssertEqual(recorder.revisions, recorder.revisions.sorted(), "no result older than one already returned")
+        XCTAssertEqual(Set(recorder.revisions).count, recorder.revisions.count)
+    }
+
+    @MainActor
+    func testCancelledRenderThrowsOrReturnsNil() async throws {
+        try requireMetal()
+        let doc = try await ViewerState(renderService: RenderService()).open(url: try twoSeriesFile())
+        let plain = Task { @MainActor in try await doc.renderCurrent() }
+        plain.cancel()
+        do {
+            _ = try await plain.value
+            XCTFail("expected CancellationError")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        let latest = Task { @MainActor in await doc.requestRender() }
+        latest.cancel()
+        let result = await latest.value
+        XCTAssertNil(result)
+        let after = await doc.requestRender()
+        XCTAssertEqual(after?.revision, doc.revision, "a later request still renders")
     }
 
     // MARK: - Texture cache
@@ -468,5 +611,38 @@ private final class Heartbeat {
         maxGap = max(maxGap, now - last)
         last = now
         ticks += 1
+    }
+}
+
+@MainActor
+private final class RevisionRecorder {
+    var revisions: [UInt64] = []
+    var events: [String] = []
+}
+
+/// One-shot rendezvous: `arriveAndWait` signals arrival and suspends until `open`.
+private actor Gate {
+    private var arrived = false
+    private var isOpen = false
+    private var arrivalWaiters: [CheckedContinuation<Void, Never>] = []
+    private var openWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func arriveAndWait() async {
+        arrived = true
+        arrivalWaiters.forEach { $0.resume() }
+        arrivalWaiters = []
+        if isOpen { return }
+        await withCheckedContinuation { openWaiters.append($0) }
+    }
+
+    func waitForArrival() async {
+        if arrived { return }
+        await withCheckedContinuation { arrivalWaiters.append($0) }
+    }
+
+    func open() {
+        isOpen = true
+        openWaiters.forEach { $0.resume() }
+        openWaiters = []
     }
 }

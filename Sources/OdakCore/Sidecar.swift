@@ -13,15 +13,19 @@ import LIFRender
 /// ```
 /// Decoding is tolerant: every channel field is optional and falls back to that channel's default
 /// (LUT from the file's XML, `max = 2^bits - 1`); an unknown LUT name falls back too; a series whose
-/// channel count does not match the file is ignored. `autoApplied` is reserved (Task 14).
+/// channel count does not match the file is ignored; a malformed top-level key, series entry or channel
+/// entry is ignored on its own. A file with `version` > 1 is not interpreted (`unsupportedVersion` is set,
+/// and the document then neither applies nor overwrites it). `autoApplied` is reserved (Task 14).
 /// The .lif itself is never written.
 enum Sidecar {
     static let currentVersion = 1
 
     /// Decoded sidecar contents.
-    struct Contents: Equatable {
+    struct Contents: Equatable, Sendable {
         var series: [Int: [ChannelSettings]]
         var autoApplied: [Int]
+        /// Set when the file declares a newer schema than this build understands.
+        var unsupportedVersion: Int? = nil
     }
 
     static func url(for lif: URL) -> URL {
@@ -41,9 +45,13 @@ enum Sidecar {
 
     static func decode(_ data: Data, series: [LIFSeries] = []) -> Contents? {
         guard let file = try? JSONDecoder().decode(FileDTO.self, from: data) else { return nil }
+        if let version = file.version, version > currentVersion {
+            return Contents(series: [:], autoApplied: [], unsupportedVersion: version)
+        }
         var result: [Int: [ChannelSettings]] = [:]
-        for (key, dtos) in file.series ?? [:] {
-            guard let index = Int(key), index >= 0 else { continue }
+        for (key, entry) in file.series ?? [:] {
+            guard let index = Int(key), index >= 0, let lossy = entry.value else { continue }
+            let dtos = lossy.map { $0.value ?? ChannelSettingsDTO() }
             let info = series.indices.contains(index) ? series[index] : nil
             if let info, info.channels.count != dtos.count { continue }
             result[index] = dtos.enumerated().map { c, dto in
@@ -76,10 +84,43 @@ enum Sidecar {
 
     // MARK: - DTOs
 
+    /// Decodes a value, or nil when it is malformed, instead of failing the enclosing container.
+    private struct Lossy<T: Codable>: Codable {
+        var value: T?
+
+        init(_ value: T?) {
+            self.value = value
+        }
+
+        init(from decoder: Decoder) throws {
+            value = try? decoder.singleValueContainer().decode(T.self)
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.singleValueContainer()
+            try c.encode(value)
+        }
+    }
+
     private struct FileDTO: Codable {
         var version: Int?
-        var series: [String: [ChannelSettingsDTO]]?
+        var series: [String: Lossy<[Lossy<ChannelSettingsDTO>]>]?
         var autoApplied: [Int]?
+
+        enum CodingKeys: String, CodingKey { case version, series, autoApplied }
+
+        init(version: Int, series: [String: [ChannelSettingsDTO]], autoApplied: [Int]) {
+            self.version = version
+            self.series = series.mapValues { Lossy($0.map { Lossy($0) }) }
+            self.autoApplied = autoApplied
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            version = try? c.decodeIfPresent(Int.self, forKey: .version)
+            series = try? c.decodeIfPresent([String: Lossy<[Lossy<ChannelSettingsDTO>]>].self, forKey: .series)
+            autoApplied = try? c.decodeIfPresent([Int].self, forKey: .autoApplied)
+        }
     }
 
     /// Every field optional so partial or hand-edited files decode.
@@ -90,6 +131,8 @@ enum Sidecar {
         var min: Int?
         var max: Int?
         var gamma: Float?
+
+        init() {}
 
         init(_ s: ChannelSettings) {
             visible = s.visible
@@ -168,6 +211,12 @@ final class SidecarWriter: @unchecked Sendable {
                 continuation.resume()
             }
         }
+    }
+
+    /// Runs a pending write now (if any) on the calling thread's behalf and returns when it has finished.
+    /// Blocks the caller: only for application termination.
+    func flushNow() {
+        queue.sync { runPending() }
     }
 
     private func runPending() {

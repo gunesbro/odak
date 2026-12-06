@@ -5,7 +5,8 @@ import LIFKit
 
 final class ProjectionTests: XCTestCase {
     /// One renderer for the whole class: shader compilation costs ~0.6 s.
-    private static let renderer: CompositeRenderer? = {
+    /// `nonisolated(unsafe)`: written once by the lazy initialiser; tests only read it.
+    nonisolated(unsafe) private static let renderer: CompositeRenderer? = {
         guard let device = MTLCreateSystemDefaultDevice() else { return nil }
         return try? CompositeRenderer(device: device)
     }()
