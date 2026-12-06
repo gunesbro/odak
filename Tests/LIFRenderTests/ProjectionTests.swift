@@ -93,7 +93,7 @@ final class ProjectionTests: XCTestCase {
 
         var hidden = ChannelSettings(lut: .green, max: 255)
         hidden.visible = false
-        let image = Self.renderer!.render(textures: [p0, p1],
+        let image = try Self.renderer!.render(textures: [p0, p1],
                                           settings: [ChannelSettings(lut: .red, max: 255), hidden],
                                           bitDepth: 8, width: 4, height: 3)
         guard let data = image.dataProvider?.data, let ptr = CFDataGetBytePtr(data) else {
@@ -113,6 +113,40 @@ final class ProjectionTests: XCTestCase {
         let g = try makeFile(depth: 70) { _, z, _, _ in z == 3 ? 240 : 2 }
         XCTAssertEqual(samples8(try cache.maxProjection(file: g, series: 0, channel: 0)),
                        [UInt8](repeating: 240, count: 12))
+    }
+
+    func testChunkBoundaryDepths() throws {
+        // Bright slice at the last index for each depth around chunk boundaries (64, 65, 128).
+        for depth in [64, 65, 128] {
+            let f = try makeFile(depth: depth) { _, z, _, _ in z == depth - 1 ? 199 : 3 }
+            XCTAssertEqual(samples8(try cache.maxProjection(file: f, series: 0, channel: 0)),
+                           [UInt8](repeating: 199, count: 12), "depth \(depth), bright last slice")
+            let g = try makeFile(depth: depth) { _, z, _, _ in z == 63 ? 177 : 3 }
+            XCTAssertEqual(samples8(try cache.maxProjection(file: g, series: 0, channel: 0)),
+                           [UInt8](repeating: 177, count: 12), "depth \(depth), bright slice 63")
+        }
+    }
+
+    func testInvalidateDuringComputeDoesNotCacheStaleResult() throws {
+        let f = try makeFile(depth: 3) { _, z, _, _ in [10, 200, 50][z] }
+        cache.beforeInsertHook = { [cache] in cache!.invalidate(file: f) }
+        let first = try cache.maxProjection(file: f, series: 0, channel: 0)
+        XCTAssertEqual(samples8(first).first, 200)   // result is still returned
+        cache.beforeInsertHook = nil
+        let second = try cache.maxProjection(file: f, series: 0, channel: 0)
+        XCTAssertNotEqual(ObjectIdentifier(first), ObjectIdentifier(second), "stale entry must not be cached")
+        let third = try cache.maxProjection(file: f, series: 0, channel: 0)
+        XCTAssertEqual(ObjectIdentifier(second), ObjectIdentifier(third))
+    }
+
+    func testEncodeFailureThrows() throws {
+        let f = try makeFile(depth: 2) { _, _, _, _ in 1 }
+        let renderer = Self.renderer!
+        renderer.commandBufferProvider = { nil }
+        defer { renderer.commandBufferProvider = nil }
+        XCTAssertThrowsError(try cache.maxProjection(file: f, series: 0, channel: 0)) {
+            guard case LIFRenderError.encodeFailed = $0 else { return XCTFail("unexpected error \($0)") }
+        }
     }
 
     func testSixteenBitThreeChunks() throws {

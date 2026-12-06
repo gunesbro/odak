@@ -54,10 +54,10 @@ final class CompositeRendererTests: XCTestCase {
 
     // MARK: - Tests
 
-    func testSingleChannelFullScaleIsPureColor() {
+    func testSingleChannelFullScaleIsPureColor() throws {
         let tex = renderer.upload(uniform(255))
         XCTAssertEqual(tex.pixelFormat, .r8Unorm)
-        let image = renderer.render(textures: [tex], settings: [ChannelSettings(lut: .red, max: 255)],
+        let image = try renderer.render(textures: [tex], settings: [ChannelSettings(lut: .red, max: 255)],
                                     bitDepth: 8, width: 2, height: 2)
         XCTAssertEqual(image.width, 2)
         XCTAssertEqual(image.height, 2)
@@ -66,18 +66,18 @@ final class CompositeRendererTests: XCTestCase {
         for p in px { XCTAssertEqual(p, [255, 0, 0, 255]) }
     }
 
-    func testMinMaxStretch() {
+    func testMinMaxStretch() throws {
         let tex = renderer.upload(plane8([128, 255, 128, 255]))
-        let image = renderer.render(textures: [tex], settings: [ChannelSettings(lut: .grey, max: 255, min: 128)],
+        let image = try renderer.render(textures: [tex], settings: [ChannelSettings(lut: .grey, max: 255, min: 128)],
                                     bitDepth: 8, width: 2, height: 2)
         let px = pixels(image)
         XCTAssertEqual(px, [[0, 0, 0, 255], [255, 255, 255, 255], [0, 0, 0, 255], [255, 255, 255, 255]])
     }
 
-    func testHiddenChannelContributesNothing() {
+    func testHiddenChannelContributesNothing() throws {
         let red = renderer.upload(uniform(255))
         let green = renderer.upload(uniform(255))
-        let image = renderer.render(textures: [red, green],
+        let image = try renderer.render(textures: [red, green],
                                     settings: [ChannelSettings(lut: .red, max: 255, visible: false),
                                                ChannelSettings(lut: .green, max: 255)],
                                     bitDepth: 8, width: 2, height: 2)
@@ -86,10 +86,10 @@ final class CompositeRendererTests: XCTestCase {
         for p in px { XCTAssertEqual(p, [0, 255, 0, 255]) }
     }
 
-    func testAdditiveClamp() {
+    func testAdditiveClamp() throws {
         let red = renderer.upload(uniform(255))
         let yellow = renderer.upload(uniform(255))
-        let image = renderer.render(textures: [red, yellow],
+        let image = try renderer.render(textures: [red, yellow],
                                     settings: [ChannelSettings(lut: .red, max: 255),
                                                ChannelSettings(lut: .yellow, max: 255)],
                                     bitDepth: 8, width: 2, height: 2)
@@ -98,9 +98,9 @@ final class CompositeRendererTests: XCTestCase {
         for p in px { XCTAssertEqual(p, [255, 255, 0, 255]) }
     }
 
-    func testGamma() {
+    func testGamma() throws {
         let tex = renderer.upload(uniform(64))
-        let image = renderer.render(textures: [tex], settings: [ChannelSettings(lut: .grey, max: 255, gamma: 2)],
+        let image = try renderer.render(textures: [tex], settings: [ChannelSettings(lut: .grey, max: 255, gamma: 2)],
                                     bitDepth: 8, width: 2, height: 2)
         let px = pixels(image)
         XCTAssertEqual(px.count, 4)
@@ -112,28 +112,28 @@ final class CompositeRendererTests: XCTestCase {
         }
     }
 
-    func testSampleAtMinIsExactlyZeroAtHighGamma() {
+    func testSampleAtMinIsExactlyZeroAtHighGamma() throws {
         // 128 / 255 * 255 is not exactly 128 in float; without rounding the tiny residue is amplified by gamma.
         let tex = renderer.upload(uniform(128))
-        let image = renderer.render(textures: [tex],
+        let image = try renderer.render(textures: [tex],
                                     settings: [ChannelSettings(lut: .grey, max: 255, min: 128, gamma: 4)],
                                     bitDepth: 8, width: 2, height: 2)
         for p in pixels(image) { XCTAssertEqual(p[0], 0) }
     }
 
-    func testSixteenBitUsesBitDepthMax() {
+    func testSixteenBitUsesBitDepthMax() throws {
         let tex = renderer.upload(plane16([4095, 4095, 4095, 4095], bitDepth: 12))
         XCTAssertEqual(tex.pixelFormat, .r16Unorm)
-        let image = renderer.render(textures: [tex], settings: [ChannelSettings(lut: .grey, max: 4095)],
+        let image = try renderer.render(textures: [tex], settings: [ChannelSettings(lut: .grey, max: 4095)],
                                     bitDepth: 12, width: 2, height: 2)
         let px = pixels(image)
         XCTAssertEqual(px.count, 4)
         for p in px { XCTAssertEqual(p, [255, 255, 255, 255]) }
     }
 
-    func testScale2DoublesSize() {
+    func testScale2DoublesSize() throws {
         let tex = renderer.upload(plane8([255, 0, 0, 255]))
-        let image = renderer.render(textures: [tex], settings: [ChannelSettings(lut: .green, max: 255)],
+        let image = try renderer.render(textures: [tex], settings: [ChannelSettings(lut: .green, max: 255)],
                                     bitDepth: 8, width: 2, height: 2, scale: 2)
         XCTAssertEqual(image.width, 4)
         XCTAssertEqual(image.height, 4)
@@ -148,7 +148,24 @@ final class CompositeRendererTests: XCTestCase {
         XCTAssertEqual(px[3 * 4 + 3], [0, 255, 0, 255]) // (3,3) <- src (1,1) = 255
     }
 
-    func testUniformLayoutsMatchShader() {
+    func testEncodeFailureThrowsInsteadOfReturningGarbage() throws {
+        let tex = renderer.upload(uniform(255))
+        renderer.commandBufferProvider = { nil }   // simulate a nil command buffer
+        defer { renderer.commandBufferProvider = nil }
+        XCTAssertThrowsError(try renderer.render(textures: [tex], settings: [ChannelSettings(lut: .red, max: 255)],
+                                                 bitDepth: 8, width: 2, height: 2)) {
+            guard case LIFRenderError.encodeFailed = $0 else { return XCTFail("unexpected error \($0)") }
+        }
+        let target = {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 2, height: 2, mipmapped: false)
+            d.usage = [.shaderWrite, .shaderRead]
+            return renderer.device.makeTexture(descriptor: d)!
+        }()
+        XCTAssertThrowsError(try renderer.composite(textures: [tex], settings: [ChannelSettings(lut: .red, max: 255)],
+                                                    bitDepth: 8, into: target))
+    }
+
+    func testUniformLayoutsMatchShader() throws {
         XCTAssertEqual(MemoryLayout<ChannelUniform>.stride, 32)
         XCTAssertEqual(MemoryLayout<ChannelUniform>.alignment, 16)
         XCTAssertEqual(MemoryLayout<ChannelUniform>.offset(of: \.maxV), 16)
@@ -156,7 +173,7 @@ final class CompositeRendererTests: XCTestCase {
         XCTAssertEqual(MemoryLayout<CompositeParams>.stride, 16)
     }
 
-    func testLUTColorsAndCustomColorOverride() {
+    func testLUTColorsAndCustomColorOverride() throws {
         XCTAssertEqual(LUTPreset.cyan.rgb, SIMD3<Float>(0, 1, 1))
         XCTAssertEqual(LUTPreset.magenta.rgb, SIMD3<Float>(1, 0, 1))
         XCTAssertEqual(LUTPreset.grey.rgb, SIMD3<Float>(1, 1, 1))

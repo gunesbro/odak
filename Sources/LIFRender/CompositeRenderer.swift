@@ -8,6 +8,10 @@ public enum LIFRenderError: Error {
     case shaderLibraryUnavailable
     case pipelineFailed(String)
     case textureFailed
+    /// A command buffer or compute encoder could not be created.
+    case encodeFailed
+    /// A plane's size or sample format is inconsistent (corrupt or unsupported file data).
+    case invalidPlane(String)
 }
 
 /// Per-channel uniforms passed to `composite_channels`.
@@ -45,6 +49,8 @@ public final class CompositeRenderer {
     let queue: MTLCommandQueue
     private let pipeline: MTLComputePipelineState
     private let library: MTLLibrary
+    /// Test hook: when set, replaces `queue.makeCommandBuffer()` (return nil to simulate failure).
+    var commandBufferProvider: (() -> MTLCommandBuffer?)?
     private let maxProjectLock = NSLock()
     private var maxProjectPipelineCache: MTLComputePipelineState?
     /// Bound to unused slots of the shader's texture array.
@@ -94,6 +100,23 @@ public final class CompositeRenderer {
             return try device.makeLibrary(source: source, options: nil)
         } catch {
             throw LIFRenderError.pipelineFailed("Shaders.metal failed to compile: \(error)")
+        }
+    }
+
+    func makeCommandBuffer() -> MTLCommandBuffer? {
+        if let provider = commandBufferProvider { return provider() }
+        return queue.makeCommandBuffer()
+    }
+
+    /// Commits, waits, and converts any GPU failure into a thrown error.
+    func run(_ commandBuffer: MTLCommandBuffer) throws {
+        commandBuffer.commit()
+        commandBuffer.waitUntilCompleted()
+        if let error = commandBuffer.error {
+            throw LIFRenderError.pipelineFailed(String(describing: error))
+        }
+        guard commandBuffer.status == .completed else {
+            throw LIFRenderError.pipelineFailed("command buffer ended with status \(commandBuffer.status.rawValue)")
         }
     }
 
@@ -150,16 +173,17 @@ public final class CompositeRenderer {
     /// At most `maxChannels` channels are used. `bitDepth` is the acquisition bit depth; `min`/`max`
     /// in `settings` are already in raw sample units, so it only serves as a sanity check.
     /// Blocks until the GPU has finished.
-    public func composite(textures: [MTLTexture], settings: [ChannelSettings], bitDepth: Int, into target: MTLTexture) {
-        let commandBuffer = encode(textures: textures, settings: settings, bitDepth: bitDepth, into: target)
-        commandBuffer.commit()
-        commandBuffer.waitUntilCompleted()
+    /// Throws `LIFRenderError` if the GPU work cannot be encoded or fails.
+    public func composite(textures: [MTLTexture], settings: [ChannelSettings], bitDepth: Int,
+                          into target: MTLTexture) throws {
+        let commandBuffer = try encode(textures: textures, settings: settings, bitDepth: bitDepth, into: target)
+        try run(commandBuffer)
     }
 
     /// Renders the composite into a new `CGImage` of `width*scale` x `height*scale` pixels (sRGB, RGBX).
-    /// `scale` is 1 or 2 (nearest-neighbour upscale).
+    /// `scale` is 1 or 2 (nearest-neighbour upscale). Throws `LIFRenderError` on GPU/encode failure.
     public func render(textures: [MTLTexture], settings: [ChannelSettings], bitDepth: Int,
-                       width: Int, height: Int, scale: Int = 1) -> CGImage {
+                       width: Int, height: Int, scale: Int = 1) throws -> CGImage {
         precondition(scale == 1 || scale == 2, "scale must be 1 or 2")
         precondition(width > 0 && height > 0, "render size must be positive")
         let outW = width * scale, outH = height * scale
@@ -169,16 +193,15 @@ public final class CompositeRenderer {
         desc.usage = [.shaderWrite, .shaderRead]
         desc.resourceOptions = cpuStorage
         guard let target = device.makeTexture(descriptor: desc) else {
-            preconditionFailure("Metal could not allocate a \(outW)x\(outH) render target")
+            throw LIFRenderError.textureFailed
         }
 
-        let commandBuffer = encode(textures: textures, settings: settings, bitDepth: bitDepth, into: target)
+        let commandBuffer = try encode(textures: textures, settings: settings, bitDepth: bitDepth, into: target)
         if target.storageMode == .managed, let blit = commandBuffer.makeBlitCommandEncoder() {
             blit.synchronize(resource: target)
             blit.endEncoding()
         }
-        commandBuffer.commit()
-        commandBuffer.waitUntilCompleted()
+        try run(commandBuffer)
 
         let bytesPerRow = outW * 4
         var bytes = Data(count: bytesPerRow * outH)
@@ -195,11 +218,9 @@ public final class CompositeRenderer {
     }
 
     /// Encodes the compositing pass; returns the (uncommitted) command buffer.
-    /// Non-failable by construction: the only way command-buffer/encoder creation can fail on a
-    /// healthy queue is a Metal resource/programming error, which is reported with `fatalError`
-    /// instead of silently returning an unrendered (garbage) image.
+    /// Throws `encodeFailed` if Metal cannot create a command buffer or encoder.
     private func encode(textures: [MTLTexture], settings: [ChannelSettings], bitDepth: Int,
-                        into target: MTLTexture) -> MTLCommandBuffer {
+                        into target: MTLTexture) throws -> MTLCommandBuffer {
         precondition(textures.count == settings.count, "one ChannelSettings per texture is required")
         precondition(target.pixelFormat == .rgba8Unorm, "target must be .rgba8Unorm")
         assert((1...16).contains(bitDepth), "unsupported bitDepth \(bitDepth)")
@@ -232,9 +253,9 @@ public final class CompositeRenderer {
         }
         var params = CompositeParams(channelCount: UInt32(count), srcWidth: UInt32(srcW), srcHeight: UInt32(srcH))
 
-        guard let commandBuffer = queue.makeCommandBuffer(),
+        guard let commandBuffer = makeCommandBuffer(),
               let encoder = commandBuffer.makeComputeCommandEncoder() else {
-            fatalError("Metal could not create a command buffer / compute encoder for compositing")
+            throw LIFRenderError.encodeFailed
         }
         encoder.setComputePipelineState(pipeline)
         for i in 0..<Self.maxChannels {

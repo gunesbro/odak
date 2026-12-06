@@ -51,7 +51,7 @@ kernel void composite_channels(array<texture2d<float, access::read>, kMaxChannel
             continue;
         }
         // rint: normalised read * scale is only approximately integral; round so a sample exactly at
-        // `min` yields exactly 0 (not a tiny positive that gamma < 1 would amplify).
+        // `min` yields exactly 0 (not a tiny positive residue that gamma > 1 amplifies).
         const float s = rint(sources[i].read(src).r * ch.sampleScale);
         const float minV = ch.colorMin.w;
         float v = clamp((s - minV) / (ch.maxV - minV), 0.0, 1.0);
