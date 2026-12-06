@@ -224,6 +224,20 @@ Resources: `lif://{document}/{series}/metadata` for read-only browsing.
   of the test tooling. No 12/16-bit file exists yet; that path is covered
   by synthetic tests only.
 
+
+### Localization (owner request, 2026-12-06)
+
+- UI language: **English is the default.** Turkish is the first additional
+  language. All user-facing strings go through a String Catalog
+  (`Localizable.xcstrings`); no hard-coded UI strings in views.
+- Settings has a Language picker: *System* (follow macOS, default), *English*,
+  *Türkçe*; changing it applies without relaunch where SwiftUI allows
+  (re-root the scene with the chosen `Locale`), otherwise after relaunch with
+  a note. MCP tool names/arguments stay English; tool error messages are
+  English (agents read them).
+- Design canvas (`Odak UI tasarımı`) carries a `lang` tweak (en/tr) mirroring
+  this.
+
 ## Left to the builder
 
 - Swift MCP library choice vs hand-written JSON-RPC over HTTP.

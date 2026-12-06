@@ -25,6 +25,7 @@
 - Scale bar: length from 1-2-5 sequence ≈ 1/8 of image width, white with black outline, bottom-right, label in µm.
 - Rendered per-channel export defaults to greyscale with a "tinted with LUT" option. Raw TIFF export: native bit depth, no contrast, no scale bar, pixel size in TIFF resolution tags + ImageJ description.
 - Performance targets: open 2 GB file < 1 s; Z slider 60 fps at 1024² × 3 ch.
+- UI strings via String Catalog `Localizable.xcstrings`, English default + Turkish; Settings ▸ Language picker (System / English / Türkçe). MCP names and error messages stay English.
 - Commit after every task; conventional commit messages.
 
 ## Review Focus
