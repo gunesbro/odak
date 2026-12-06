@@ -981,12 +981,12 @@
         }
       }
     },
-    "This image is %lld × %lld pixels. Odak can show images up to %lld pixels on a side.": {
+    "This image is %@ × %@ pixels. Odak can show images up to %@ pixels on a side.": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bu görüntü %lld × %lld piksel. Odak, bir kenarı en fazla %lld piksel olan görüntüleri gösterebilir."
+            "value": "Bu görüntü %@ × %@ piksel. Odak, bir kenarı en fazla %@ piksel olan görüntüleri gösterebilir."
           }
         }
       }

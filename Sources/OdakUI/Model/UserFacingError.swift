@@ -82,8 +82,9 @@ public enum UserFacingError: Equatable, Sendable {
         case .fileNotFound: return l10n["The file can’t be found. It may have been moved or deleted."]
         case .noPermission: return l10n["Odak doesn’t have permission to read this file."]
         case .planeTooLarge(let width, let height):
-            return l10n.format("This image is %lld × %lld pixels. Odak can show images up to %lld pixels on a side.",
-                               width, height, CanvasModel.maxPlaneSide)
+            // Plain digits, like the "1024 × 1024" sizes elsewhere (no grouping separators).
+            return l10n.format("This image is %@ × %@ pixels. Odak can show images up to %@ pixels on a side.",
+                               String(width), String(height), String(CanvasModel.maxPlaneSide))
         case .unknown: return l10n["Something went wrong while reading this file."]
         }
     }
