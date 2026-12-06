@@ -111,13 +111,17 @@ public enum ImageExporter {
         for (index, plane) in planes.enumerated() {
             let image = try greyImage(plane)
             var tiff: [CFString: Any] = [:]
+            var page: [CFString: Any] = [:]
             if let ppc = pixelsPerCm {
-                tiff[kCGImagePropertyTIFFXResolution] = ppc
-                tiff[kCGImagePropertyTIFFYResolution] = ppc
+                // ImageIO derives the TIFF X/YResolution tags from the DPI properties (it ignores
+                // XResolution in the TIFF dictionary), so give DPI and request ResolutionUnit 3 (cm).
+                page[kCGImagePropertyDPIWidth] = ppc * 2.54
+                page[kCGImagePropertyDPIHeight] = ppc * 2.54
                 tiff[kCGImagePropertyTIFFResolutionUnit] = 3
             }
             if index == 0 { tiff[kCGImagePropertyTIFFImageDescription] = imageJ }
-            CGImageDestinationAddImage(destination, image, [kCGImagePropertyTIFFDictionary: tiff] as CFDictionary)
+            page[kCGImagePropertyTIFFDictionary] = tiff
+            CGImageDestinationAddImage(destination, image, page as CFDictionary)
         }
         guard CGImageDestinationFinalize(destination) else {
             throw LIFRenderError.exportFailed("could not write \(url.lastPathComponent)")
