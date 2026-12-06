@@ -50,6 +50,7 @@ final class FakeHost: LIFMCPHost, @unchecked Sendable {
         ToolSpec(name: "mcpfail", description: "Throws MCPError.", inputSchema: ["type": "object"]),
         ToolSpec(name: "sleep", description: "Sleeps 10 s.", inputSchema: ["type": "object"]),
         ToolSpec(name: "block", description: "Waits for the gate.", inputSchema: ["type": "object"]),
+        ToolSpec(name: "big", description: "Returns `bytes` characters of text.", inputSchema: ["type": "object"]),
     ]
 
     func call(tool: String, arguments: JSONValue) async throws -> ToolResult {
@@ -79,6 +80,8 @@ final class FakeHost: LIFMCPHost, @unchecked Sendable {
             await gate.wait()
             lock.synchronized { _blocked -= 1 }
             return ToolResult(content: [.text("unblocked")])
+        case "big":
+            return ToolResult(content: [.text(String(repeating: "x", count: arguments["bytes"]?.intValue ?? 0))])
         default:
             throw MCPError.unknownTool(tool)
         }

@@ -34,7 +34,8 @@ public struct ToolResult: Equatable, Sendable {
 }
 
 /// An error the host throws to answer with a JSON-RPC error instead of a result.
-/// Codes: -32602 invalid params, -32601 unknown tool, -32002 resource not found, -32000 app error.
+/// Codes: -32602 invalid params (also "Unknown tool: <name>", per MCP 2026-07-28), -32002 resource not found,
+/// -32000 app error.
 public struct MCPError: Error, Equatable, Sendable, CustomStringConvertible {
     public let code: Int
     public let message: String
@@ -47,7 +48,7 @@ public struct MCPError: Error, Equatable, Sendable, CustomStringConvertible {
     }
 
     public static func invalidParams(_ message: String) -> MCPError { MCPError(code: JSONRPCErrorCode.invalidParams, message: message) }
-    public static func unknownTool(_ name: String) -> MCPError { MCPError(code: JSONRPCErrorCode.methodNotFound, message: "Unknown tool: \(name)") }
+    public static func unknownTool(_ name: String) -> MCPError { MCPError(code: JSONRPCErrorCode.invalidParams, message: "Unknown tool: \(name)") }
     public static func resourceNotFound(_ uri: String) -> MCPError { MCPError(code: JSONRPCErrorCode.resourceNotFound, message: "Resource not found: \(uri)") }
     public static func app(_ message: String) -> MCPError { MCPError(code: JSONRPCErrorCode.serverError, message: message) }
 

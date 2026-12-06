@@ -95,8 +95,14 @@ final class MCPServerTests: XCTestCase {
         let (server, _) = makeServer()
         let r = await server.handle(body: Wire.message("tools/call", params: ["name": "nope"]), headers: [:])
         XCTAssertEqual(r.status, 200)
-        XCTAssertEqual(r.json?["error"]?["code"], -32601)
+        XCTAssertEqual(r.json?["error"]?["code"], -32602, "MCP: unknown tool is Invalid params")
+        XCTAssertEqual(r.json?["error"]?["message"], "Unknown tool: nope")
         XCTAssertNil(r.json?["result"])
+        // Same in the modern era, still HTTP 200 (the method exists).
+        let modern = await server.handle(body: Wire.message("tools/call", params: Wire.modernParams(["name": "nope"])),
+                                         headers: Wire.modernHeaders(method: "tools/call", name: "nope"))
+        XCTAssertEqual(modern.status, 200)
+        XCTAssertEqual(modern.json?["error"]?["code"], -32602)
     }
 
     func testHostMCPErrorBecomesJSONRPCError() async {
@@ -216,7 +222,7 @@ final class MCPServerTests: XCTestCase {
         let list = await server.handle(body: Wire.message("tools/list", params: Wire.modernParams()),
                                        headers: Wire.modernHeaders(method: "tools/list"))
         XCTAssertEqual(list.status, 200)
-        XCTAssertEqual(list.json?["result"]?["tools"]?.arrayValue?.count, 6)
+        XCTAssertEqual(list.json?["result"]?["tools"]?.arrayValue?.count, 7)
         let ping = await server.handle(body: Wire.message("ping", params: Wire.modernParams()), headers: Wire.modernHeaders(method: "ping"))
         XCTAssertEqual(ping.json?["result"]?["resultType"], "complete")
     }

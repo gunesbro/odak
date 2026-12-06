@@ -166,42 +166,18 @@ final class HTTPSocketTests: XCTestCase {
             XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
         }
     }
+
     // MARK: - Raw sockets (what URLSession cannot express)
 
     /// Connects to 127.0.0.1:`port`, sends `payload`, reads until the server closes or `waitSeconds` pass.
-    /// Runs on a global queue so the blocking socket calls stay off the cooperative pool.
     private func rawExchange(port: UInt16, payload: Data, waitSeconds: Int = 5) async -> (response: Data, closedByServer: Bool, elapsed: TimeInterval) {
-        await withCheckedContinuation { cont in
-            DispatchQueue.global().async {
-                let fd = socket(AF_INET, SOCK_STREAM, 0)
-                var one: Int32 = 1
-                setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
-                var addr = sockaddr_in()
-                addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-                addr.sin_family = sa_family_t(AF_INET)
-                addr.sin_port = port.bigEndian
-                addr.sin_addr.s_addr = inet_addr("127.0.0.1")
-                _ = withUnsafePointer(to: &addr) {
-                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
-                }
-                var tv = timeval(tv_sec: waitSeconds, tv_usec: 0)
-                setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-                if !payload.isEmpty {
-                    payload.withUnsafeBytes { _ = send(fd, $0.baseAddress, $0.count, 0) }
-                }
-                let start = Date()
-                var out = Data()
-                var buf = [UInt8](repeating: 0, count: 64 * 1024)
-                var closed = false
-                while true {
-                    let n = recv(fd, &buf, buf.count, 0)
-                    if n > 0 { out.append(contentsOf: buf[0..<n]); continue }
-                    closed = n == 0
-                    break
-                }
-                close(fd)
-                cont.resume(returning: (out, closed, Date().timeIntervalSince(start)))
-            }
+        await offPool {
+            let c = RawClient(port: port, recvTimeoutSeconds: waitSeconds)
+            defer { c.close() }
+            if !payload.isEmpty { c.send(payload) }
+            let start = Date()
+            let r = c.read(until: { _ in false })
+            return (r.data, r.closed, Date().timeIntervalSince(start))
         }
     }
 
@@ -260,5 +236,224 @@ final class HTTPSocketTests: XCTestCase {
         XCTAssertTrue(output.contains("127.0.0.1:\(http.boundPort)"), output)
         XCTAssertFalse(output.contains("*:\(http.boundPort)"), output)
     }
+    // MARK: - Fix round 1: lifecycle, hooks, hardening
+
+    func testStopBeforeReadyMakesStartThrowCancellation() async throws {
+        let http = HTTPServer(port: 0, server: MCPServer(host: FakeHost(), version: "1.0"))
+        http.onStateChange = { [weak http] state in
+            if state == .starting { http?.stop() }
+        }
+        let outcome = Outcome()
+        let task = Task {
+            do { try await http.start(); outcome.set("started") } catch is CancellationError { outcome.set("cancelled") } catch { outcome.set("other: \(error)") }
+        }
+        let finished = await waitUntil(timeout: 2) { outcome.value != nil }
+        XCTAssertTrue(finished, "start() must not hang when stop() runs before .ready")
+        XCTAssertEqual(outcome.value, "cancelled")
+        XCTAssertFalse(http.isRunning)
+        XCTAssertEqual(http.state, .stopped)
+        if !finished { task.cancel() }
+    }
+
+    func testRestartIgnoresLateCallbacksOfTheOldListener() async throws {
+        let host = FakeHost()
+        let http = HTTPServer(port: 0, server: MCPServer(host: host, version: "1.0"))
+        try await http.start()
+        http.stop()
+        try await http.start()
+        defer { http.stop() }
+        // Give the first listener's late .cancelled callback time to arrive.
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertTrue(http.isRunning)
+        XCTAssertEqual(http.state, .running(port: http.boundPort))
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let url = URL(string: "http://127.0.0.1:\(http.boundPort)/mcp")!
+        let (r, _) = try await fetch(session, request(url, body: Wire.message("ping")))
+        XCTAssertEqual(r.statusCode, 200)
+    }
+
+    func testStateChangeHook() async throws {
+        let states = Recorder<ServerState>()
+        let http = HTTPServer(port: 0, server: MCPServer(host: FakeHost(), version: "1.0"))
+        http.onStateChange = { states.append($0) }
+        XCTAssertEqual(http.state, .stopped)
+        try await http.start()
+        let port = http.boundPort
+        http.stop()
+        XCTAssertEqual(states.values, [.starting, .running(port: port), .stopped])
+
+        // A busy port reports .failed.
+        try await http.start()
+        defer { http.stop() }
+        let busyStates = Recorder<ServerState>()
+        let other = HTTPServer(port: http.boundPort, server: MCPServer(host: FakeHost(), version: "1.0"))
+        other.onStateChange = { busyStates.append($0) }
+        do { try await other.start(); other.stop(); XCTFail("port is busy") } catch {}
+        XCTAssertEqual(busyStates.values.first, .starting)
+        guard case .failed(let message)? = busyStates.values.last else { return XCTFail("expected .failed, got \(busyStates.values)") }
+        XCTAssertFalse(message.isEmpty)
+        if case .failed = other.state {} else { XCTFail("state should stay .failed") }
+    }
+
+    func testConnectionCountAndThrottledHook() async throws {
+        let (http, _, _) = try await startServer()
+        defer { http.stop() }
+        let counts = Recorder<Int>()
+        http.onConnectionsChange = { counts.append($0) }
+        let port = http.boundPort
+        let clients = await offPool { (0..<3).map { _ in RawClient(port: port) } }
+        let three = await waitUntil(timeout: 3) { http.activeConnectionCount == 3 && counts.values.last == 3 }
+        XCTAssertTrue(three, "count \(http.activeConnectionCount), hook \(counts.values)")
+        let firstBurst = counts.values.count
+        XCTAssertLessThanOrEqual(firstBurst, 2, "three connects inside 250 ms are coalesced")
+        await offPool { for c in clients { c.close() } }
+        let zero = await waitUntil(timeout: 3) { http.activeConnectionCount == 0 && counts.values.last == 0 }
+        XCTAssertTrue(zero, "count \(http.activeConnectionCount), hook \(counts.values)")
+    }
+
+    func testConnectionCapClosesTheSeventeenth() async throws {
+        let (http, _, _) = try await startServer()
+        defer { http.stop() }
+        XCTAssertEqual(http.maxConnections, 16)
+        let port = http.boundPort
+        let clients = await offPool { (0..<16).map { _ in RawClient(port: port) } }
+        let full = await waitUntil(timeout: 3) { http.activeConnectionCount == 16 }
+        XCTAssertTrue(full)
+        // The 17th is cancelled at once (FIN or reset); without the cap the read would wait for the 3 s timeout.
+        let extra = await rawExchange(port: port, payload: Data(), waitSeconds: 3)
+        XCTAssertTrue(extra.response.isEmpty)
+        XCTAssertLessThan(extra.elapsed, 2, "the 17th connection is closed by the server")
+        XCTAssertEqual(http.activeConnectionCount, 16)
+        await offPool { for c in clients { c.close() } }
+    }
+
+    func testExpectContinue() async throws {
+        let (http, _, _) = try await startServer()
+        defer { http.stop() }
+        let port = http.boundPort
+        let body = Wire.message("ping", id: 7)
+        let result = await offPool { () -> (interim: String, final: String) in
+            let c = RawClient(port: port)
+            defer { c.close() }
+            c.send(Data("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nExpect: 100-continue\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8))
+            let interim = c.read(until: { String(decoding: $0, as: UTF8.self).contains("\r\n\r\n") })
+            c.send(body)
+            let rest = c.read(until: { _ in false })
+            return (String(decoding: interim.data, as: UTF8.self), String(decoding: rest.data, as: UTF8.self))
+        }
+        XCTAssertTrue(result.interim.hasPrefix("HTTP/1.1 100 Continue\r\n\r\n"), result.interim)
+        let all = result.interim + result.final
+        XCTAssertTrue(all.contains("HTTP/1.1 200 OK"), all)
+        XCTAssertTrue(all.contains(#""id":7"#), all)
+
+        // Over the cap: 413 straight away, no 100.
+        let tooBig = await rawExchange(port: port, payload: Data("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nExpect: 100-continue\r\nContent-Length: \(9 * 1024 * 1024)\r\n\r\n".utf8))
+        let text = String(decoding: tooBig.response, as: UTF8.self)
+        XCTAssertTrue(text.hasPrefix("HTTP/1.1 413"), text)
+        XCTAssertFalse(text.contains("100 Continue"))
+    }
+
+    func testErrorResponseSurvivesUnreadBody() async throws {
+        let (http, _, _) = try await startServer()
+        defer { http.stop() }
+        var payload = Data("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:\(http.boundPort)\r\nContent-Length: \(9 * 1024 * 1024)\r\n\r\n".utf8)
+        payload.append(Data(repeating: 0x61, count: 48 * 1024))
+        let r = await rawExchange(port: http.boundPort, payload: payload)
+        XCTAssertEqual(RawResponse(r.response).status, 413)
+        XCTAssertTrue(r.closedByServer, "half-close + drain ends in an orderly close, not a reset")
+        XCTAssertLessThan(r.elapsed, 3)
+    }
+
+    func testWriteTimeoutClosesAClientThatNeverReads() async throws {
+        let http = HTTPServer(port: 0, server: MCPServer(host: FakeHost(), version: "1.0"), readTimeout: 0.5)
+        try await http.start()
+        defer { http.stop() }
+        let port = http.boundPort
+        let body = Wire.message("tools/call", params: ["name": "big", "arguments": ["bytes": 64 * 1024 * 1024]])
+        let client = await offPool { () -> RawClient in
+            let c = RawClient(port: port, receiveBuffer: 4096)
+            c.send(Wire.raw(host: "127.0.0.1:\(port)", body: body))
+            return c
+        }
+        defer { client.close() }
+        let connected = await waitUntil(timeout: 2) { http.activeConnectionCount == 1 }
+        XCTAssertTrue(connected)
+        // The response (64 MiB) cannot fit the socket buffers; the client never reads it.
+        let dropped = await waitUntil(timeout: 10) { http.activeConnectionCount == 0 }
+        XCTAssertTrue(dropped, "a stalled write must not pin the connection")
+    }
+}
+
+/// Runs blocking work on a global queue, off the cooperative pool.
+func offPool<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
+    await withCheckedContinuation { c in DispatchQueue.global().async { c.resume(returning: body()) } }
+}
+
+/// A blocking BSD-socket client for wire-level tests.
+final class RawClient: @unchecked Sendable {
+    private let fd: Int32
+
+    init(port: UInt16, recvTimeoutSeconds: Int = 5, receiveBuffer: Int32? = nil) {
+        fd = socket(AF_INET, SOCK_STREAM, 0)
+        var one: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        if var size = receiveBuffer {
+            setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &size, socklen_t(MemoryLayout<Int32>.size))
+        }
+        var tv = timeval(tv_sec: recvTimeoutSeconds, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        _ = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+    }
+
+    func send(_ data: Data) {
+        data.withUnsafeBytes { raw in
+            var offset = 0
+            while offset < raw.count {
+                let n = Darwin.send(fd, raw.baseAddress! + offset, raw.count - offset, 0)
+                if n <= 0 { return }
+                offset += n
+            }
+        }
+    }
+
+    /// Reads until `done(accumulated)` holds, the peer closes (`closed`), or the receive timeout passes.
+    func read(until done: (Data) -> Bool) -> (data: Data, closed: Bool) {
+        var out = Data()
+        var buf = [UInt8](repeating: 0, count: 64 * 1024)
+        while true {
+            let n = recv(fd, &buf, buf.count, 0)
+            if n > 0 {
+                out.append(contentsOf: buf[0..<n])
+                if done(out) { return (out, false) }
+                continue
+            }
+            return (out, n == 0)
+        }
+    }
+
+    func close() { Darwin.close(fd) }
+}
+
+/// Thread-safe append-only log for callbacks.
+final class Recorder<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [T] = []
+    func append(_ item: T) { lock.synchronized { items.append(item) } }
+    var values: [T] { lock.synchronized { items } }
+}
+
+final class Outcome: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _value: String?
+    func set(_ v: String) { lock.synchronized { _value = v } }
+    var value: String? { lock.synchronized { _value } }
 }
 #endif
