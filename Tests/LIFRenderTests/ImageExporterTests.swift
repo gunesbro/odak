@@ -158,4 +158,73 @@ final class ImageExporterTests: XCTestCase {
         XCTAssertEqual(ImageExporter.outputURLs(base: URL(fileURLWithPath: "/tmp/a.jpg"), options: ExportOptions(),
                                                 channelNames: ["DAPI"]).count, 1)
     }
+
+    // MARK: embedMetadata
+
+    private func dictionary(_ props: [CFString: Any], _ key: CFString) -> [CFString: Any] {
+        props[key] as? [CFString: Any] ?? [:]
+    }
+
+    /// Every text field the exporter may write the JSON into, joined (empty when none is present).
+    private func metadataText(_ props: [CFString: Any]) -> String {
+        [dictionary(props, kCGImagePropertyTIFFDictionary)[kCGImagePropertyTIFFImageDescription] as? String,
+         dictionary(props, kCGImagePropertyExifDictionary)[kCGImagePropertyExifUserComment] as? String,
+         dictionary(props, kCGImagePropertyPNGDictionary)[kCGImagePropertyPNGDescription] as? String]
+            .compactMap { $0 }.joined(separator: "\n")
+    }
+
+    func testRenderedFilesWithoutMetadataKeepOnlyTheDPI() throws {
+        for format in [ExportFormat.jpeg, .png, .tiff8] {
+            let on = dir.appendingPathComponent("on-\(format.rawValue)")
+            let off = dir.appendingPathComponent("off-\(format.rawValue)")
+            try ImageExporter.writeRendered(patternImage(), to: on, format: format, quality: 0.9, description: desc)
+            try ImageExporter.writeRendered(patternImage(), to: off, format: format, quality: 0.9, description: desc,
+                                            embedMetadata: false)
+            let withMeta = try properties(on)
+            let without = try properties(off)
+            XCTAssertTrue(metadataText(withMeta).contains("Series-Alpha"), "\(format): \(withMeta)")
+            XCTAssertFalse(metadataText(without).contains("Series-Alpha"), "\(format): \(without)")
+            XCTAssertFalse(metadataText(without).contains("pixelSizeMicrons"), "\(format): \(without)")
+            XCTAssertTrue(metadataText(without).isEmpty, "\(format): no description at all: \(without)")
+            // The calibration stays: 25400 / 0.5 µm = 50800 dpi.
+            let dpi = try XCTUnwrap((without[kCGImagePropertyDPIWidth] as? NSNumber)?.doubleValue, "\(format)")
+            XCTAssertEqual(dpi, 50800, accuracy: 1, "\(format)")
+        }
+    }
+
+    func testRawTIFFMetadataSwitchKeepsTheImageJCalibration() throws {
+        let on = dir.appendingPathComponent("raw-on.tif")
+        let off = dir.appendingPathComponent("raw-off.tif")
+        let planes = [plane([0, 1000, 40000, 65535], bytesPerSample: 2, bitDepth: 16)]
+        try ImageExporter.writeRawTIFF(planes: planes, to: on, description: desc)
+        try ImageExporter.writeRawTIFF(planes: planes, to: off, description: desc, embedMetadata: false)
+
+        let withMeta = try properties(on)
+        let comment = dictionary(withMeta, kCGImagePropertyExifDictionary)[kCGImagePropertyExifUserComment] as? String
+        XCTAssertTrue(comment?.contains("Series-Alpha") == true, "JSON in EXIF: \(withMeta)")
+
+        let without = try properties(off)
+        let tiff = dictionary(without, kCGImagePropertyTIFFDictionary)
+        let imageJ = try XCTUnwrap(tiff[kCGImagePropertyTIFFImageDescription] as? String)
+        XCTAssertTrue(imageJ.hasPrefix("ImageJ="))
+        XCTAssertTrue(imageJ.contains("unit=micron"))
+        XCTAssertTrue(imageJ.contains("spacing=1.5"))
+        XCTAssertFalse(metadataText(without).contains("Series-Alpha"), "no JSON: \(without)")
+        let xres = try XCTUnwrap((tiff[kCGImagePropertyTIFFXResolution] as? NSNumber)?.doubleValue)
+        XCTAssertEqual(xres, 2, accuracy: 1e-6, "pixels per µm kept")
+        XCTAssertEqual(try samples(try XCTUnwrap(readPages(off).first)), [0, 1000, 40000, 65535])
+    }
+
+    func testExportOptionsDecodeOldJSONWithMetadataOn() throws {
+        let old = Data(#"{"format":"png","jpegQuality":0.8,"scaleBar":false,"scale":2,"channels":{"composite":{}},"tintSeparateChannels":false}"#.utf8)
+        let decoded = try JSONDecoder().decode(ExportOptions.self, from: old)
+        XCTAssertTrue(decoded.embedMetadata)
+        XCTAssertEqual(decoded.format, .png)
+        XCTAssertEqual(decoded.scale, 2)
+        XCTAssertFalse(decoded.scaleBar)
+        var off = ExportOptions()
+        off.embedMetadata = false
+        XCTAssertEqual(try JSONDecoder().decode(ExportOptions.self, from: JSONEncoder().encode(off)), off)
+        XCTAssertTrue(try JSONDecoder().decode(ExportOptions.self, from: Data("{}".utf8)).embedMetadata)
+    }
 }

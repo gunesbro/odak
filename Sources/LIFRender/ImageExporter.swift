@@ -20,15 +20,38 @@ public struct ExportOptions: Codable, Equatable, Sendable {
     public var scale = 1
     public var channels: ExportChannels = .composite
     public var tintSeparateChannels = false
+    /// Write the descriptive metadata (series name, objective, pixel size, channel names as JSON). Off drops
+    /// it; the physical calibration (DPI for rendered images, the ImageJ description and resolution for raw
+    /// TIFF) is always written because it is functional, not descriptive.
+    public var embedMetadata = true
 
     public init(format: ExportFormat = .jpeg, jpegQuality: Double = 0.9, scaleBar: Bool = true, scale: Int = 1,
-                channels: ExportChannels = .composite, tintSeparateChannels: Bool = false) {
+                channels: ExportChannels = .composite, tintSeparateChannels: Bool = false,
+                embedMetadata: Bool = true) {
         self.format = format
         self.jpegQuality = jpegQuality
         self.scaleBar = scaleBar
         self.scale = scale
         self.channels = channels
         self.tintSeparateChannels = tintSeparateChannels
+        self.embedMetadata = embedMetadata
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case format, jpegQuality, scaleBar, scale, channels, tintSeparateChannels, embedMetadata
+    }
+
+    /// Missing keys keep their defaults, so options saved before a field existed still decode
+    /// (`embedMetadata` is then on).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        format = try c.decodeIfPresent(ExportFormat.self, forKey: .format) ?? .jpeg
+        jpegQuality = try c.decodeIfPresent(Double.self, forKey: .jpegQuality) ?? 0.9
+        scaleBar = try c.decodeIfPresent(Bool.self, forKey: .scaleBar) ?? true
+        scale = try c.decodeIfPresent(Int.self, forKey: .scale) ?? 1
+        channels = try c.decodeIfPresent(ExportChannels.self, forKey: .channels) ?? .composite
+        tintSeparateChannels = try c.decodeIfPresent(Bool.self, forKey: .tintSeparateChannels) ?? false
+        embedMetadata = try c.decodeIfPresent(Bool.self, forKey: .embedMetadata) ?? true
     }
 }
 
@@ -54,9 +77,10 @@ public enum ImageExporter {
     /// Writes a rendered 8-bit image as JPEG, PNG or 8-bit TIFF (`.tiffRaw` is written as 8-bit TIFF here;
     /// use `writeRawTIFF` for native-depth planes). The description is stored as JSON (TIFF ImageDescription
     /// and EXIF UserComment for JPEG/TIFF, PNG Description for PNG) and the physical resolution as DPI
-    /// (25400 / pixel size in µm).
+    /// (25400 / pixel size in µm). With `embedMetadata` false no JSON, EXIF comment or PNG description is
+    /// written; the DPI is kept, because it is the image's calibration rather than descriptive metadata.
     public static func writeRendered(_ image: CGImage, to url: URL, format: ExportFormat, quality: Double,
-                                     description: ExportDescription) throws {
+                                     description: ExportDescription, embedMetadata: Bool = true) throws {
         let uti: String
         switch format {
         case .jpeg: uti = "public.jpeg"
@@ -66,7 +90,7 @@ public enum ImageExporter {
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, uti as CFString, 1, nil) else {
             throw LIFRenderError.exportFailed("cannot create \(uti) destination at \(url.path)")
         }
-        let json = try descriptionJSON(description)
+        let json: String? = try embedMetadata ? descriptionJSON(description) : nil
         var properties: [CFString: Any] = [:]
         if description.pixelSizeMicrons > 0, description.pixelSizeMicrons.isFinite {
             let dpi = 25400 / description.pixelSizeMicrons
@@ -76,13 +100,17 @@ public enum ImageExporter {
         switch format {
         case .jpeg:
             properties[kCGImageDestinationLossyCompressionQuality] = min(1, max(0, quality))
-            properties[kCGImagePropertyTIFFDictionary] = [kCGImagePropertyTIFFImageDescription: json]
-            properties[kCGImagePropertyExifDictionary] = [kCGImagePropertyExifUserComment: json]
+            if let json {
+                properties[kCGImagePropertyTIFFDictionary] = [kCGImagePropertyTIFFImageDescription: json]
+                properties[kCGImagePropertyExifDictionary] = [kCGImagePropertyExifUserComment: json]
+            }
         case .png:
-            properties[kCGImagePropertyPNGDictionary] = [kCGImagePropertyPNGDescription: json]
+            if let json { properties[kCGImagePropertyPNGDictionary] = [kCGImagePropertyPNGDescription: json] }
         case .tiff8, .tiffRaw:
-            properties[kCGImagePropertyTIFFDictionary] = [kCGImagePropertyTIFFImageDescription: json]
-            properties[kCGImagePropertyExifDictionary] = [kCGImagePropertyExifUserComment: json]
+            if let json {
+                properties[kCGImagePropertyTIFFDictionary] = [kCGImagePropertyTIFFImageDescription: json]
+                properties[kCGImagePropertyExifDictionary] = [kCGImagePropertyExifUserComment: json]
+            }
         }
         CGImageDestinationAddImage(destination, image, properties as CFDictionary)
         guard CGImageDestinationFinalize(destination) else {
@@ -98,7 +126,13 @@ public enum ImageExporter {
     /// X/YResolution is written as pixels per µm (1 / pixel size), which is what ImageJ expects together
     /// with the `unit=micron` ImageJ-style description on the first page (`spacing=<z step>`). ImageIO
     /// chooses the ResolutionUnit tag itself (inch), so non-ImageJ readers will see a meaningless dpi.
-    public static func writeRawTIFF(planes: [LIFPlane], to url: URL, description: ExportDescription) throws {
+    ///
+    /// Metadata: with `embedMetadata` the description JSON goes into the first page's EXIF UserComment (the
+    /// ImageDescription must stay ImageJ's own text). With it off the JSON is dropped, but the ImageJ
+    /// description (`unit=micron`, `spacing=`) and the resolution stay: they are the calibration Fiji and QuPath
+    /// measure with, i.e. functional, not descriptive metadata.
+    public static func writeRawTIFF(planes: [LIFPlane], to url: URL, description: ExportDescription,
+                                    embedMetadata: Bool = true) throws {
         guard !planes.isEmpty else { throw LIFRenderError.invalidPlane("no planes to export") }
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, "public.tiff" as CFString,
                                                                 planes.count, nil) else {
@@ -110,6 +144,7 @@ public enum ImageExporter {
         // ImageIO interleaves IFDs and strips. Without them ImageJ walks every IFD as the stack.
         var imageJ = "ImageJ=1.54\nchannels=\(planes.count)\nhyperstack=true\nmode=grayscale\nunit=micron\n"
         if let z = description.zStepMicrons { imageJ += "spacing=\(z)\n" }
+        let json: String? = try embedMetadata ? descriptionJSON(description) : nil
 
         for (index, plane) in planes.enumerated() {
             let image = try greyImage(plane)
@@ -122,7 +157,10 @@ public enum ImageExporter {
                 page[kCGImagePropertyDPIWidth] = perMicron
                 page[kCGImagePropertyDPIHeight] = perMicron
             }
-            if index == 0 { tiff[kCGImagePropertyTIFFImageDescription] = imageJ }
+            if index == 0 {
+                tiff[kCGImagePropertyTIFFImageDescription] = imageJ
+                if let json { page[kCGImagePropertyExifDictionary] = [kCGImagePropertyExifUserComment: json] }
+            }
             page[kCGImagePropertyTIFFDictionary] = tiff
             CGImageDestinationAddImage(destination, image, page as CFDictionary)
         }

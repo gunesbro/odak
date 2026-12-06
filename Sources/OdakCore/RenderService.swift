@@ -69,7 +69,8 @@ enum ExportWriter {
             var image = item.image
             if let pixelSize = item.scaleBarPixelSize { image = ScaleBar.draw(on: image, pixelSizeMicrons: pixelSize) }
             try ImageExporter.writeRendered(image, to: item.url, format: options.format,
-                                            quality: options.jpegQuality, description: item.description)
+                                            quality: options.jpegQuality, description: item.description,
+                                            embedMetadata: options.embedMetadata)
         }
         return items.map(\.url)
     }
@@ -95,11 +96,13 @@ enum ExportWriter {
                 try Task.checkCancellation()
                 var single = description
                 single.channelNames = [names[i]]
-                try ImageExporter.writeRawTIFF(planes: [planes[i]], to: target, description: single)
+                try ImageExporter.writeRawTIFF(planes: [planes[i]], to: target, description: single,
+                                               embedMetadata: options.embedMetadata)
             }
         } else {
             try Task.checkCancellation()
-            try ImageExporter.writeRawTIFF(planes: planes, to: urls[0], description: description)
+            try ImageExporter.writeRawTIFF(planes: planes, to: urls[0], description: description,
+                                           embedMetadata: options.embedMetadata)
         }
         return urls
     }
