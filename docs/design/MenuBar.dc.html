@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Odak — menu bar and help search</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:{{accentText}}}a:hover{color:{{fg}}}
+.row{display:flex;align-items:center}
+.tb{height:28px;min-width:28px;padding:0 9px;border-radius:6px;border:1px solid transparent;background:transparent;color:inherit;font:500 12px/1 -apple-system,system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}
+.tb:hover{background:rgba(127,127,127,.18)}
+.tb:focus-visible,.btn:focus-visible,.pop:focus-visible,.mi:focus-visible{outline:2px solid {{accentText}};outline-offset:1px}
+.tb:disabled{cursor:default;color:{{fgSec}}}
+.seg{display:inline-flex;padding:2px;border-radius:7px;gap:2px}
+.seg button{height:24px;padding:0 10px;border:0;border-radius:5px;background:transparent;color:inherit;font:500 12px/1 -apple-system,system-ui,sans-serif;cursor:pointer}
+input[type=checkbox],input[type=radio]{accent-color:{{accent}};width:14px;height:14px;margin:0}
+.kbd{font:10px ui-monospace,"SF Mono",Menlo,monospace;padding:1px 5px;border-radius:4px;border:1px solid rgba(127,127,127,.45)}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,monospace}
+.btn{height:28px;padding:0 14px;border-radius:6px;border:1px solid transparent;font:500 13px/1 -apple-system,system-ui,sans-serif;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+.field{height:24px;box-sizing:border-box;border-radius:5px;padding:0 8px;font:12px -apple-system,system-ui,sans-serif;border:1px solid {{ctl}};background:{{bgInset}};color:{{fg}}}
+.lbl{font-size:12px;width:92px;flex:0 0 92px;text-align:right;color:{{fgSec}}}
+.pop{height:24px;box-sizing:border-box;border-radius:6px;padding:0 6px 0 8px;display:inline-flex;align-items:center;gap:6px;font:12px/1 -apple-system,system-ui,sans-serif;cursor:pointer;border:1px solid {{ctl}};background:{{bgRaised}};color:{{fg}};white-space:nowrap}
+.menu{border-radius:8px;padding:5px;display:flex;flex-direction:column;gap:1px;background:{{menu}};box-shadow:0 0 0 .5px {{ctl}},0 12px 32px rgba(0,0,0,.35);backdrop-filter:blur(20px)}
+.mi{all:unset;box-sizing:border-box;height:24px;padding:0 10px 0 6px;border-radius:4px;display:flex;align-items:center;gap:7px;font:13px -apple-system,system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+.mi:hover{background:{{accentFill}} !important;color:#fff !important}
+.msep{height:1px;margin:4px 8px;background:{{sep}}}
+.mhd{font:600 11px -apple-system,system-ui,sans-serif;color:{{fgSec}};padding:4px 10px 2px 29px}
+.sk{background:linear-gradient(90deg,rgba(127,127,127,.14),rgba(127,127,127,.30),rgba(127,127,127,.14));background-size:200% 100%;animation:sk 1.4s linear infinite;border-radius:4px}
+@keyframes sk{from{background-position:200% 0}to{background-position:0 0}}
+.spin{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.sk,.spin{animation:none}}
+.sr{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+
+</style>
+</helmet>
+<div style="width:1440px;height:900px;box-sizing:border-box;padding:32px;display:flex;gap:32px;background:{{bgWindow}};color:{{fg}};font:13px/1.35 -apple-system,system-ui,sans-serif;border-radius:12px">
+  <section aria-label="{{t.capView}}" style="width:640px;display:flex;flex-direction:column;gap:10px">
+    <h2 style="margin:0;font-size:13px;font-weight:600;color:{{fg}}">{{t.capView}}</h2>
+    <div style="position:relative;height:640px;border-radius:8px;background:{{bgSide}};box-shadow:0 0 0 .5px {{line}}">
+      <nav aria-label="{{t.menuBar}}" class="row" style="height:28px;width:640px;box-sizing:border-box;padding:0 8px;gap:2px;background:{{menu}};border-radius:8px 8px 0 0;box-shadow:0 0 0 .5px {{ctl}}"><button style="all:unset;cursor:default;height:22px;padding:0 9px;border-radius:5px;font-size:13px;font-weight:700;color:{{fg}}" aria-expanded="false">{{t.odak}}</button><button style="all:unset;cursor:default;height:22px;padding:0 9px;border-radius:5px;font-size:13px;font-weight:400;color:{{fg}}" aria-expanded="false">{{t.file}}</button><button style="all:unset;cursor:default;height:22px;padding:0 9px;border-radius:5px;font-size:13px;font-weight:400;color:{{fg}}" aria-expanded="false">{{t.edit}}</button><button style="all:unset;cursor:default;height:22px;padding:0 9px;border-radius:5px;font-size:13px;font-weight:400;background:{{accentFill}};color:#fff" aria-expanded="true">{{t.view}}</button><button style="all:unset;cursor:default;height:22px;padding:0 9px;border-radius:5px;font-size:13px;font-weight:400;color:{{fg}}" aria-expanded="false">{{t.series}}</button><button style="all:unset;cursor:default;height:22px;padding:0 9px;border-radius:5px;font-size:13px;font-weight:400;color:{{fg}}" aria-expanded="false">{{t.channel}}</button><button style="all:unset;cursor:default;height:22px;padding:0 9px;border-radius:5px;font-size:13px;font-weight:400;color:{{fg}}" aria-expanded="false">{{t.window}}</button><button style="all:unset;cursor:default;height:22px;padding:0 9px;border-radius:5px;font-size:13px;font-weight:400;color:{{fg}}" aria-expanded="false">{{t.help}}</button></nav>
+<div class="menu" role="menu" aria-label="{{t.vMenu}}" style="position:absolute;z-index:20;left:146px;top:30px;width:250px">
+  <button class="mi" role="menuitem" aria-haspopup="menu" aria-expanded="true" style="background:{{accentFill}};color:#fff"><span style="width:14px;display:flex"></span>{{t.channels}}<svg width="7" height="10" viewBox="0 0 7 10" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" style="margin-left:auto"><path d="m1.5 1.5 4 3.5-4 3.5"/></svg></button>
+  <div class="msep" role="separator"></div>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:14px;display:flex"></span>{{t.prev}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">←</span></button>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:14px;display:flex"></span>{{t.next}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">→</span></button>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:14px;display:flex"></span>{{t.mip}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">M</span></button>
+  <div class="msep" role="separator"></div>
+  <button class="mi" role="menuitemcheckbox" aria-checked="true" style="color:{{fg}}"><span style="width:14px;display:flex">✓</span>{{t.clip}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">S</span></button>
+  <button class="mi" role="menuitemcheckbox" aria-checked="true" style="color:{{fg}}"><span style="width:14px;display:flex">✓</span>{{t.scale}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⇧⌘B</span></button>
+  <div class="msep" role="separator"></div>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:14px;display:flex"></span>{{t.zin}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⌘+</span></button>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:14px;display:flex"></span>{{t.zout}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⌘−</span></button>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:14px;display:flex"></span>{{t.fit}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⌘0</span></button>
+  <div class="msep" role="separator"></div>
+  <button class="mi" role="menuitemcheckbox" aria-checked="true" style="color:{{fg}}"><span style="width:14px;display:flex">✓</span>{{t.sidebar}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⌃⌘S</span></button>
+  <button class="mi" role="menuitemcheckbox" aria-checked="true" style="color:{{fg}}"><span style="width:14px;display:flex">✓</span>{{t.insp}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⌥⌘I</span></button>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:14px;display:flex"></span>{{t.palette}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⌘K</span></button>
+  <div class="msep" role="separator"></div>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:14px;display:flex"></span>{{t.full}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⌃⌘F</span></button>
+</div>
+<div class="menu" role="menu" aria-label="{{t.subLbl}}" style="position:absolute;z-index:20;left:392px;top:30px;width:236px">
+  <button class="mi" role="menuitemcheckbox" aria-checked="true" style="color:{{fg}}"><span style="width:14px;display:flex">✓</span>{{t.ch1}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⌘1</span></button>
+  <button class="mi" role="menuitemcheckbox" aria-checked="true" style="color:{{fg}}"><span style="width:14px;display:flex">✓</span>{{t.ch2}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⌘2</span></button>
+  <button class="mi" role="menuitemcheckbox" aria-checked="true" style="color:{{fg}}"><span style="width:14px;display:flex">✓</span>{{t.ch3}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⌘3</span></button>
+  <button class="mi" role="menuitem" aria-disabled="true" style="color:{{fgSec}}"><span style="width:14px;display:flex"></span>{{t.more}}</button>
+  <div class="msep" role="separator"></div>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:14px;display:flex"></span>{{t.solo1}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⌥⌘1</span></button>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:14px;display:flex"></span>{{t.solo2}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⌥⌘2</span></button>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:14px;display:flex"></span>{{t.solo3}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⌥⌘3</span></button>
+  <button class="mi" role="menuitem" aria-disabled="true" style="color:{{fgSec}}"><span style="width:14px;display:flex"></span>{{t.exitSolo}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">Esc</span></button>
+</div>
+    </div>
+  </section>
+  <div style="display:flex;flex-direction:column;gap:24px">
+  <section aria-label="{{t.capEdit}}" style="width:704px;display:flex;flex-direction:column;gap:10px">
+    <h2 style="margin:0;font-size:13px;font-weight:600;color:{{fg}}">{{t.capEdit}}</h2>
+    <div style="position:relative;height:330px;border-radius:8px;background:{{bgSide}};box-shadow:0 0 0 .5px {{line}}">
+      <nav aria-label="{{t.menuBar}}" class="row" style="height:28px;width:704px;box-sizing:border-box;padding:0 8px;gap:2px;background:{{menu}};border-radius:8px 8px 0 0;box-shadow:0 0 0 .5px {{ctl}}"><button style="all:unset;cursor:default;height:22px;padding:0 9px;border-radius:5px;font-size:13px;font-weight:700;color:{{fg}}" aria-expanded="false">{{t.odak}}</button><button style="all:unset;cursor:default;height:22px;padding:0 9px;border-radius:5px;font-size:13px;font-weight:400;color:{{fg}}" aria-expanded="false">{{t.file}}</button><button style="all:unset;cursor:default;height:22px;padding:0 9px;border-radius:5px;font-size:13px;font-weight:400;background:{{accentFill}};color:#fff" aria-expanded="true">{{t.edit}}</button><button style="all:unset;cursor:default;height:22px;padding:0 9px;border-radius:5px;font-size:13px;font-weight:400;color:{{fg}}" aria-expanded="false">{{t.view}}</button><button style="all:unset;cursor:default;height:22px;padding:0 9px;border-radius:5px;font-size:13px;font-weight:400;color:{{fg}}" aria-expanded="false">{{t.series}}</button><button style="all:unset;cursor:default;height:22px;padding:0 9px;border-radius:5px;font-size:13px;font-weight:400;color:{{fg}}" aria-expanded="false">{{t.channel}}</button><button style="all:unset;cursor:default;height:22px;padding:0 9px;border-radius:5px;font-size:13px;font-weight:400;color:{{fg}}" aria-expanded="false">{{t.window}}</button><button style="all:unset;cursor:default;height:22px;padding:0 9px;border-radius:5px;font-size:13px;font-weight:400;color:{{fg}}" aria-expanded="false">{{t.help}}</button></nav>
+<div class="menu" role="menu" aria-label="{{t.eMenu}}" style="position:absolute;z-index:20;left:102px;top:30px;width:290px">
+  <button class="mi" role="menuitem" style="background:{{accentFill}};color:#fff"><span style="width:14px;display:flex"></span>{{t.undo}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:#ffffff">⌘Z</span></button>
+  <button class="mi" role="menuitem" aria-disabled="true" style="color:{{fgSec}}"><span style="width:14px;display:flex"></span>{{t.redo}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⇧⌘Z</span></button>
+  <div class="msep" role="separator"></div>
+  <button class="mi" role="menuitem" aria-disabled="true" style="color:{{fgSec}}"><span style="width:14px;display:flex"></span>{{t.cut}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⌘X</span></button>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:14px;display:flex"></span>{{t.copy}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⌘C</span></button>
+  <button class="mi" role="menuitem" aria-disabled="true" style="color:{{fgSec}}"><span style="width:14px;display:flex"></span>{{t.paste}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⌘V</span></button>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:14px;display:flex"></span>{{t.selAll}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⌘A</span></button>
+  <div class="msep" role="separator"></div>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:14px;display:flex"></span>{{t.copyS}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⌥⌘C</span></button>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:14px;display:flex"></span>{{t.pasteS}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⌥⌘V</span></button>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:14px;display:flex"></span>{{t.resetAll}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⌥⌘R</span></button>
+</div>
+    </div>
+  </section>
+  <section aria-label="{{t.capHelp}}" style="width:704px;display:flex;flex-direction:column;gap:10px">
+    <h2 style="margin:0;font-size:13px;font-weight:600;color:{{fg}}">{{t.capHelp}}</h2>
+    <div style="position:relative;height:380px;border-radius:8px;background:{{bgSide}};box-shadow:0 0 0 .5px {{line}}">
+      <nav aria-label="{{t.menuBar}}" class="row" style="height:28px;width:704px;box-sizing:border-box;padding:0 8px;gap:2px;background:{{menu}};border-radius:8px 8px 0 0;box-shadow:0 0 0 .5px {{ctl}}"><button style="all:unset;cursor:default;height:22px;padding:0 9px;border-radius:5px;font-size:13px;font-weight:700;color:{{fg}}" aria-expanded="false">{{t.odak}}</button><button style="all:unset;cursor:default;height:22px;padding:0 9px;border-radius:5px;font-size:13px;font-weight:400;color:{{fg}}" aria-expanded="false">{{t.file}}</button><button style="all:unset;cursor:default;height:22px;padding:0 9px;border-radius:5px;font-size:13px;font-weight:400;color:{{fg}}" aria-expanded="false">{{t.edit}}</button><button style="all:unset;cursor:default;height:22px;padding:0 9px;border-radius:5px;font-size:13px;font-weight:400;color:{{fg}}" aria-expanded="false">{{t.view}}</button><button style="all:unset;cursor:default;height:22px;padding:0 9px;border-radius:5px;font-size:13px;font-weight:400;color:{{fg}}" aria-expanded="false">{{t.series}}</button><button style="all:unset;cursor:default;height:22px;padding:0 9px;border-radius:5px;font-size:13px;font-weight:400;color:{{fg}}" aria-expanded="false">{{t.channel}}</button><button style="all:unset;cursor:default;height:22px;padding:0 9px;border-radius:5px;font-size:13px;font-weight:400;color:{{fg}}" aria-expanded="false">{{t.window}}</button><button style="all:unset;cursor:default;height:22px;padding:0 9px;border-radius:5px;font-size:13px;font-weight:400;background:{{accentFill}};color:#fff" aria-expanded="true">{{t.help}}</button></nav>
+<div class="menu" role="menu" aria-label="{{t.fMenu}}" style="position:absolute;z-index:20;left:60px;top:30px;width:270px">
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:14px;display:flex"></span>{{t.open}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⌘O</span></button>
+  <button class="mi" role="menuitem" aria-haspopup="menu" style="color:{{fg}}"><span style="width:14px;display:flex"></span>{{t.recent}}<svg width="7" height="10" viewBox="0 0 7 10" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" style="margin-left:auto"><path d="m1.5 1.5 4 3.5-4 3.5"/></svg></button>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:14px;display:flex"></span>{{t.close}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⌘W</span></button>
+  <div class="msep" role="separator"></div>
+  <button class="mi" role="menuitem" style="background:{{accentFill}};color:#fff"><span style="width:14px;display:flex"></span>{{t.exp}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:#ffffff">⇧⌘E</span></button>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:14px;display:flex"></span>{{t.expMip}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⌥⇧⌘E</span></button>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:14px;display:flex"></span>{{t.again}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⌘E</span></button>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:14px;display:flex"></span>{{t.progress}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⌥⌘E</span></button>
+  <div class="msep" role="separator"></div>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:14px;display:flex"></span>{{t.reveal}}<span style="margin-left:auto;padding-left:24px;font-size:12px;color:{{fgSec}}">⇧⌘R</span></button>
+</div>
+<div class="menu" role="menu" aria-label="{{t.hMenu}}" style="position:absolute;z-index:20;left:422px;top:30px;width:270px">
+  <div class="row" style="gap:6px;margin:3px 5px 6px;height:24px;padding:0 8px;border-radius:6px;background:{{bgInset}};box-shadow:inset 0 0 0 1px {{accentText}}"><span style="display:flex;color:{{fgSec}}"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg></span><label for="hs" class="sr">{{t.search}}</label><input id="hs" value="export" style="all:unset;flex:1;font-size:13px;color:{{fg}}"></div>
+  <div class="mhd" style="padding-left:10px">{{t.mItems}}</div>
+  <button class="mi" role="menuitem" style="background:{{accentFill}};color:#fff"><span style="width:4px"></span>{{t.exp}}</button>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:4px"></span>{{t.expMip}}</button>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:4px"></span>{{t.again}}</button>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:4px"></span>{{t.progress}}</button>
+  <div class="msep" role="separator"></div>
+  <div class="mhd" style="padding-left:10px">{{t.topics}}</div>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:4px"></span>{{t.t1}}</button>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:4px"></span>{{t.t2}}</button>
+  <div class="msep" role="separator"></div>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:4px"></span>{{t.odakHelp}}</button>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:4px"></span>{{t.keys}}</button>
+  <button class="mi" role="menuitem" style="color:{{fg}}"><span style="width:4px"></span>{{t.agents}}</button>
+</div>
+<div role="img" aria-label="{{t.pointer}}" style="position:absolute;z-index:25;left:334px;top:118px;display:flex;color:{{accentText}}"><svg width="44" height="28" viewBox="0 0 44 28" fill="currentColor" aria-hidden="true"><path d="M0 14 16 2v7h26v10H16v7z"/></svg></div>
+    </div>
+  </section>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"accent":{"editor":"color","default":"#0a84ff","options":["#0a84ff","#5e5ce6","#30d158","#ff9f0a"]},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+
+  renderVals() {
+    const accent = this.props.accent ?? '#0a84ff';
+    const dark = (this.props.theme ?? 'dark') !== 'light';
+    const lang = this.props.lang ?? 'en';
+    const L = { en: {"menuBar": "Menu bar", "capView": "View menu — every viewer command, with its shortcut", "capEdit": "Edit menu — changes can always be undone", "capHelp": "Help search — type “export”, macOS points at the menu item", "odak": "Odak", "file": "File", "edit": "Edit", "view": "View", "series": "Series", "channel": "Channel", "window": "Window", "help": "Help", "vMenu": "View", "channels": "Channels", "ch1": "Ch1 DAPI", "ch2": "Ch2 GFP", "ch3": "Ch3 RFP", "more": "Ch4–Ch9 (⌘4–⌘9) when present", "solo1": "Solo Ch1 DAPI", "solo2": "Solo Ch2 GFP", "solo3": "Solo Ch3 RFP", "exitSolo": "Exit Solo", "prev": "Previous Slice", "next": "Next Slice", "mip": "Max Projection", "clip": "Show Clipping", "scale": "Show Scale Bar", "zin": "Zoom In", "zout": "Zoom Out", "fit": "Zoom to Fit", "sidebar": "Show Sidebar", "insp": "Show Inspector", "palette": "Command Palette…", "full": "Enter Full Screen", "eMenu": "Edit", "undo": "Undo Gamma Change", "redo": "Redo", "cut": "Cut", "copy": "Copy", "paste": "Paste", "selAll": "Select All Series", "copyS": "Copy Channel Settings", "pasteS": "Paste Channel Settings", "resetAll": "Reset All Channels", "fMenu": "File", "open": "Open…", "recent": "Open Recent", "close": "Close Window", "exp": "Export…", "expMip": "Export Max Projection…", "again": "Export Again", "progress": "Show Export Progress", "reveal": "Show .lif in Finder", "hMenu": "Help", "search": "Search", "mItems": "Menu Items", "topics": "Help Topics", "t1": "Export figures for a paper", "t2": "Export many series at once", "odakHelp": "Odak Help", "agents": "Connect an AI Agent…", "keys": "Keyboard Shortcuts", "pointer": "Highlighted by Help search", "subLbl": "Channels"},
+      tr: {"menuBar": "Menü çubuğu", "capView": "Görünüm menüsü — her görüntüleme komutu, kısayoluyla", "capEdit": "Düzen menüsü — değişiklikler her zaman geri alınabilir", "capHelp": "Yardım araması — “export” yazın, macOS menü öğesini gösterir", "odak": "Odak", "file": "Dosya", "edit": "Düzen", "view": "Görünüm", "series": "Seri", "channel": "Kanal", "window": "Pencere", "help": "Yardım", "vMenu": "Görünüm", "channels": "Kanallar", "ch1": "Kn1 DAPI", "ch2": "Kn2 GFP", "ch3": "Kn3 RFP", "more": "Kn4–Kn9 (⌘4–⌘9) varsa", "solo1": "Kn1 DAPI Solo", "solo2": "Kn2 GFP Solo", "solo3": "Kn3 RFP Solo", "exitSolo": "Solodan Çık", "prev": "Önceki Kesit", "next": "Sonraki Kesit", "mip": "Maks. Projeksiyon", "clip": "Kırpılmayı Göster", "scale": "Ölçek Çubuğunu Göster", "zin": "Yakınlaştır", "zout": "Uzaklaştır", "fit": "Sığdır", "sidebar": "Kenar Çubuğunu Göster", "insp": "Denetçiyi Göster", "palette": "Komut Paleti…", "full": "Tam Ekrana Geç", "eMenu": "Düzen", "undo": "Gama Değişikliğini Geri Al", "redo": "Yinele", "cut": "Kes", "copy": "Kopyala", "paste": "Yapıştır", "selAll": "Tüm Serileri Seç", "copyS": "Kanal Ayarlarını Kopyala", "pasteS": "Kanal Ayarlarını Yapıştır", "resetAll": "Tüm Kanalları Sıfırla", "fMenu": "Dosya", "open": "Aç…", "recent": "Son Kullanılanı Aç", "close": "Pencereyi Kapat", "exp": "Dışa Aktar…", "expMip": "Maks. Projeksiyonu Dışa Aktar…", "again": "Yeniden Dışa Aktar", "progress": "Dışa Aktarma İlerlemesini Göster", "reveal": ".lif’i Finder’da Göster", "hMenu": "Yardım", "search": "Ara", "mItems": "Menü Öğeleri", "topics": "Yardım Konuları", "t1": "Makale için şekil dışa aktarma", "t2": "Birçok seriyi birden dışa aktarma", "odakHelp": "Odak Yardımı", "agents": "Bir Yapay Zekâ Ajanı Bağla…", "keys": "Klavye Kısayolları", "pointer": "Yardım aramasının vurguladığı öğe", "subLbl": "Kanallar"} };
+    const t = L[lang] ?? L.en;
+
+    const rgb = h => { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+    const hx = a => '#' + a.map(c => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, '0')).join('');
+    const lin = c => { c = c / 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+    const lum = h => { const v = rgb(h).map(lin); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+    const cr = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    const fit = (h, bg, target) => { if (!/^#[0-9a-f]{6}$/i.test(h)) return h; const goal = lum(bg) > 0.18 ? [0, 0, 0] : [255, 255, 255]; const a = rgb(h); let c = h; for (let k = 0.05; cr(c, bg) < target && k <= 1.001; k += 0.05) c = hx(a.map((v, i) => v + (goal[i] - v) * k)); return c; };
+    const pal = dark
+      ? { bgWindow:'#1e1e20', bgBar:'#2b2b2d', bgSide:'#242426', bgInset:'#1a1a1c', bgRaised:'#303032', line:'#121214', fg:'#ededf0', fgSec:'#a1a1a6', ctl:'#7c7c80', menu:'rgba(44,44,46,.97)', sep:'rgba(255,255,255,.12)', ok:'#30d158', warn:'#ffb340', err:'#ff6961' }
+      : { bgWindow:'#ececee', bgBar:'#f6f6f7', bgSide:'#f0f0f2', bgInset:'#e2e2e5', bgRaised:'#ffffff', line:'#d6d6da', fg:'#1d1d1f', fgSec:'#5f5f66', ctl:'#85858b', menu:'rgba(246,246,247,.98)', sep:'rgba(0,0,0,.12)', ok:'#157032', warn:'#a35200', err:'#c4291c' };
+    const accentFill = fit(accent, '#ffffff', 4.5);
+    const accentText = fit(accent, dark ? pal.bgRaised : pal.bgInset, 4.5);
+
+    const vals = {};
+    return Object.assign({ accent, accentFill, accentText, t, lang }, pal, vals);
+  }
+}
+</script>
+</body>
+</html>

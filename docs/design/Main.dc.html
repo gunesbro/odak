@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Odak main window</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#9fc4ff}a:hover{color:#cfe2ff}
+.row{display:flex;align-items:center}
+.tb{height:28px;min-width:28px;padding:0 9px;border-radius:6px;border:1px solid transparent;background:transparent;color:inherit;font:500 12px/1 -apple-system,system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}
+.tb:hover{background:rgba(127,127,127,.18)}
+.tb:focus-visible{outline:2px solid {{accentText}};outline-offset:1px}
+.seg{display:inline-flex;padding:2px;border-radius:7px;gap:2px}
+.seg button{height:24px;padding:0 10px;border:0;border-radius:5px;background:transparent;color:inherit;font:500 12px/1 -apple-system,system-ui,sans-serif;cursor:pointer}
+input[type=checkbox]{accent-color:{{accent}};width:14px;height:14px;margin:0}
+.lbl{font-size:11px;width:34px;flex:0 0 34px}
+.val{font:11px ui-monospace,"SF Mono",Menlo,monospace;width:30px;text-align:right;flex:0 0 30px}
+.track{position:relative;flex:1;height:4px;border-radius:2px}
+.thumb{position:absolute;top:50%;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 0 0 .5px rgba(0,0,0,.4),0 1px 3px rgba(0,0,0,.4);transform:translate(-50%,-50%)}
+.kbd{font:10px ui-monospace,"SF Mono",Menlo,monospace;padding:1px 5px;border-radius:4px;border:1px solid rgba(127,127,127,.35)}
+</style>
+</helmet>
+<div style="width:1440px;height:900px;box-sizing:border-box;background:{{bgWindow}};color:{{fg}};font:13px/1.35 -apple-system,system-ui,sans-serif;border-radius:12px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.45)">
+
+  <!-- Unified toolbar -->
+  <div class="row" style="height:52px;flex:0 0 52px;background:{{bgBar}};border-bottom:1px solid {{line}};padding:0 16px;gap:10px">
+    <div class="row" style="gap:8px;margin-right:8px" aria-hidden="true">
+      <span style="width:12px;height:12px;border-radius:50%;background:#ff5f57"></span><span style="width:12px;height:12px;border-radius:50%;background:#febc2e"></span><span style="width:12px;height:12px;border-radius:50%;background:#28c840"></span>
+    </div>
+    <button class="tb" aria-label="{{t.sidebar}}"><svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2.5"/><path d="M5.5 2.5v11"/></svg></button>
+    <div class="row" style="gap:2px">
+      <button class="tb" aria-label="{{t.back}}"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg></button>
+      <button class="tb" aria-label="{{t.forward}}"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>
+    </div>
+    <div style="flex:1;display:flex;flex-direction:column;align-items:center;line-height:1.2">
+      <span style="font-weight:600;font-size:13px">rfp gfp lc3</span>
+      <span style="font-size:11px;color:{{fgSec}}">20261201_hatali deneyler.lif · TCS SP8 · 40x/1.30 Oil</span>
+    </div>
+    <div class="seg" role="group" aria-label="{{t.view}}" style="background:{{bgInset}}">
+      <button style="background:{{bgRaised}};color:{{fg}};box-shadow:0 1px 2px rgba(0,0,0,.25)">{{t.slice}}</button>
+      <button style="color:{{fgSec}}">{{t.mip}}</button>
+    </div>
+    <div class="row" style="gap:2px;margin-left:6px">
+      <button class="tb" aria-label="{{t.metadata}}"><svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="8" cy="8" r="6.3"/><path d="M8 7.2v3.8M8 5v.2"/></svg></button>
+      <button class="tb" aria-label="{{t.share}}"><svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M8 9.5V2M5 5l3-3 3 3M3 8v5.5h10V8"/></svg></button>
+      <button class="tb" style="background:{{accentFill}};color:#fff;padding:0 12px;margin-left:4px"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 2v8M4.5 6.5 8 10l3.5-3.5M2.5 11.5V14h11v-2.5"/></svg>{{t.export}}</button>
+    </div>
+  </div>
+
+  <div style="flex:1;display:flex;min-height:0">
+
+    <!-- Sidebar -->
+    <nav aria-label="{{t.series}}" style="width:272px;flex:0 0 272px;background:{{bgSide}};border-right:1px solid {{line}};display:flex;flex-direction:column">
+      <div style="padding:10px 12px 6px">
+        <label for="q" style="position:absolute;left:-9999px">{{t.search}}</label>
+        <div class="row" style="height:28px;border-radius:7px;background:{{bgInset}};padding:0 8px;gap:6px;color:{{fgSec}}">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
+          <input id="q" placeholder="{{t.search}}" style="all:unset;flex:1;font-size:12px;color:{{fg}}">
+        </div>
+      </div>
+      <div style="flex:1;overflow:hidden;padding:0 8px;display:flex;flex-direction:column;gap:1px">
+        <sc-for list="{{groups}}" as="g" hint-placeholder-count="3">
+          <div class="row" style="height:26px;padding:0 8px;margin-top:6px;gap:5px;color:{{fgSec}};font-size:11px;font-weight:600">
+            <svg width="9" height="9" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true"><path d="M2 1.5 7.5 5 2 8.5z"/></svg>{{g.name}}<span style="margin-left:auto;font-weight:400">{{g.count}}</span>
+          </div>
+          <sc-for list="{{g.items}}" as="s" hint-placeholder-count="3">
+            <button onClick="{{s.pick}}" aria-current="{{s.current}}" style="all:unset;cursor:pointer;display:flex;align-items:center;gap:10px;height:48px;padding:0 8px;border-radius:7px;background:{{s.bg}};color:{{s.fg}}">
+              <span aria-hidden="true" style="width:36px;height:36px;border-radius:5px;background:{{s.thumb}};flex:0 0 36px;box-shadow:inset 0 0 0 .5px rgba(255,255,255,.12)"></span>
+              <span style="display:flex;flex-direction:column;gap:3px;min-width:0;flex:1">
+                <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500">{{s.name}}</span>
+                <span style="font-size:11px;color:{{s.fgSec}}">{{s.dims}}</span>
+              </span>
+              <sc-if value="{{s.z}}" hint-placeholder-val="{{true}}"><span style="font:10px ui-monospace,'SF Mono',Menlo,monospace;padding:2px 5px;border-radius:4px;background:rgba(127,127,127,.22)">Z</span></sc-if>
+            </button>
+          </sc-for>
+        </sc-for>
+      </div>
+      <div class="row" style="height:30px;padding:0 14px;border-top:1px solid {{line}};font-size:11px;color:{{fgSec}};gap:6px">{{t.footer}}<span style="margin-left:auto" class="row" title="MCP sunucusu · 127.0.0.1:7421 · 1 ajan bağlı"><span style="width:7px;height:7px;border-radius:50%;background:{{ok}};margin-right:5px"></span>{{t.mcpOn}}</span></div>
+    </nav>
+
+    <!-- Viewport -->
+    <main style="flex:1;position:relative;background:#000;min-width:0;display:flex;align-items:center;justify-content:center">
+      <div aria-hidden="true" style="width:764px;height:764px;background:
+        radial-gradient(circle at 38% 42%, rgba(74,123,255,.95) 0 30px, rgba(74,123,255,.28) 62px, transparent 92px),
+        radial-gradient(circle at 63% 58%, rgba(74,123,255,.9) 0 26px, rgba(74,123,255,.22) 54px, transparent 82px),
+        radial-gradient(ellipse 170px 115px at 40% 45%, rgba(52,208,88,.5), transparent 70%),
+        radial-gradient(ellipse 160px 125px at 62% 60%, rgba(52,208,88,.45), transparent 70%),
+        radial-gradient(circle at 33% 38%, rgba(255,90,90,.95) 0 3px, transparent 6px),
+        radial-gradient(circle at 44% 52%, rgba(255,90,90,.95) 0 3px, transparent 6px),
+        radial-gradient(circle at 58% 50%, rgba(255,90,90,.9) 0 4px, transparent 7px),
+        radial-gradient(circle at 66% 66%, rgba(255,90,90,.95) 0 3px, transparent 6px),
+        radial-gradient(circle at 70% 54%, rgba(255,90,90,.85) 0 2px, transparent 5px),
+        radial-gradient(circle at 36% 52%, rgba(255,90,90,.85) 0 2px, transparent 5px),#000"></div>
+      <!-- zoom controls -->
+      <div class="row" role="group" aria-label="{{t.zoom}}" style="position:absolute;top:12px;right:12px;height:28px;border-radius:7px;background:rgba(30,30,32,.78);backdrop-filter:blur(12px);color:#e5e5ea;padding:0 2px;gap:0">
+        <button class="tb" aria-label="{{t.zoomOut}}" style="min-width:26px;padding:0">−</button>
+        <span style="font:11px ui-monospace,'SF Mono',Menlo,monospace;width:44px;text-align:center">%75</span>
+        <button class="tb" aria-label="{{t.zoomIn}}" style="min-width:26px;padding:0">+</button>
+        <span style="width:1px;height:16px;background:rgba(255,255,255,.18);margin:0 3px"></span>
+        <button class="tb" style="font-size:11px">{{t.fit}} <span class="kbd" style="margin-left:2px">⌘0</span></button>
+      </div>
+      <!-- scale bar -->
+      <div style="position:absolute;right:28px;bottom:26px;display:flex;flex-direction:column;align-items:center;gap:5px;font:600 12px/1 -apple-system,system-ui,sans-serif;color:#fff;text-shadow:0 0 3px #000,0 0 4px #000">
+        <span style="width:141px;height:4px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.9)"></span>20 µm
+      </div>
+      <!-- readout -->
+      <div style="position:absolute;left:12px;bottom:12px;height:26px;display:flex;align-items:center;gap:12px;font:11px ui-monospace,'SF Mono',Menlo,monospace;color:#e5e5ea;background:rgba(30,30,32,.78);backdrop-filter:blur(12px);padding:0 10px;border-radius:7px">
+        <span style="color:#a1a1a6">x</span>512 <span style="color:#a1a1a6">y</span>388
+        <span style="width:1px;height:14px;background:rgba(255,255,255,.18)"></span>
+        <span class="row" style="gap:5px"><span style="width:8px;height:8px;border-radius:2px;background:#4a7bff"></span>142</span>
+        <span class="row" style="gap:5px"><span style="width:8px;height:8px;border-radius:2px;background:#34d058"></span>61</span>
+        <span class="row" style="gap:5px"><span style="width:8px;height:8px;border-radius:2px;background:#ff5a5a"></span>9</span>
+      </div>
+    </main>
+
+    <!-- Inspector -->
+    <aside aria-label="{{t.inspector}}" style="width:320px;flex:0 0 320px;background:{{bgSide}};border-left:1px solid {{line}};display:flex;flex-direction:column">
+      <div class="seg" role="tablist" style="margin:10px 12px 4px;background:{{bgInset}}">
+        <button role="tab" aria-selected="true" style="flex:1;background:{{bgRaised}};color:{{fg}};box-shadow:0 1px 2px rgba(0,0,0,.25)">{{t.channels}}</button>
+        <button role="tab" style="flex:1;color:{{fgSec}}">{{t.info}}</button>
+        <button role="tab" style="flex:1;color:{{fgSec}}">{{t.export}}</button>
+      </div>
+      <div style="padding:6px 12px 0;display:flex;flex-direction:column;gap:8px">
+        <sc-for list="{{channels}}" as="c" hint-placeholder-count="3">
+          <section aria-label="{{c.name}}" style="padding:10px 12px 12px;border-radius:9px;background:{{bgRaised}};box-shadow:0 0 0 .5px {{line}};display:flex;flex-direction:column;gap:9px">
+            <div class="row" style="gap:9px">
+              <input type="checkbox" id="{{c.id}}" checked="{{c.on}}">
+              <label for="{{c.id}}" class="row" style="gap:8px;flex:1;cursor:pointer"><span aria-hidden="true" style="width:12px;height:12px;border-radius:3px;background:{{c.color}}"></span><span style="font-weight:600">{{c.name}}</span><span style="font-size:11px;color:{{fgSec}}">{{c.laser}}</span></label>
+              <button class="tb" aria-label="{{c.colorLabel}}" style="height:22px;min-width:0;padding:0 6px;font-size:11px;color:{{fgSec}}">{{c.lut}} <svg width="8" height="8" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m2 3.5 3 3 3-3"/></svg></button>
+            </div>
+            <div style="position:relative;height:52px;border-radius:5px;background:{{bgInset}};overflow:hidden" aria-hidden="true">
+              <div style="position:absolute;inset:6px 4px 0;display:flex;align-items:flex-end;gap:1px">
+                <sc-for list="{{c.bars}}" as="b" hint-placeholder-count="32"><span style="flex:1;height:{{b.h}};background:{{c.color}};opacity:{{b.o}};border-radius:1px 1px 0 0"></span></sc-for>
+              </div>
+              <span style="position:absolute;top:0;bottom:0;left:0;width:{{c.lo}};background:rgba(0,0,0,.35)"></span>
+              <span style="position:absolute;top:0;bottom:0;right:0;width:{{c.hiR}};background:rgba(0,0,0,.35)"></span>
+              <span style="position:absolute;top:0;bottom:0;left:{{c.lo}};width:2px;background:#fff;box-shadow:0 0 0 .5px rgba(0,0,0,.6);transform:translateX(-1px)"></span>
+              <span style="position:absolute;top:0;bottom:0;left:{{c.hi}};width:2px;background:#fff;box-shadow:0 0 0 .5px rgba(0,0,0,.6);transform:translateX(-1px)"></span>
+              <span style="position:absolute;top:50%;left:{{c.lo}};width:10px;height:18px;border-radius:3px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.5);transform:translate(-50%,-50%)"></span>
+              <span style="position:absolute;top:50%;left:{{c.hi}};width:10px;height:18px;border-radius:3px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.5);transform:translate(-50%,-50%)"></span>
+            </div>
+            <div class="row" style="gap:6px;color:{{fgSec}};font-size:11px">
+              <label for="{{c.id}}-min">{{t.min}}</label><input id="{{c.id}}-min" type="number" value="{{c.min}}" min="0" max="255" style="width:46px;height:22px;box-sizing:border-box;border-radius:5px;border:1px solid {{ctl}};background:{{bgInset}};color:{{fg}};font:11px ui-monospace,'SF Mono',Menlo,monospace;padding:0 6px;text-align:right">
+              <label for="{{c.id}}-max" style="margin-left:auto">{{t.max}}</label><input id="{{c.id}}-max" type="number" value="{{c.max}}" min="0" max="255" style="width:46px;height:22px;box-sizing:border-box;border-radius:5px;border:1px solid {{ctl}};background:{{bgInset}};color:{{fg}};font:11px ui-monospace,'SF Mono',Menlo,monospace;padding:0 6px;text-align:right">
+            </div>
+            <div class="row" style="gap:8px;color:{{fgSec}}">
+              <label for="{{c.id}}-g" class="lbl">{{t.gamma}}</label>
+              <div class="track" style="background:{{bgInset}}" aria-hidden="true"><span style="position:absolute;left:50%;top:-4px;width:1px;height:12px;background:{{fgSec}}"></span><span class="thumb" style="left:{{c.gp}}"></span></div>
+              <input id="{{c.id}}-g" type="number" value="{{c.gamma}}" min="0.1" max="5" step="0.05" style="width:52px;height:22px;box-sizing:border-box;border-radius:5px;border:1px solid {{ctl}};background:{{bgInset}};color:{{fg}};font:11px ui-monospace,'SF Mono',Menlo,monospace;padding:0 6px;text-align:right">
+            </div>
+            <div class="row" style="gap:6px">
+              <button class="tb" style="height:24px;background:{{bgInset}};font-size:11px">{{t.auto}}</button>
+              <button class="tb" style="height:24px;font-size:11px;color:{{fgSec}}">{{t.reset}}</button>
+              <span style="margin-left:auto" class="kbd">⌘{{c.key}}</span>
+            </div>
+          </section>
+        </sc-for>
+        <div style="display:flex;flex-direction:column;gap:8px;padding:6px 4px 0">
+          <div class="row" style="gap:9px;font-size:12px"><input type="checkbox" id="comp" checked><label for="comp">{{t.composite}}</label></div>
+          <div class="row" style="gap:9px;font-size:12px"><input type="checkbox" id="sb" checked><label for="sb">{{t.scaleBar}}</label><span style="margin-left:auto;font-size:11px;color:{{fgSec}}">0.142 µm/px</span></div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Z bar -->
+  <div class="row" style="height:48px;flex:0 0 48px;background:{{bgBar}};border-top:1px solid {{line}};padding:0 16px;gap:12px">
+    <span style="font-size:12px;font-weight:600;width:52px">{{t.zSlice}}</span>
+    <button class="tb" aria-label="{{t.prev}}" style="min-width:26px;padding:0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg></button>
+    <div style="flex:1;position:relative;height:28px;display:flex;align-items:center" aria-hidden="true">
+      <div class="track" style="background:{{bgInset}};height:4px">
+        <span style="position:absolute;left:0;top:0;bottom:0;width:50%;background:{{accentText}};border-radius:2px"></span>
+        <span style="position:absolute;top:50%;left:0;width:1px;height:8px;background:{{fgSec}};transform:translateY(-50%)"></span><span style="position:absolute;top:50%;left:25%;width:1px;height:8px;background:{{fgSec}};transform:translateY(-50%)"></span><span style="position:absolute;top:50%;left:75%;width:1px;height:8px;background:{{fgSec}};transform:translateY(-50%)"></span><span style="position:absolute;top:50%;left:100%;width:1px;height:8px;background:{{fgSec}};transform:translateY(-50%)"></span>
+        <span class="thumb" style="left:50%;width:16px;height:16px"></span>
+      </div>
+    </div>
+    <button class="tb" aria-label="{{t.next}}" style="min-width:26px;padding:0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>
+    <label for="zi" style="position:absolute;left:-9999px">{{t.zSlice}}</label><input id="zi" type="number" value="3" min="1" max="5" style="width:40px;height:24px;box-sizing:border-box;border-radius:5px;border:1px solid {{ctl}};background:{{bgInset}};color:{{fg}};font:12px ui-monospace,'SF Mono',Menlo,monospace;padding:0 6px;text-align:right"><span style="font:12px ui-monospace,'SF Mono',Menlo,monospace;width:112px">/ 5 · <span style="color:{{fgSec}}">z =</span> 7.30 µm</span>
+    <span style="width:1px;height:20px;background:{{line}}"></span>
+    <span style="font-size:11px;color:{{fgSec}}">{{t.zInfo}}</span>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"accent":{"editor":"color","default":"#0a84ff","options":["#0a84ff","#5e5ce6","#30d158","#ff9f0a"]},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(p){ super(p); this.state = { picked: 0 }; }
+  renderVals() {
+    const accent = this.props.accent ?? '#0a84ff';
+    const L = {
+      en: { sidebar:'Sidebar', back:'Back', forward:'Forward', view:'View', slice:'Slice', mip:'Max projection', metadata:'Metadata (⌘I)', share:'Share', export:'Export', series:'Series', search:'Search', footer:'29 series · 192 MB', mcpOn:'MCP on', zoom:'Zoom', zoomOut:'Zoom out', zoomIn:'Zoom in', fit:'Fit', inspector:'Inspector', channels:'Channels', info:'Info', range:'Range', min:'Min', max:'Max', gamma:'Gamma', auto:'Auto', reset:'Reset', composite:'Merge channels (composite)', scaleBar:'Scale bar', zSlice:'Z slice', prev:'Previous slice (←)', next:'Next slice (→)', zInfo:'Step 3.65 µm · 1024 × 1024 · 8 bit', dimsZ:'1024 × 1024 · 5 slices · 3 channels', dims:'1024 × 1024 · 3 channels', blue:'Blue', green:'Green', red:'Red', color:'color' },
+      tr: { sidebar:'Kenar çubuğu', back:'Geri', forward:'İleri', view:'Görünüm', slice:'Kesit', mip:'Maks. projeksiyon', metadata:'Metadata (⌘I)', share:'Paylaş', export:'Dışa aktar', series:'Seriler', search:'Ara', footer:'29 seri · 192 MB', mcpOn:'MCP açık', zoom:'Yakınlaştırma', zoomOut:'Uzaklaştır', zoomIn:'Yakınlaştır', fit:'Sığdır', inspector:'Denetçi', channels:'Kanallar', info:'Bilgi', range:'Aralık', min:'Min', max:'Maks', gamma:'Gama', auto:'Otomatik', reset:'Sıfırla', composite:'Kanalları birleştir (composite)', scaleBar:'Ölçek çubuğu', zSlice:'Z kesiti', prev:'Önceki kesit (←)', next:'Sonraki kesit (→)', zInfo:'Adım 3.65 µm · 1024 × 1024 · 8 bit', dimsZ:'1024 × 1024 · 5 kesit · 3 kanal', dims:'1024 × 1024 · 3 kanal', blue:'Mavi', green:'Yeşil', red:'Kırmızı', color:'rengi' }
+    };
+    const t = L[this.props.lang ?? 'en'] ?? L.en;
+    const dark = (this.props.theme ?? 'dark') !== 'light';
+    const pal = dark
+      ? { bgWindow:'#1e1e20', bgBar:'#2b2b2d', bgSide:'#242426', bgInset:'#1a1a1c', bgRaised:'#303032', line:'#121214', fg:'#ededf0', fgSec:'#a1a1a6', ctl:'#7c7c80', ok:'#30d158', warn:'#ffb340', err:'#ff6961' }
+      : { bgWindow:'#ececee', bgBar:'#f6f6f7', bgSide:'#f0f0f2', bgInset:'#e2e2e5', bgRaised:'#ffffff', line:'#d6d6da', fg:'#1d1d1f', fgSec:'#5f5f66', ctl:'#85858b', ok:'#157032', warn:'#a35200', err:'#c4291c' };
+    const rgb = h => { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+    const hx = a => '#' + a.map(c => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, '0')).join('');
+    const lin = c => { c = c / 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+    const lum = h => { const v = rgb(h).map(lin); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+    const cr = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    const fit = (h, bg, target) => { if (!/^#[0-9a-f]{6}$/i.test(h)) return h; const goal = lum(bg) > 0.18 ? [0, 0, 0] : [255, 255, 255]; const a = rgb(h); let c = h; for (let k = 0.05; cr(c, bg) < target && k <= 1.001; k += 0.05) c = hx(a.map((v, i) => v + (goal[i] - v) * k)); return c; };
+    const accentFill = fit(accent, '#ffffff', 4.5);
+    const accentText = fit(accent, dark ? pal.bgRaised : pal.bgInset, 4.5);
+    const th = (a,b) => `radial-gradient(circle at 45% 50%,#4a7bff 0 6px,${a} 13px,#000 23px)`;
+    const mk = (names, startIdx, z, thumbsA) => names.map((n,k) => {
+      const i = startIdx + k; const sel = i === this.state.picked;
+      return { name:n, dims: z ? t.dimsZ : t.dims, z, thumb: th(thumbsA[k % thumbsA.length]),
+        bg: sel ? accentFill : 'transparent', fg: sel ? '#fff' : pal.fg, fgSec: sel ? '#fff' : pal.fgSec, current: sel ? 'true' : 'false',
+        pick: () => this.setState({ picked: i }) };
+    });
+    const groups = [
+      { name:'RFP GFP LC3', count:8, items: mk(['rfp gfp lc3','rfp gfp lc3 1','rfp gfp lc3 2','rfp gfp lc3 3'], 0, true, ['#1e9a3a','#ff4040','#1e9a3a']) },
+      { name:'LLC2 Ki67 MAP3', count:8, items: mk(['LLC2 ki67 map3','LLC2 ki67 map3 1','LLC2 ki67 map3 map'], 4, false, ['#ff4040','#1e9a3a']) },
+      { name:'A549 TIM23 PINK1', count:9, items: mk(['wt a549 tim23 pink1','ko a549 tim23 pink1'], 7, false, ['#1e9a3a','#ff4040']) }
+    ];
+    const hist = (peak, w, lo, hi) => Array.from({length:32}, (_,k) => {
+      const v = 4 + Math.round(34 * Math.exp(-Math.pow((k - peak) / w, 2)));
+      const inRange = k/31 >= lo && k/31 <= hi;
+      return { h: v + 'px', o: inRange ? '.85' : '.28' };
+    });
+    const ch = (id, name, laser, color, lut, min, max, gamma, key, peak, w) => {
+      const lo = min/255, hi = max/255;
+      return { id, name, laser, color, lut, colorLabel: name + ' ' + t.color, min, max, gamma: gamma.toFixed(2), key, on:true,
+        lo: (lo*100).toFixed(1)+'%', hi: (hi*100).toFixed(1)+'%', hiR: ((1-hi)*100).toFixed(1)+'%',
+        gp: (Math.log(gamma/0.1)/Math.log(50)*100).toFixed(1)+'%', bars: hist(peak, w, lo, hi) };
+    };
+    const channels = [
+      ch('ch1','Ch1 DAPI','405 nm','#4a7bff',t.blue,8,210,1.0,'1',6,5),
+      ch('ch2','Ch2 GFP','488 nm','#34d058',t.green,0,255,1.2,'2',4,6),
+      ch('ch3','Ch3 RFP','561 nm','#ff5a5a',t.red,20,180,1.0,'3',9,4)
+    ];
+    return Object.assign({ accent, accentFill, accentText, groups, channels, t }, pal);
+  }
+}
+</script>
+</body>
+</html>
