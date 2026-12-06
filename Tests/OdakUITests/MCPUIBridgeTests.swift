@@ -132,9 +132,10 @@ final class MCPUIBridgeTests: XCTestCase {
         func names(_ folder: URL) throws -> [String] {
             try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { !$0.hasPrefix(".") }.sorted()
         }
-        XCTAssertEqual(try names(mcp), try names(ui))
-        XCTAssertEqual(try names(mcp).count, 2)
-        XCTAssertTrue(try names(mcp)[0].hasPrefix("A z4 "), "\(try names(mcp))")
+        let written = try names(mcp)
+        XCTAssertEqual(written, try names(ui))
+        XCTAssertEqual(written.count, 2)
+        XCTAssertTrue(written.first?.hasPrefix("A z4 ") == true, "\(written)")
         XCTAssertEqual(store.menu.recent, [DestinationMenuModel.resolved(mcp.path), DestinationMenuModel.resolved(ui.path)])
     }
 }
