@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
 
 public enum LIFXMLParser {
     public static func series(from xml: String) throws -> [LIFSeries] {
@@ -59,6 +62,10 @@ private final class SeriesBuilder: NSObject, XMLParserDelegate {
             f.meta.microscopeModel = model
         }
 
+        if let sys = a["SystemTypeName"], !sys.isEmpty, f.meta.systemType == nil {
+            f.meta.systemType = sys
+        }
+
         switch elementName {
         case "Memory" where rel == 1:
             f.memoryName = a["MemoryBlockID"] ?? ""
@@ -87,7 +94,6 @@ private final class SeriesBuilder: NSObject, XMLParserDelegate {
             f.meta.numericalAperture = a["NumericalAperture"].flatMap(Double.init)
             f.meta.zoom = a["Zoom"].flatMap(Double.init)
             f.meta.pinholeAiry = (a["PinholeAiry"] ?? a["Pinhole"]).flatMap(Double.init)
-            f.meta.systemType = a["SystemTypeName"]
         case "Laser":
             if let n = a["LaserName"], !n.isEmpty, !f.meta.lasers.contains(n) {
                 f.meta.lasers.append(n)
