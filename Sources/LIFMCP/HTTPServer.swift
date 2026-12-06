@@ -1,0 +1,544 @@
+import Foundation
+#if canImport(Network)
+import Network
+#endif
+
+// MARK: - HTTP/1.1 messages (portable)
+
+/// A parsed HTTP/1.1 request. Header names are lower-cased; repeated headers are joined with ", ".
+struct HTTPRequest: Sendable {
+    var method: String
+    var target: String
+    var version: String
+    var headers: [String: String]
+    var body: Data
+
+    /// The target without its query string.
+    var path: String { target.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? target }
+
+    var keepAlive: Bool {
+        let tokens = (headers["connection"] ?? "").lowercased().split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        if version == "HTTP/1.0" { return tokens.contains("keep-alive") }
+        return !tokens.contains("close")
+    }
+}
+
+struct HTTPResponse: Sendable {
+    var status: Int
+    var headers: [String: String] = [:]
+    var body: Data = Data()
+
+    static func reason(_ status: Int) -> String {
+        switch status {
+        case 200: return "OK"
+        case 202: return "Accepted"
+        case 400: return "Bad Request"
+        case 403: return "Forbidden"
+        case 404: return "Not Found"
+        case 405: return "Method Not Allowed"
+        case 408: return "Request Timeout"
+        case 411: return "Length Required"
+        case 413: return "Content Too Large"
+        case 431: return "Request Header Fields Too Large"
+        case 500: return "Internal Server Error"
+        case 503: return "Service Unavailable"
+        case 505: return "HTTP Version Not Supported"
+        default: return "Status \(status)"
+        }
+    }
+
+    /// An error response whose body is a JSON-RPC error without an id.
+    static func error(_ status: Int, code: Int = JSONRPCErrorCode.serverError, _ message: String,
+                      headers: [String: String] = [:]) -> HTTPResponse {
+        var h = headers
+        h["Content-Type"] = "application/json"
+        return HTTPResponse(status: status, headers: h,
+                            body: JSONRPC.errorResponse(id: nil, code: code, message: message).serialized())
+    }
+
+    func serialized(keepAlive: Bool) -> Data {
+        var head = "HTTP/1.1 \(status) \(Self.reason(status))\r\n"
+        for (k, v) in headers.sorted(by: { $0.key < $1.key }) { head += "\(k): \(v)\r\n" }
+        head += "Content-Length: \(body.count)\r\n"
+        head += "Connection: \(keepAlive ? "keep-alive" : "close")\r\n\r\n"
+        var out = Data(head.utf8)
+        out.append(body)
+        return out
+    }
+}
+
+enum HTTPParseResult: Sendable {
+    case needMore
+    case request(HTTPRequest)
+    /// The connection must answer with this status and close.
+    case failure(status: Int, message: String)
+}
+
+/// Incremental HTTP/1.1 request parser: request line, headers, `Content-Length` body. No chunked bodies.
+struct HTTPRequestParser {
+    static let maxHeaderBytes = 64 * 1024
+
+    let maxBodyBytes: Int
+    private var buffer: [UInt8] = []
+    private var scanFrom = 0
+    private var pending: (head: HTTPRequest, bodyStart: Int, length: Int)?
+
+    init(maxBodyBytes: Int) { self.maxBodyBytes = maxBodyBytes }
+
+    var bufferedByteCount: Int { buffer.count }
+
+    mutating func append(_ data: Data) { buffer.append(contentsOf: data) }
+
+    mutating func next() -> HTTPParseResult {
+        if pending == nil {
+            switch parseHead() {
+            case .needMore: return .needMore
+            case .failure(let s, let m): return .failure(status: s, message: m)
+            case .request: break
+            }
+        }
+        guard let p = pending else { return .needMore }
+        guard buffer.count >= p.bodyStart + p.length else { return .needMore }
+        var request = p.head
+        request.body = Data(buffer[p.bodyStart..<(p.bodyStart + p.length)])
+        buffer.removeFirst(p.bodyStart + p.length)
+        pending = nil
+        scanFrom = 0
+        return .request(request)
+    }
+
+    private mutating func parseHead() -> HTTPParseResult {
+        // Find the blank line that ends the header section.
+        var end: Int?
+        var i = max(0, scanFrom - 3)
+        while i + 3 < buffer.count {
+            if buffer[i] == 13, buffer[i + 1] == 10, buffer[i + 2] == 13, buffer[i + 3] == 10 { end = i; break }
+            i += 1
+        }
+        guard let headerEnd = end else {
+            scanFrom = buffer.count
+            if buffer.count > Self.maxHeaderBytes { return .failure(status: 431, message: "Header section too large") }
+            return .needMore
+        }
+        if headerEnd > Self.maxHeaderBytes { return .failure(status: 431, message: "Header section too large") }
+
+        let head = String(decoding: buffer[0..<headerEnd], as: UTF8.self)
+        var lines = head.components(separatedBy: "\r\n")
+        let requestLine = lines.removeFirst()
+        let parts = requestLine.split(separator: " ", omittingEmptySubsequences: false)
+        guard parts.count == 3, !parts[0].isEmpty, !parts[1].isEmpty,
+              parts[0].allSatisfy({ $0.isASCII && $0.isUppercase }) else {
+            return .failure(status: 400, message: "Malformed request line")
+        }
+        let version = String(parts[2])
+        guard version == "HTTP/1.1" || version == "HTTP/1.0" else {
+            return .failure(status: 505, message: "HTTP version not supported")
+        }
+
+        var headers: [String: String] = [:]
+        for line in lines {
+            guard let first = line.first, first != " ", first != "\t", let colon = line.firstIndex(of: ":") else {
+                return .failure(status: 400, message: "Malformed header line")
+            }
+            let name = line[..<colon]
+            guard !name.isEmpty, !name.contains(" "), !name.contains("\t") else {
+                return .failure(status: 400, message: "Malformed header name")
+            }
+            let key = name.lowercased()
+            let value = line[line.index(after: colon)...].trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
+            if let existing = headers[key] {
+                if key == "content-length" || key == "host" {
+                    if existing != value { return .failure(status: 400, message: "Conflicting \(key) headers") }
+                    continue
+                }
+                headers[key] = existing + ", " + value
+            } else {
+                headers[key] = value
+            }
+        }
+
+        if headers["transfer-encoding"] != nil {
+            return .failure(status: 411, message: "Transfer-Encoding is not supported; send Content-Length")
+        }
+        var length = 0
+        if let cl = headers["content-length"] {
+            guard !cl.isEmpty, cl.count <= 18, cl.allSatisfy({ $0.isASCII && $0.isNumber }), let n = Int(cl) else {
+                return .failure(status: 400, message: "Invalid Content-Length")
+            }
+            length = n
+        }
+        if length > maxBodyBytes {
+            return .failure(status: 413, message: "Request body exceeds \(maxBodyBytes) bytes")
+        }
+        let request = HTTPRequest(method: String(parts[0]), target: String(parts[1]), version: version,
+                                  headers: headers, body: Data())
+        pending = (request, headerEnd + 4, length)
+        return .request(request)
+    }
+}
+
+// MARK: - Server
+
+extension NSLock {
+    /// `NSLocking.withLock` is not available in every Foundation this package builds against.
+    @inline(__always)
+    func synchronized<T>(_ body: () throws -> T) rethrows -> T {
+        lock()
+        defer { unlock() }
+        return try body()
+    }
+}
+
+public enum HTTPServerError: Error, Equatable, Sendable {
+    case alreadyRunning
+    case unsupportedPlatform
+}
+
+/// Loopback-only HTTP/1.1 front end for `MCPServer` (MCP Streamable HTTP, JSON responses, no SSE).
+///
+/// Routing: Host/Origin validation (403) → path `/mcp` (404) → method POST (405) → concurrency cap (503) →
+/// `MCPServer`. Bodies are capped (413). Each request runs in its own `Task`, cancelled if the client closes
+/// the connection before the response is written. The listener itself uses `Network.framework` and exists
+/// on Apple platforms only; parsing and routing are portable and testable through `respond(toRawRequest:)`.
+public final class HTTPServer: @unchecked Sendable {
+    public static let defaultMaxBodyBytes = 8 * 1024 * 1024
+    public static let endpointPath = "/mcp"
+
+    public let allowedHosts: Set<String>
+    public let maxConcurrentRequests: Int
+    public let maxBodyBytes: Int
+    /// Time allowed for a complete request to arrive (also closes idle keep-alive connections).
+    public let readTimeout: TimeInterval
+    /// Further connections are closed immediately.
+    public let maxConnections: Int
+
+    let mcp: MCPServer
+    private let requestedPort: UInt16
+    private let lock = NSLock()
+    private var _boundPort: UInt16 = 0
+    private var _isRunning = false
+    private var inFlight = 0
+
+    #if canImport(Network)
+    let queue = DispatchQueue(label: "app.odak.mcp.http")
+    private var listener: NWListener?
+    private var connections: [ObjectIdentifier: HTTPConnection] = [:]
+    #endif
+
+    /// - Parameter port: port to bind on 127.0.0.1; 0 picks a free one (see `boundPort`).
+    public init(port: UInt16 = 0, allowedHosts: Set<String> = ["127.0.0.1", "localhost"], server: MCPServer,
+                maxConcurrentRequests: Int = 8, maxBodyBytes: Int = HTTPServer.defaultMaxBodyBytes,
+                readTimeout: TimeInterval = 30, maxConnections: Int = 64) {
+        self.requestedPort = port
+        self.allowedHosts = Set(allowedHosts.map { $0.lowercased() })
+        self.mcp = server
+        self.maxConcurrentRequests = maxConcurrentRequests
+        self.maxBodyBytes = maxBodyBytes
+        self.readTimeout = readTimeout
+        self.maxConnections = maxConnections
+    }
+
+    public var isRunning: Bool { lock.synchronized { _isRunning } }
+    /// The port actually bound while running; 0 when stopped.
+    public var boundPort: UInt16 { lock.synchronized { _boundPort } }
+
+    /// The port Host/Origin headers must name: the bound port, else the requested one (0 = any).
+    var expectedPort: UInt16 { lock.synchronized { _boundPort != 0 ? _boundPort : requestedPort } }
+
+    /// Parses one complete raw HTTP request, routes it and returns the raw response (always `Connection: close`).
+    public func respond(toRawRequest raw: Data) async -> Data {
+        var parser = HTTPRequestParser(maxBodyBytes: maxBodyBytes)
+        parser.append(raw)
+        switch parser.next() {
+        case .request(let r):
+            return await route(r).serialized(keepAlive: false)
+        case .failure(let status, let message):
+            return HTTPResponse.error(status, message).serialized(keepAlive: false)
+        case .needMore:
+            return HTTPResponse.error(400, "Incomplete request").serialized(keepAlive: false)
+        }
+    }
+
+    // MARK: Routing
+
+    func route(_ r: HTTPRequest) async -> HTTPResponse {
+        if let reason = rejectionReason(r) { return .error(403, reason) }
+        guard r.path == Self.endpointPath else { return .error(404, "Not found; the MCP endpoint is \(Self.endpointPath)") }
+        guard r.method == "POST" else {
+            return .error(405, "Method not allowed; this server answers POST only (no SSE stream)", headers: ["Allow": "POST"])
+        }
+        guard acquireSlot() else {
+            return .error(503, "Server busy", headers: ["Retry-After": "1"])
+        }
+        let answer = await mcp.handle(body: r.body, headers: r.headers)
+        releaseSlot()
+        return HTTPResponse(status: answer.status, headers: answer.headers, body: answer.body ?? Data())
+    }
+
+    private func acquireSlot() -> Bool {
+        lock.synchronized {
+            guard inFlight < maxConcurrentRequests else { return false }
+            inFlight += 1
+            return true
+        }
+    }
+
+    private func releaseSlot() { lock.synchronized { inFlight -= 1 } }
+
+    /// DNS-rebinding and cross-site protection: `Host` must name an allowed host (and our port, if it names
+    /// one); `Origin`, when present, must be `http://<allowed host>:<our port>`.
+    func rejectionReason(_ r: HTTPRequest) -> String? {
+        let port = expectedPort
+        guard let hostHeader = r.headers["host"], let host = Self.splitHostPort(hostHeader) else {
+            return "Forbidden: missing or invalid Host header"
+        }
+        guard allowedHosts.contains(host.host.lowercased()) else { return "Forbidden: Host not allowed" }
+        if let p = host.port, port != 0, p != port { return "Forbidden: Host port mismatch" }
+
+        if let origin = r.headers["origin"] {
+            let lower = origin.lowercased()
+            guard lower.hasPrefix("http://"),
+                  let o = Self.splitHostPort(String(lower.dropFirst("http://".count))),
+                  allowedHosts.contains(o.host) else {
+                return "Forbidden: Origin not allowed"
+            }
+            if port != 0, o.port != port { return "Forbidden: Origin not allowed" }
+        }
+        return nil
+    }
+
+    /// Splits `host[:port]` or `[v6]:port`; `nil` if malformed.
+    static func splitHostPort(_ s: String) -> (host: String, port: UInt16?)? {
+        guard !s.isEmpty, !s.contains("/"), !s.contains(" ") else { return nil }
+        if s.hasPrefix("[") {
+            guard let close = s.firstIndex(of: "]") else { return nil }
+            let host = String(s[s.index(after: s.startIndex)..<close])
+            let rest = s[s.index(after: close)...]
+            if rest.isEmpty { return (host, nil) }
+            guard rest.hasPrefix(":"), let p = UInt16(rest.dropFirst()) else { return nil }
+            return (host, p)
+        }
+        guard let colon = s.lastIndex(of: ":") else { return (s, nil) }
+        guard let p = UInt16(s[s.index(after: colon)...]) else { return nil }
+        let host = String(s[..<colon])
+        return host.isEmpty ? nil : (host, p)
+    }
+
+    // MARK: Listener
+
+    #if canImport(Network)
+    /// Binds 127.0.0.1 and returns once the listener is ready (`boundPort` is then set).
+    /// Throws if the port is busy or the server already runs.
+    public func start() async throws {
+        let params = NWParameters.tcp
+        params.acceptLocalOnly = true
+        params.requiredInterfaceType = .loopback
+        if let ip = params.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options { ip.version = .v4 }
+        let port = NWEndpoint.Port(rawValue: requestedPort) ?? .any
+        params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: port)
+
+        let listener = try NWListener(using: params)
+        try lock.synchronized {
+            guard self.listener == nil else { throw HTTPServerError.alreadyRunning }
+            self.listener = listener
+        }
+
+        let once = OnceFlag()
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            listener.stateUpdateHandler = { [weak self] state in
+                switch state {
+                case .ready:
+                    self?.listenerReady()
+                    if once.fire() { cont.resume() }
+                case .failed(let error), .waiting(let error):
+                    self?.listenerEnded()
+                    if once.fire() { cont.resume(throwing: error) }
+                case .cancelled:
+                    self?.listenerEnded()
+                    if once.fire() { cont.resume(throwing: CancellationError()) }
+                default:
+                    break
+                }
+            }
+            listener.newConnectionHandler = { [weak self] connection in
+                guard let self else { connection.cancel(); return }
+                self.accept(connection)
+            }
+            listener.start(queue: queue)
+        }
+    }
+
+    /// Stops listening and closes every connection (in-flight requests are cancelled).
+    public func stop() {
+        let (l, open): (NWListener?, [HTTPConnection]) = lock.synchronized {
+            let l = listener
+            listener = nil
+            _isRunning = false
+            _boundPort = 0
+            let open = Array(connections.values)
+            connections = [:]
+            return (l, open)
+        }
+        l?.stateUpdateHandler = nil
+        l?.newConnectionHandler = nil
+        l?.cancel()
+        queue.async { for c in open { c.close() } }
+    }
+
+    private func listenerReady() {
+        lock.synchronized {
+            guard let listener else { return }
+            _boundPort = listener.port?.rawValue ?? 0
+            _isRunning = true
+        }
+    }
+
+    private func listenerEnded() {
+        let l: NWListener? = lock.synchronized {
+            let l = listener
+            listener = nil
+            _isRunning = false
+            _boundPort = 0
+            return l
+        }
+        l?.cancel()
+    }
+
+    private func accept(_ nw: NWConnection) {
+        let c = HTTPConnection(connection: nw, server: self, queue: queue)
+        let admitted: Bool = lock.synchronized {
+            guard _isRunning, connections.count < maxConnections else { return false }
+            connections[ObjectIdentifier(c)] = c
+            return true
+        }
+        guard admitted else { nw.cancel(); return }
+        c.start()
+    }
+
+    func connectionClosed(_ c: HTTPConnection) {
+        _ = lock.synchronized { connections.removeValue(forKey: ObjectIdentifier(c)) }
+    }
+    #else
+    /// Not available on this platform: the listener needs `Network.framework`.
+    public func start() async throws { throw HTTPServerError.unsupportedPlatform }
+    public func stop() {}
+    #endif
+}
+
+#if canImport(Network)
+/// Fires once across threads.
+private final class OnceFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var fired = false
+    func fire() -> Bool { lock.synchronized { if fired { return false }; fired = true; return true } }
+}
+
+/// One TCP connection. All mutable state is confined to `queue` (Network callbacks are delivered there and
+/// request tasks hop back to it).
+final class HTTPConnection: @unchecked Sendable {
+    private let connection: NWConnection
+    private weak var server: HTTPServer?
+    private let queue: DispatchQueue
+    private let readTimeout: TimeInterval
+    private var parser: HTTPRequestParser
+    private var inFlight: Task<Void, Never>?
+    private var writing = false
+    private var timeout: DispatchWorkItem?
+    private var closed = false
+
+    init(connection: NWConnection, server: HTTPServer, queue: DispatchQueue) {
+        self.connection = connection
+        self.server = server
+        self.queue = queue
+        self.readTimeout = server.readTimeout
+        self.parser = HTTPRequestParser(maxBodyBytes: server.maxBodyBytes)
+    }
+
+    func start() {
+        connection.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .failed, .cancelled: self?.close()
+            default: break
+            }
+        }
+        connection.start(queue: queue)
+        armTimeout()
+        receive()
+    }
+
+    private func receive() {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, isComplete, error in
+            guard let self, !self.closed else { return }
+            if let data, !data.isEmpty {
+                self.parser.append(data)
+                // Pipelined bytes beyond one maximal request while busy: refuse to buffer more.
+                if self.parser.bufferedByteCount > self.parser.maxBodyBytes + HTTPRequestParser.maxHeaderBytes {
+                    self.close()
+                    return
+                }
+                self.processBuffer()
+            }
+            // EOF or error: the client is gone; cancel whatever it was waiting for.
+            if isComplete || error != nil { self.close(); return }
+            if !self.closed { self.receive() }
+        }
+    }
+
+    private func processBuffer() {
+        guard !closed, inFlight == nil, !writing else { return }
+        switch parser.next() {
+        case .needMore:
+            return
+        case .failure(let status, let message):
+            timeout?.cancel()
+            write(HTTPResponse.error(status, message), keepAlive: false)
+        case .request(let request):
+            timeout?.cancel()
+            guard let server else { close(); return }
+            let keepAlive = request.keepAlive
+            inFlight = Task {
+                let response = await server.route(request)
+                self.queue.async { self.finish(response, keepAlive: keepAlive) }
+            }
+        }
+    }
+
+    private func finish(_ response: HTTPResponse, keepAlive: Bool) {
+        inFlight = nil
+        guard !closed else { return }
+        write(response, keepAlive: keepAlive)
+    }
+
+    private func write(_ response: HTTPResponse, keepAlive: Bool) {
+        writing = true
+        connection.send(content: response.serialized(keepAlive: keepAlive), completion: .contentProcessed { [weak self] error in
+            guard let self else { return }
+            self.writing = false
+            if error != nil || !keepAlive { self.close(); return }
+            self.armTimeout()
+            self.processBuffer()
+        })
+    }
+
+    private func armTimeout() {
+        guard !closed else { return }
+        timeout?.cancel()
+        let item = DispatchWorkItem { [weak self] in self?.close() }
+        timeout = item
+        queue.asyncAfter(deadline: .now() + readTimeout, execute: item)
+    }
+
+    /// Idempotent; must run on `queue`.
+    func close() {
+        guard !closed else { return }
+        closed = true
+        timeout?.cancel()
+        timeout = nil
+        inFlight?.cancel()
+        inFlight = nil
+        connection.stateUpdateHandler = nil
+        connection.cancel()
+        server?.connectionClosed(self)
+    }
+}
+#endif
