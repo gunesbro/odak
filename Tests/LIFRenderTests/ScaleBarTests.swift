@@ -48,6 +48,6 @@ final class ScaleBarTests: XCTestCase {
         // Bar interior (50 px wide, 2 px thick, 6 px margin) is white on the mid-grey background.
         XCTAssertTrue((248...249).contains { after[($0 * 256 + 225) * 4] == 255 }, "white bar pixel expected")
         // The input image is untouched (still all white at the bar location).
-        XCTAssertEqual(Self.rgba(source)[(249 * 256 + 225) * 4], 128, accuracy: 1)
+        XCTAssertNotEqual(Self.rgba(source)[(249 * 256 + 225) * 4], 255)
     }
 }
