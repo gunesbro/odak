@@ -55,7 +55,7 @@ final class CompositeRendererTests: XCTestCase {
     // MARK: - Tests
 
     func testSingleChannelFullScaleIsPureColor() throws {
-        let tex = renderer.upload(uniform(255))
+        let tex = try renderer.upload(uniform(255))
         XCTAssertEqual(tex.pixelFormat, .r8Unorm)
         let image = try renderer.render(textures: [tex], settings: [ChannelSettings(lut: .red, max: 255)],
                                     bitDepth: 8, width: 2, height: 2)
@@ -67,7 +67,7 @@ final class CompositeRendererTests: XCTestCase {
     }
 
     func testMinMaxStretch() throws {
-        let tex = renderer.upload(plane8([128, 255, 128, 255]))
+        let tex = try renderer.upload(plane8([128, 255, 128, 255]))
         let image = try renderer.render(textures: [tex], settings: [ChannelSettings(lut: .grey, max: 255, min: 128)],
                                     bitDepth: 8, width: 2, height: 2)
         let px = pixels(image)
@@ -75,8 +75,8 @@ final class CompositeRendererTests: XCTestCase {
     }
 
     func testHiddenChannelContributesNothing() throws {
-        let red = renderer.upload(uniform(255))
-        let green = renderer.upload(uniform(255))
+        let red = try renderer.upload(uniform(255))
+        let green = try renderer.upload(uniform(255))
         let image = try renderer.render(textures: [red, green],
                                     settings: [ChannelSettings(lut: .red, max: 255, visible: false),
                                                ChannelSettings(lut: .green, max: 255)],
@@ -87,8 +87,8 @@ final class CompositeRendererTests: XCTestCase {
     }
 
     func testAdditiveClamp() throws {
-        let red = renderer.upload(uniform(255))
-        let yellow = renderer.upload(uniform(255))
+        let red = try renderer.upload(uniform(255))
+        let yellow = try renderer.upload(uniform(255))
         let image = try renderer.render(textures: [red, yellow],
                                     settings: [ChannelSettings(lut: .red, max: 255),
                                                ChannelSettings(lut: .yellow, max: 255)],
@@ -99,7 +99,7 @@ final class CompositeRendererTests: XCTestCase {
     }
 
     func testGamma() throws {
-        let tex = renderer.upload(uniform(64))
+        let tex = try renderer.upload(uniform(64))
         let image = try renderer.render(textures: [tex], settings: [ChannelSettings(lut: .grey, max: 255, gamma: 2)],
                                     bitDepth: 8, width: 2, height: 2)
         let px = pixels(image)
@@ -114,7 +114,7 @@ final class CompositeRendererTests: XCTestCase {
 
     func testSampleAtMinIsExactlyZeroAtHighGamma() throws {
         // 128 / 255 * 255 is not exactly 128 in float; without rounding the tiny residue is amplified by gamma.
-        let tex = renderer.upload(uniform(128))
+        let tex = try renderer.upload(uniform(128))
         let image = try renderer.render(textures: [tex],
                                     settings: [ChannelSettings(lut: .grey, max: 255, min: 128, gamma: 4)],
                                     bitDepth: 8, width: 2, height: 2)
@@ -122,7 +122,7 @@ final class CompositeRendererTests: XCTestCase {
     }
 
     func testSixteenBitUsesBitDepthMax() throws {
-        let tex = renderer.upload(plane16([4095, 4095, 4095, 4095], bitDepth: 12))
+        let tex = try renderer.upload(plane16([4095, 4095, 4095, 4095], bitDepth: 12))
         XCTAssertEqual(tex.pixelFormat, .r16Unorm)
         let image = try renderer.render(textures: [tex], settings: [ChannelSettings(lut: .grey, max: 4095)],
                                     bitDepth: 12, width: 2, height: 2)
@@ -132,7 +132,7 @@ final class CompositeRendererTests: XCTestCase {
     }
 
     func testScale2DoublesSize() throws {
-        let tex = renderer.upload(plane8([255, 0, 0, 255]))
+        let tex = try renderer.upload(plane8([255, 0, 0, 255]))
         let image = try renderer.render(textures: [tex], settings: [ChannelSettings(lut: .green, max: 255)],
                                     bitDepth: 8, width: 2, height: 2, scale: 2)
         XCTAssertEqual(image.width, 4)
@@ -149,7 +149,7 @@ final class CompositeRendererTests: XCTestCase {
     }
 
     func testEncodeFailureThrowsInsteadOfReturningGarbage() throws {
-        let tex = renderer.upload(uniform(255))
+        let tex = try renderer.upload(uniform(255))
         renderer.commandBufferProvider = { nil }   // simulate a nil command buffer
         defer { renderer.commandBufferProvider = nil }
         XCTAssertThrowsError(try renderer.render(textures: [tex], settings: [ChannelSettings(lut: .red, max: 255)],
@@ -163,6 +163,17 @@ final class CompositeRendererTests: XCTestCase {
         }()
         XCTAssertThrowsError(try renderer.composite(textures: [tex], settings: [ChannelSettings(lut: .red, max: 255)],
                                                     bitDepth: 8, into: target))
+    }
+
+    func testUploadRejectsShortBuffer() throws {
+        let short = LIFPlane(width: 4, height: 4, bytesPerSample: 1, bitDepth: 8, rowBytes: 4,
+                             data: Data(repeating: 1, count: 15))
+        XCTAssertThrowsError(try renderer.upload(short)) {
+            guard case LIFRenderError.invalidPlane = $0 else { return XCTFail("unexpected error \($0)") }
+        }
+        let exact = LIFPlane(width: 4, height: 4, bytesPerSample: 1, bitDepth: 8, rowBytes: 4,
+                             data: Data(repeating: 1, count: 16))
+        XCTAssertNoThrow(try renderer.upload(exact))
     }
 
     func testUniformLayoutsMatchShader() throws {

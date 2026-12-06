@@ -12,6 +12,8 @@ public enum LIFRenderError: Error {
     case encodeFailed
     /// A plane's size or sample format is inconsistent (corrupt or unsupported file data).
     case invalidPlane(String)
+    /// An image file could not be created or finalised.
+    case exportFailed(String)
 }
 
 /// Per-channel uniforms passed to `composite_channels`.
@@ -141,13 +143,18 @@ public final class CompositeRenderer {
 
     /// Uploads a plane as an `.r8Unorm` (8-bit samples) or `.r16Unorm` (16-bit samples) texture.
     /// Raw sample values are uploaded unchanged; the shader rescales them to sample units.
-    public func upload(_ plane: LIFPlane) -> MTLTexture {
-        precondition(plane.width > 0 && plane.height > 0, "LIFPlane has no pixels")
-        precondition(plane.bytesPerSample == 1 || plane.bytesPerSample == 2,
-                     "Unsupported bytesPerSample \(plane.bytesPerSample)")
-        precondition(plane.rowBytes >= plane.width * plane.bytesPerSample, "rowBytes shorter than a row")
-        precondition(plane.data.count >= plane.rowBytes * (plane.height - 1) + plane.width * plane.bytesPerSample,
-                     "LIFPlane data shorter than its dimensions")
+    /// Throws `LIFRenderError.invalidPlane` for an empty, unsupported or too-short plane.
+    public func upload(_ plane: LIFPlane) throws -> MTLTexture {
+        guard plane.width > 0, plane.height > 0 else { throw LIFRenderError.invalidPlane("plane has no pixels") }
+        guard plane.bytesPerSample == 1 || plane.bytesPerSample == 2 else {
+            throw LIFRenderError.invalidPlane("unsupported bytesPerSample \(plane.bytesPerSample)")
+        }
+        guard plane.rowBytes >= plane.width * plane.bytesPerSample else {
+            throw LIFRenderError.invalidPlane("rowBytes shorter than a row")
+        }
+        guard plane.data.count >= (plane.height - 1) * plane.rowBytes + plane.width * plane.bytesPerSample else {
+            throw LIFRenderError.invalidPlane("plane data shorter than its dimensions")
+        }
 
         let format: MTLPixelFormat = plane.bytesPerSample == 2 ? .r16Unorm : .r8Unorm
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: plane.width,
@@ -155,7 +162,7 @@ public final class CompositeRenderer {
         desc.usage = .shaderRead
         desc.resourceOptions = cpuStorage
         guard let texture = device.makeTexture(descriptor: desc) else {
-            preconditionFailure("Metal could not allocate a \(plane.width)x\(plane.height) texture")
+            throw LIFRenderError.textureFailed
         }
         // `withUnsafeBytes` starts at the slice's first byte (the plane's start), no copy.
         plane.data.withUnsafeBytes { raw in
@@ -197,7 +204,8 @@ public final class CompositeRenderer {
         }
 
         let commandBuffer = try encode(textures: textures, settings: settings, bitDepth: bitDepth, into: target)
-        if target.storageMode == .managed, let blit = commandBuffer.makeBlitCommandEncoder() {
+        if target.storageMode == .managed {
+            guard let blit = commandBuffer.makeBlitCommandEncoder() else { throw LIFRenderError.encodeFailed }
             blit.synchronize(resource: target)
             blit.endEncoding()
         }

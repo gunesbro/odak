@@ -154,7 +154,8 @@ public final class ProjectionCache {
             encoder.endEncoding()
 
             start += count
-            if start >= depth, output.storageMode == .managed, let blit = commandBuffer.makeBlitCommandEncoder() {
+            if start >= depth, output.storageMode == .managed {
+                guard let blit = commandBuffer.makeBlitCommandEncoder() else { throw LIFRenderError.encodeFailed }
                 blit.synchronize(resource: output)   // lets the CPU (tests) read the managed texture
                 blit.endEncoding()
             }
