@@ -50,11 +50,37 @@ kernel void composite_channels(array<texture2d<float, access::read>, kMaxChannel
         if (ch.visible == 0) {
             continue;
         }
-        const float s = sources[i].read(src).r * ch.sampleScale;
+        // rint: normalised read * scale is only approximately integral; round so a sample exactly at
+        // `min` yields exactly 0 (not a tiny positive that gamma < 1 would amplify).
+        const float s = rint(sources[i].read(src).r * ch.sampleScale);
         const float minV = ch.colorMin.w;
         float v = clamp((s - minV) / (ch.maxV - minV), 0.0, 1.0);
         v = powr(v, ch.invGamma);
         rgb += v * ch.colorMin.xyz;
     }
     target.write(float4(clamp(rgb, 0.0, 1.0), 1.0), gid);
+}
+
+// Layout MUST stay identical to `MaxProjectParams` in ProjectionCache.swift (2 x 4 bytes).
+struct MaxProjectParams {
+    uint sliceCount;   // slices in `slices` (<= 64)
+    uint hasPrevious;  // 1: also fold `previous` into the max (chunked projection)
+};
+
+// out = max(slices[0...sliceCount-1] [, previous]). Reads are normalised and the output has the
+// same unorm format as the inputs, so the max round-trips exactly.
+kernel void maxProject(texture2d_array<float, access::read> slices [[texture(0)]],
+                       texture2d<float, access::read> previous [[texture(1)]],
+                       texture2d<float, access::write> output [[texture(2)]],
+                       constant MaxProjectParams &params [[buffer(0)]],
+                       uint2 gid [[thread_position_in_grid]])
+{
+    if (gid.x >= output.get_width() || gid.y >= output.get_height()) {
+        return;
+    }
+    float m = params.hasPrevious != 0 ? previous.read(gid).r : 0.0;
+    for (uint i = 0; i < params.sliceCount; ++i) {
+        m = max(m, slices.read(gid, i).r);
+    }
+    output.write(float4(m, 0.0, 0.0, 1.0), gid);
 }

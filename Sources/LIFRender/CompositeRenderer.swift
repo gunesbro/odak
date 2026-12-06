@@ -41,13 +41,17 @@ public final class CompositeRenderer {
     public static let maxChannels = 8
 
     public let device: MTLDevice
-    private let queue: MTLCommandQueue
+    // Internal (not private) so `ProjectionCache` in this module can share the queue and storage mode.
+    let queue: MTLCommandQueue
     private let pipeline: MTLComputePipelineState
+    private let library: MTLLibrary
+    private let maxProjectLock = NSLock()
+    private var maxProjectPipelineCache: MTLComputePipelineState?
     /// Bound to unused slots of the shader's texture array.
-    private let placeholder: MTLTexture
+    let placeholder: MTLTexture
     /// `.shared` on unified-memory GPUs, `.managed` otherwise (shared textures are not
     /// available on discrete macOS GPUs).
-    private let cpuStorage: MTLResourceOptions
+    let cpuStorage: MTLResourceOptions
 
     public init(device: MTLDevice = MTLCreateSystemDefaultDevice()!) throws {
         self.device = device
@@ -56,6 +60,7 @@ public final class CompositeRenderer {
         self.cpuStorage = device.hasUnifiedMemory ? .storageModeShared : .storageModeManaged
 
         let library = try Self.makeLibrary(device: device)
+        self.library = library
         guard let function = library.makeFunction(name: "composite_channels") else {
             throw LIFRenderError.pipelineFailed("composite_channels not found in shader library")
         }
@@ -89,6 +94,23 @@ public final class CompositeRenderer {
             return try device.makeLibrary(source: source, options: nil)
         } catch {
             throw LIFRenderError.pipelineFailed("Shaders.metal failed to compile: \(error)")
+        }
+    }
+
+    /// The `maxProject` compute pipeline, built on first use and then cached.
+    func maxProjectPipeline() throws -> MTLComputePipelineState {
+        maxProjectLock.lock()
+        defer { maxProjectLock.unlock() }
+        if let cached = maxProjectPipelineCache { return cached }
+        guard let function = library.makeFunction(name: "maxProject") else {
+            throw LIFRenderError.pipelineFailed("maxProject not found in shader library")
+        }
+        do {
+            let state = try device.makeComputePipelineState(function: function)
+            maxProjectPipelineCache = state
+            return state
+        } catch {
+            throw LIFRenderError.pipelineFailed(String(describing: error))
         }
     }
 
@@ -129,9 +151,7 @@ public final class CompositeRenderer {
     /// in `settings` are already in raw sample units, so it only serves as a sanity check.
     /// Blocks until the GPU has finished.
     public func composite(textures: [MTLTexture], settings: [ChannelSettings], bitDepth: Int, into target: MTLTexture) {
-        guard let commandBuffer = encode(textures: textures, settings: settings, bitDepth: bitDepth, into: target) else {
-            return
-        }
+        let commandBuffer = encode(textures: textures, settings: settings, bitDepth: bitDepth, into: target)
         commandBuffer.commit()
         commandBuffer.waitUntilCompleted()
     }
@@ -152,14 +172,13 @@ public final class CompositeRenderer {
             preconditionFailure("Metal could not allocate a \(outW)x\(outH) render target")
         }
 
-        if let commandBuffer = encode(textures: textures, settings: settings, bitDepth: bitDepth, into: target) {
-            if target.storageMode == .managed, let blit = commandBuffer.makeBlitCommandEncoder() {
-                blit.synchronize(resource: target)
-                blit.endEncoding()
-            }
-            commandBuffer.commit()
-            commandBuffer.waitUntilCompleted()
+        let commandBuffer = encode(textures: textures, settings: settings, bitDepth: bitDepth, into: target)
+        if target.storageMode == .managed, let blit = commandBuffer.makeBlitCommandEncoder() {
+            blit.synchronize(resource: target)
+            blit.endEncoding()
         }
+        commandBuffer.commit()
+        commandBuffer.waitUntilCompleted()
 
         let bytesPerRow = outW * 4
         var bytes = Data(count: bytesPerRow * outH)
@@ -176,11 +195,20 @@ public final class CompositeRenderer {
     }
 
     /// Encodes the compositing pass; returns the (uncommitted) command buffer.
+    /// Non-failable by construction: the only way command-buffer/encoder creation can fail on a
+    /// healthy queue is a Metal resource/programming error, which is reported with `fatalError`
+    /// instead of silently returning an unrendered (garbage) image.
     private func encode(textures: [MTLTexture], settings: [ChannelSettings], bitDepth: Int,
-                        into target: MTLTexture) -> MTLCommandBuffer? {
+                        into target: MTLTexture) -> MTLCommandBuffer {
         precondition(textures.count == settings.count, "one ChannelSettings per texture is required")
         precondition(target.pixelFormat == .rgba8Unorm, "target must be .rgba8Unorm")
         assert((1...16).contains(bitDepth), "unsupported bitDepth \(bitDepth)")
+        // The kernel indexes every source with the first texture's dimensions; differing sizes would read
+        // out of bounds. Pixel formats may differ (the shader scales each texture by its own format).
+        if let first = textures.first {
+            precondition(textures.allSatisfy { $0.width == first.width && $0.height == first.height },
+                         "all source textures must share the first texture's width and height")
+        }
 
         let count = min(textures.count, Self.maxChannels)
         let srcW = textures.first?.width ?? 1
@@ -205,7 +233,9 @@ public final class CompositeRenderer {
         var params = CompositeParams(channelCount: UInt32(count), srcWidth: UInt32(srcW), srcHeight: UInt32(srcH))
 
         guard let commandBuffer = queue.makeCommandBuffer(),
-              let encoder = commandBuffer.makeComputeCommandEncoder() else { return nil }
+              let encoder = commandBuffer.makeComputeCommandEncoder() else {
+            fatalError("Metal could not create a command buffer / compute encoder for compositing")
+        }
         encoder.setComputePipelineState(pipeline)
         for i in 0..<Self.maxChannels {
             encoder.setTexture(i < count ? textures[i] : placeholder, index: i)

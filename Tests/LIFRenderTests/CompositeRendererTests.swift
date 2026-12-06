@@ -112,6 +112,15 @@ final class CompositeRendererTests: XCTestCase {
         }
     }
 
+    func testSampleAtMinIsExactlyZeroAtHighGamma() {
+        // 128 / 255 * 255 is not exactly 128 in float; without rounding the tiny residue is amplified by gamma.
+        let tex = renderer.upload(uniform(128))
+        let image = renderer.render(textures: [tex],
+                                    settings: [ChannelSettings(lut: .grey, max: 255, min: 128, gamma: 4)],
+                                    bitDepth: 8, width: 2, height: 2)
+        for p in pixels(image) { XCTAssertEqual(p[0], 0) }
+    }
+
     func testSixteenBitUsesBitDepthMax() {
         let tex = renderer.upload(plane16([4095, 4095, 4095, 4095], bitDepth: 12))
         XCTAssertEqual(tex.pixelFormat, .r16Unorm)
