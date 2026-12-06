@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import OdakCore
 
 /// What the canvas shows: the latest rendered image, the slow-render pill and a render failure.
 ///
@@ -9,7 +10,7 @@ import CoreGraphics
 @MainActor
 public final class CanvasModel: ObservableObject {
     /// Largest plane side the canvas shows in one piece (Metal's texture limit on Apple GPUs; no tiling yet).
-    public nonisolated static let maxPlaneSide = 16384
+    public nonisolated static let maxPlaneSide = RenderService.maxPlaneSide
 
     /// The latest delivered render of the current view; released when the window closes.
     @Published public internal(set) var image: CGImage?
@@ -18,7 +19,46 @@ public final class CanvasModel: ObservableObject {
     /// Why the current view could not be drawn, worded for people by the view.
     @Published public internal(set) var failure: UserFacingError?
 
+    /// The document revision `image` shows (`RenderResult.revision`); nil without an image.
+    public private(set) var imageRevision: UInt64?
+    /// `waitForFrame` callers, resumed when a frame of their revision (or newer) arrives, or on timeout.
+    private var frameWaiters: [UUID: (revision: UInt64, continuation: CheckedContinuation<Bool, Never>)] = [:]
+
     public init() {}
+
+    /// Shows a delivered render and wakes callers waiting for its revision.
+    func deliver(_ image: CGImage, revision: UInt64) {
+        self.image = image
+        imageRevision = revision
+        for (id, waiter) in frameWaiters where waiter.revision <= revision {
+            frameWaiters[id] = nil
+            waiter.continuation.resume(returning: true)
+        }
+    }
+
+    /// Clears the image (a plane too large to show).
+    func clearImage() {
+        if image != nil { image = nil }
+        imageRevision = nil
+    }
+
+    /// Waits until the canvas shows `revision` or newer; false after `timeout` (or when the canvas is reset).
+    func waitForFrame(revision: UInt64, timeout: Duration) async -> Bool {
+        if let shown = imageRevision, shown >= revision { return true }
+        let id = UUID()
+        let timer = Task { [weak self] in
+            try? await Task.sleep(for: timeout)
+            self?.resumeWaiter(id, false)
+        }
+        defer { timer.cancel() }
+        return await withCheckedContinuation { continuation in
+            frameWaiters[id] = (revision, continuation)
+        }
+    }
+
+    private func resumeWaiter(_ id: UUID, _ value: Bool) {
+        frameWaiters.removeValue(forKey: id)?.continuation.resume(returning: value)
+    }
 
     /// True when a plane of this size is too large to show (either side above `maxPlaneSide`).
     public nonisolated static func isTooLarge(width: Int, height: Int) -> Bool {
@@ -27,6 +67,8 @@ public final class CanvasModel: ObservableObject {
 
     func reset() {
         if image != nil { image = nil }
+        imageRevision = nil
+        for id in Array(frameWaiters.keys) { resumeWaiter(id, false) }
         if isRenderingSlowly { isRenderingSlowly = false }
         if failure != nil { failure = nil }
     }

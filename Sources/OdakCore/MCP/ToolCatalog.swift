@@ -95,7 +95,8 @@ public enum ToolCatalog {
     public static let selectSeries = ToolSpec(
         name: "select_series",
         description: "Show another series of the document. Z moves to the middle plane, projection resets to "
-            + "\"none\". Returns the new view state.",
+            + "\"none\". Selecting the series already shown changes nothing (Z and projection stay). Returns the "
+            + "view state.",
         inputSchema: object([
             "document": document,
             "series": integer("Series index, 0-based, as listed by list_series.", minimum: 0),
@@ -103,8 +104,9 @@ public enum ToolCatalog {
 
     public static let getState = ToolSpec(
         name: "get_state",
-        description: "Read the view state of a document: series, Z plane (0-based), depth, projection, zoom, pixel "
-            + "size, and per channel: visible, color, min, max, gamma and bit depth.",
+        description: "Read the view state of a document: series, Z plane (0-based), depth, projection, pixel size, "
+            + "zoom, and per channel: visible, color, min, max, gamma and bit depth. zoom is the window's scale "
+            + "(screen points per image pixel; 1 = actual size), or null when no window shows the document.",
         inputSchema: object(["document": document]))
 
     public static let setChannel = ToolSpec(

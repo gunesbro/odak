@@ -298,6 +298,15 @@ public final class OpenDocument: ObservableObject, Identifiable {
         return RenderResult(image: rendered.image, revision: revision)
     }
 
+    /// The full plane (or max projection) composited at a reduced size, longer side at most `maxPixels`
+    /// (MCP `get_snapshot` without a window). Throws `CancellationError` when the calling task is cancelled.
+    public func renderPreview(maxPixels: Int) async throws -> RenderResult {
+        let request = makeRequest()
+        let revision = self.revision
+        let rendered = try await renderService.renderPreview(request, maxPixels: maxPixels)
+        return RenderResult(image: rendered.image, revision: revision)
+    }
+
     /// Latest-wins render for the UI: cancels this document's previous in-flight `requestRender` and
     /// returns nil when this one is superseded (a newer request replaced it), cancelled or fails, or when
     /// a newer revision has already been delivered. Results are therefore delivered in increasing revision

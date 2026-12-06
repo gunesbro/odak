@@ -51,9 +51,35 @@ public final class AppUIBridge: ViewerUIBridge {
 
     // MARK: ViewerUIBridge
 
+    /// How long `viewportSnapshot` waits for the window to deliver a frame of the current revision.
+    static let frameWait: Duration = .seconds(2)
+
+    /// The viewport of the document's window, showing the document's current revision: when the canvas still
+    /// shows an older frame (an agent changed something a moment ago), waits up to `frameWait` for the next
+    /// delivered frame, then composes the viewport from a fresh `renderCurrent` instead. Nil when no window
+    /// shows the document, the canvas has no size yet, the plane is too large to show, or rendering fails.
     public func viewportSnapshot(document id: DocumentID, maxPixels: Int) async -> CGImage? {
+        await viewportFrame(document: id, maxPixels: maxPixels)?.image
+    }
+
+    /// `viewportSnapshot` with the revision the image shows.
+    func viewportFrame(document id: DocumentID, maxPixels: Int) async -> (image: CGImage, revision: UInt64)? {
         guard let model = windows[id]?.model, let doc = model.document, doc.id == id,
-              let image = model.canvas.image else { return nil }
+              model.viewport.viewSize.width > 0, model.viewport.viewSize.height > 0,
+              !CanvasModel.isTooLarge(width: doc.seriesInfo.width, height: doc.seriesInfo.height) else { return nil }
+        let revision = doc.revision
+        var image: CGImage?
+        var shown = revision
+        if await model.canvas.waitForFrame(revision: revision, timeout: Self.frameWait),
+           let current = model.canvas.image, let delivered = model.canvas.imageRevision {
+            image = current
+            shown = delivered
+        } else if let fresh = try? await doc.renderCurrent() {
+            image = fresh.image
+            shown = fresh.revision
+        }
+        // The window may have closed or changed document while waiting.
+        guard let image, model.document === doc else { return nil }
         let viewSize = model.viewport.viewSize
         guard viewSize.width > 0, viewSize.height > 0 else { return nil }
         let showScaleBar = defaults.object(forKey: Self.showScaleBarKey) as? Bool ?? true
@@ -61,7 +87,16 @@ public final class AppUIBridge: ViewerUIBridge {
                                      maxPixels: maxPixels,
                                      scaleBarPixelSize: showScaleBar ? doc.seriesInfo.pixelSizeMicrons.x : nil)
         // Drawing (and the scale bar) off the main actor.
-        return await Task.detached(priority: .userInitiated) { input.render() }.value?.image
+        guard let output = await Task.detached(priority: .userInitiated, operation: { input.render() }).value else {
+            return nil
+        }
+        return (output.image, shown)
+    }
+
+    /// The window's zoom (points per image pixel), or nil when no window shows the document.
+    public func viewportZoom(document id: DocumentID) -> Double? {
+        guard let model = windows[id]?.model, model.document?.id == id else { return nil }
+        return Double(model.viewport.transform.scale)
     }
 
     public func bringToFront(document id: DocumentID) {

@@ -11,6 +11,7 @@ import LIFRender
 @MainActor
 private final class FakeBridge: ViewerUIBridge {
     var viewport: CGImage?
+    var zoom: Double?
     var snapshotRequests: [(DocumentID, Int)] = []
     var opened: [DocumentID] = []
     var fronted: [DocumentID] = []
@@ -24,6 +25,7 @@ private final class FakeBridge: ViewerUIBridge {
         return viewport
     }
 
+    func viewportZoom(document: DocumentID) -> Double? { zoom }
     func bringToFront(document: DocumentID) { fronted.append(document) }
     func openWindow(for document: OpenDocument) { opened.append(document.id) }
 }
@@ -686,6 +688,125 @@ final class MCPBridgeTests: XCTestCase {
                        "The requested image isn't in this file.")
         XCTAssertEqual(ToolErrorText.sentence(for: LIFRenderError.pipelineFailed("x")),
                        "The graphics processor couldn't draw this image.")
+    }
+
+    // MARK: - Fix round 1
+
+    @MainActor
+    func testZoomComesFromTheWindowOrIsNull() async throws {
+        let (plain, _) = makeHost()
+        _ = try await openSample(plain)
+        let noBridge = try await state(plain)
+        XCTAssertEqual(noBridge["zoom"], .null, "no bridge: no made-up zoom")
+
+        let bridge = FakeBridge()
+        let (host, _) = makeHost(bridge: bridge)
+        _ = try await openSample(host, url: try sampleFile(name: "z.lif"))
+        let noWindow = try await state(host)
+        XCTAssertEqual(noWindow["zoom"], .null, "no window")
+        bridge.zoom = 2.5
+        let windowed = try await state(host)
+        XCTAssertEqual(windowed["zoom"], 2.5)
+        let changed = try await host.call(tool: "set_z", arguments: ["z": 1])
+        XCTAssertEqual(try json(changed, 1)["zoom"], 2.5)
+        XCTAssertTrue(ToolCatalog.getState.description.contains("null"))
+        XCTAssertTrue(ToolCatalog.selectSeries.description.contains("already shown changes nothing"))
+    }
+
+    @MainActor
+    func testWholePlaneSnapshotIsRenderedSmallAndHugePlanesAreRefused() async throws {
+        try requireMetal()
+        let big = dir.appendingPathComponent("square.lif")
+        try SyntheticLIFFile.write([S(name: "Square", width: 512, height: 256, channels: 2, depth: 2)], to: big)
+        let (host, viewer) = makeHost()
+        _ = try await openSample(host, url: big)
+        let r = try await host.call(tool: "get_snapshot", arguments: ["max_px": 64])
+        XCTAssertFalse(r.isError, texts(r).joined())
+        let (w, h) = try pngSize(try pngData(r))
+        XCTAssertEqual(w, 64)
+        XCTAssertEqual(h, 32)
+        let preview = try await viewer.document().renderPreview(maxPixels: 64)
+        XCTAssertEqual(preview.image.width, 64, "composited at the snapshot size, not at 512 px")
+        XCTAssertEqual(preview.image.height, 32)
+
+        let huge = dir.appendingPathComponent("huge.lif")
+        try SyntheticLIFFile.write([S(name: "Strip", width: 16_385, height: 2, channels: 1, depth: 1)], to: huge)
+        _ = try await openSample(host, url: huge)
+        let refused = errorText(try await host.call(tool: "get_snapshot", arguments: [:]))
+        XCTAssertEqual(refused, "This image is too large to show (16385 × 2; the limit is 16384 px per side).")
+    }
+
+    @MainActor
+    func testExportReplaceOverwritesInPlace() async throws {
+        try requireMetal()
+        let (host, _) = makeHost()
+        _ = try await openSample(host)
+        let out = dir.appendingPathComponent("replace")
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let target = out.appendingPathComponent("fig.png")
+        let first = try await host.call(tool: "export_image", arguments: ["path": .string(target.path), "format": "png"])
+        XCTAssertFalse(first.isError, texts(first).joined())
+        let before = try Data(contentsOf: target)
+        _ = try await host.call(tool: "set_channel", arguments: ["channel": 0, "visible": false])
+        let second = try await host.call(tool: "export_image",
+                                         arguments: ["path": .string(target.path), "format": "png", "if_exists": "replace"])
+        XCTAssertFalse(second.isError, texts(second).joined())
+        XCTAssertEqual(try json(second, 1)["files"]?.arrayValue?.compactMap(\.stringValue).map { URL(fileURLWithPath: $0).lastPathComponent },
+                       ["fig.png"])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: out.path).filter { !$0.hasPrefix(".") }, ["fig.png"])
+        XCTAssertNotEqual(try Data(contentsOf: target), before, "the new content replaced the old file")
+    }
+
+    @MainActor
+    func testCancellingAnExportLeavesNoFiles() async throws {
+        try requireMetal()
+        let (host, viewer) = makeHost()
+        _ = try await openSample(host)
+        let out = dir.appendingPathComponent("cancel")
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let (entered, signal) = AsyncStream.makeStream(of: Void.self)
+        let doc = try viewer.document()
+        doc.exportWriteHook = {
+            signal.yield()
+            try? await Task.sleep(nanoseconds: 10_000_000_000)   // until cancelled
+        }
+        let path = out.path
+        let task = Task { try await host.call(tool: "export_image", arguments: ["path": .string(path), "channels": "separate"]) }
+        var iterator = entered.makeAsyncIterator()
+        _ = await iterator.next()   // the export is in its writing phase
+        task.cancel()
+        let result = try await task.value
+        XCTAssertTrue(result.isError)
+        XCTAssertTrue(texts(result).joined().contains("cancelled"), texts(result).joined())
+        // Nothing placed; the staging folder is removed shortly after (detached).
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline, !(try FileManager.default.contentsOfDirectory(atPath: path).isEmpty) {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: path), [])
+    }
+
+    @MainActor
+    func testFileModeNamesFitAndPathErrorsAreAccurate() async throws {
+        let long = String(repeating: "a", count: 300)
+        let names = ViewerMCPHost.fileNames(stem: long, suffixes: ["_Ch1", "_Ch2"], fileExtension: "jpg")
+        XCTAssertTrue(names.allSatisfy { $0.utf8.count + 4 == 255 }, "\(names.map(\.utf8.count))")
+        XCTAssertEqual(names.map { String($0.suffix(4)) }, ["_Ch1", "_Ch2"])
+        XCTAssertEqual(ViewerMCPHost.fileNames(stem: "a/b", suffixes: [""], fileExtension: "png"), ["a-b"])
+
+        let (host, _) = makeHost()
+        _ = try await openSample(host)
+        let plain = dir.appendingPathComponent("README")
+        try Data("x".utf8).write(to: plain)
+        let text = errorText(try await host.call(tool: "export_image", arguments: ["path": .string(plain.path)]))
+        XCTAssertTrue(text.contains("existing file without an extension"), text)
+        XCTAssertFalse(text.contains("folder \(plain.path) doesn't exist"), text)
+
+        let tooLong = NSError(domain: NSPOSIXErrorDomain, code: Int(ENAMETOOLONG))
+        XCTAssertEqual(ToolErrorText.sentence(for: tooLong),
+                       "The file name or path is too long for the disk. Use a shorter name or a folder closer to the top.")
+        let wrapped = CocoaError(.fileWriteInvalidFileName, userInfo: [NSUnderlyingErrorKey: tooLong])
+        XCTAssertTrue(ToolErrorText.sentence(for: wrapped).hasPrefix("The file name or path is too long"))
     }
 
     // MARK: - End to end over HTTP

@@ -1,5 +1,6 @@
 import XCTest
 import CoreGraphics
+import ImageIO
 import Metal
 import LIFKit
 import LIFMCP
@@ -89,6 +90,54 @@ final class MCPUIBridgeTests: XCTestCase {
                                        scaleBarPixelSize: 0.5)
         let barred = try rgba(try XCTUnwrap(withBar.render()).image)
         XCTAssertNotEqual(barred, pixels, "the scale bar is drawn")
+    }
+
+    /// Review fix 1: `get_snapshot` right after a change waits for (or renders) the new revision, never the
+    /// frame from before the change. Fix 2: `get_state.zoom` is the window's zoom.
+    @MainActor
+    func testSnapshotRightAfterAChangeShowsTheNewRevision() async throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("No Metal device available.") }
+        let suite = "odak-11-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(false, forKey: AppUIBridge.showScaleBarKey)
+        let bridge = AppUIBridge(route: { _ in }, defaults: defaults)
+        let viewer = ViewerState(renderService: RenderService())
+        viewer.sidecarEnabled = false
+        let host = ViewerMCPHost(viewer: viewer, bridge: bridge)
+        let window = WindowModel(viewer: viewer, recents: RecentFiles(defaults: defaults), bridge: bridge)
+        let view = CGSize(width: 64, height: 48)
+        window.viewport.setViewSize(view)
+        await window.load(try sample())
+        let deadline = Date().addingTimeInterval(5)
+        while window.canvas.image == nil, Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
+        let doc = try XCTUnwrap(window.document)
+        let firstFrame = try XCTUnwrap(window.canvas.image)
+        func composed(_ image: CGImage) throws -> [UInt8] {
+            let snapshot = ViewportSnapshot(image: image, viewSize: view, transform: window.viewport.transform,
+                                            maxPixels: 128, scaleBarPixelSize: nil)
+            return try rgba(try XCTUnwrap(snapshot.render()).image)
+        }
+        let stale = try composed(firstFrame)
+
+        let changed = try await host.call(tool: "set_z", arguments: ["z": 4])
+        XCTAssertFalse(changed.isError)
+        let r = try await host.call(tool: "get_snapshot", arguments: ["max_px": 128])   // immediately
+        XCTAssertFalse(r.isError, texts(r).joined())
+        let png = try XCTUnwrap(r.content.compactMap { c -> Data? in if case .image(let d) = c { return d }; return nil }.first)
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(png as CFData, nil))
+        let got = try rgba(try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil)))
+        let fresh = try await doc.renderCurrent()
+        XCTAssertEqual(got, try composed(fresh.image), "the snapshot shows z = 4")
+        XCTAssertNotEqual(got, stale, "not the frame from before set_z")
+        XCTAssertTrue(texts(r).joined().contains("Viewport"))
+
+        let state = try await host.call(tool: "get_state", arguments: [:])
+        let zoom = try JSONValue(parsing: Data(texts(state)[0].utf8))["zoom"]?.doubleValue
+        XCTAssertEqual(zoom, Double(window.viewport.transform.scale))
+        XCTAssertEqual(bridge.viewportZoom(document: doc.id), Double(window.viewport.transform.scale))
+        await window.close()
+        XCTAssertNil(bridge.viewportZoom(document: doc.id))
     }
 
     private func rgba(_ image: CGImage) throws -> [UInt8] {

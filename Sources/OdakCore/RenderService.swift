@@ -209,6 +209,8 @@ public actor RenderService {
     private var projectionCosts: [URL: [TextureKey: Int]] = [:]
     private var projectionFiles: [URL: (file: SendableLIFFile, lastUse: UInt64)] = [:]
     private var projectionClock: UInt64 = 0
+    /// Created on first use, only on GPUs whose textures need a synchronising blit (`renderPreview`).
+    private var previewQueue: MTLCommandQueue?
 
     public init(textureBudgetBytes: Int = RenderService.defaultTextureBudgetBytes) {
         self.textureBudgetBytes = textureBudgetBytes
@@ -259,6 +261,64 @@ public actor RenderService {
         if visible.isEmpty { visible = [0] }   // nothing visible: render black (channel 0, visible = false)
         return RenderedImage(image: try composite(request, channels: visible,
                                                   settings: visible.map { request.settings[$0] }, scale: scale))
+    }
+
+    /// Largest plane side the viewer shows in one piece (Metal's texture limit on Apple GPUs; no tiling yet).
+    public static let maxPlaneSide = 16384
+
+    /// Composites the visible channels like `render(_:scale:)`, but into a target whose longer side is at most
+    /// `maxPixels` (nearest-neighbour sampling in the compositing kernel), so a small preview (MCP
+    /// `get_snapshot` without a window) never allocates a full-resolution RGBA image.
+    func renderPreview(_ request: RenderRequest, maxPixels: Int) throws -> RenderedImage {
+        try Task.checkCancellation()
+        let info = request.info
+        let longest = max(info.width, info.height)
+        guard maxPixels > 0, longest > maxPixels else { return try render(request, scale: 1) }
+        let factor = Double(maxPixels) / Double(longest)
+        let outW = max(1, Int((Double(info.width) * factor).rounded()))
+        let outH = max(1, Int((Double(info.height) * factor).rounded()))
+        var visible = request.settings.indices.filter { request.settings[$0].visible }
+        if visible.isEmpty { visible = [0] }
+        let renderer = try makeRenderer()
+        let textures = try visible.map { channel -> MTLTexture in
+            let uploaded = try self.texture(request, channel: channel)
+            try Task.checkCancellation()
+            return uploaded
+        }
+        let bitDepth = visible.map { info.channels[$0].bitDepth }.max() ?? 8
+        let device = renderer.device
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: outW, height: outH,
+                                                            mipmapped: false)
+        desc.usage = [.shaderWrite, .shaderRead]
+        desc.resourceOptions = device.hasUnifiedMemory ? .storageModeShared : .storageModeManaged
+        guard let target = device.makeTexture(descriptor: desc) else { throw LIFRenderError.textureFailed }
+        try renderer.composite(textures: textures, settings: visible.map { request.settings[$0] },
+                               bitDepth: min(max(bitDepth, 1), 16), into: target)
+        if target.storageMode == .managed {
+            // Discrete GPUs: copy the result back to the CPU side before reading it.
+            if previewQueue == nil { previewQueue = device.makeCommandQueue() }
+            guard let buffer = previewQueue?.makeCommandBuffer(), let blit = buffer.makeBlitCommandEncoder() else {
+                throw LIFRenderError.encodeFailed
+            }
+            blit.synchronize(resource: target)
+            blit.endEncoding()
+            buffer.commit()
+            buffer.waitUntilCompleted()
+        }
+        let bytesPerRow = outW * 4
+        var bytes = Data(count: bytesPerRow * outH)
+        bytes.withUnsafeMutableBytes { raw in
+            target.getBytes(raw.baseAddress!, bytesPerRow: bytesPerRow, from: MTLRegionMake2D(0, 0, outW, outH),
+                            mipmapLevel: 0)
+        }
+        guard let provider = CGDataProvider(data: bytes as CFData),
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let image = CGImage(width: outW, height: outH, bitsPerComponent: 8, bitsPerPixel: 32,
+                                  bytesPerRow: bytesPerRow, space: space,
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        else { throw LIFRenderError.encodeFailed }
+        return RenderedImage(image: image)
     }
 
     /// Composites the image(s) of a rendered export (`.jpeg`, `.png`, `.tiff8`) on the GPU. Scale bars,

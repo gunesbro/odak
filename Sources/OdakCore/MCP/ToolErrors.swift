@@ -69,6 +69,11 @@ public enum ToolErrorText {
     /// Cocoa and POSIX file errors (reading or writing), or nil for anything else.
     static func fileSystem(_ error: any Error, folder: URL? = nil) -> String? {
         let place = folder.map { "the folder \($0.path)" } ?? "this folder"
+        let ns = error as NSError
+        let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError
+        if [ns, underlying].contains(where: { $0?.domain == NSPOSIXErrorDomain && $0?.code == Int(ENAMETOOLONG) }) {
+            return "The file name or path is too long for the disk. Use a shorter name or a folder closer to the top."
+        }
         if let cocoa = error as? CocoaError {
             switch cocoa.code {
             case .fileWriteNoPermission, .fileWriteVolumeReadOnly, .fileWriteInvalidFileName:
@@ -79,7 +84,6 @@ public enum ToolErrorText {
             default: break
             }
         }
-        let ns = error as NSError
         if ns.domain == NSPOSIXErrorDomain {
             switch Int32(ns.code) {
             case EACCES, EPERM, EROFS: return "Odak can't write to \(place) (permission denied). Choose another folder."

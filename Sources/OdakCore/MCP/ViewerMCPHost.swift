@@ -14,6 +14,8 @@ public protocol ViewerUIBridge: AnyObject, Sendable {
     /// The document's viewport as the user sees it (zoom, pan, overlays), longer side at most `maxPixels`;
     /// nil when no window shows the document.
     @MainActor func viewportSnapshot(document: DocumentID, maxPixels: Int) async -> CGImage?
+    /// The window's zoom (points per image pixel), or nil when no window shows the document.
+    @MainActor func viewportZoom(document: DocumentID) -> Double?
     /// Brings the window that shows the document to the front.
     @MainActor func bringToFront(document: DocumentID)
     /// Shows a document opened by an agent in a window (an empty window adopts it, otherwise a new one opens).
@@ -26,8 +28,9 @@ public protocol ExportSettingsProviding: Sendable {
     var exportNamingTemplate: NamingTemplate { get }
     /// The default export folder (it takes no slot among the recent folders).
     var defaultFolder: URL { get }
-    /// Records the folder an export wrote to among the recent folders, as a UI export does.
-    @discardableResult func noteExportFolder(_ paths: ResolvedFolders) -> Bool
+    /// Records the folder an export wrote to among the recent folders, as a UI export does. Main actor, like
+    /// the UI's own update of the recents, so the two never race.
+    @MainActor @discardableResult func noteExportFolder(_ paths: ResolvedFolders) -> Bool
 }
 
 // MARK: - Tool table
@@ -218,7 +221,7 @@ public final class ViewerMCPHost: LIFMCPHost {
                 "already_open": .bool(existing != nil),
                 "series": .array(series),
             ]
-            return (info, Self.stateJSON(doc))
+            return (info, self.state(doc))
         }
         return ToolResult(content: [.text(Self.text(info)), .text(Self.text(state))])
     }
@@ -253,17 +256,17 @@ public final class ViewerMCPHost: LIFMCPHost {
             }
             surface(doc)
             guard index != doc.selectedSeries else {
-                return ("Series \(index) (\"\(series.name)\") is already shown.", Self.stateJSON(doc))
+                return ("Series \(index) (\"\(series.name)\") is already shown.", self.state(doc))
             }
             try doc.selectSeries(index)
-            return ("Showing series \(index) (\"\(series.name)\").", Self.stateJSON(doc))
+            return ("Showing series \(index) (\"\(series.name)\").", self.state(doc))
         }
         return .changed(summary, state: state)
     }
 
     func getState(_ args: ToolArguments) async throws -> ToolResult {
         let id = try args.document()
-        let state = try await MainActor.run { () throws -> JSONValue in Self.stateJSON(try resolve(id)) }
+        let state = try await MainActor.run { () throws -> JSONValue in self.state(try resolve(id)) }
         return .json(state)
     }
 
@@ -295,7 +298,7 @@ public final class ViewerMCPHost: LIFMCPHost {
             }
             var summary = "Channel \(c) updated."
             if !notes.isEmpty { summary += " Note: " + notes.joined(separator: "; ") + "." }
-            return (summary, Self.stateJSON(doc))
+            return (summary, self.state(doc))
         }
         return .changed(summary, state: state)
     }
@@ -323,7 +326,7 @@ public final class ViewerMCPHost: LIFMCPHost {
             return doc
         }
         try await doc.autoContrast(channel: channel, low: low, high: high)   // histograms off the main actor
-        let state = await MainActor.run { Self.stateJSON(doc) }
+        let state = await MainActor.run { self.state(doc) }
         let which = channel.map { "channel \($0)" } ?? "every channel"
         return .changed("Contrast of \(which) stretched to the \(Self.number(low))–\(Self.number(high)) percentiles "
                         + "of the current Z plane.", state: state)
@@ -347,7 +350,7 @@ public final class ViewerMCPHost: LIFMCPHost {
                 summary += " The view still shows the max projection; call set_projection with mode \"none\" to "
                     + "see this plane."
             }
-            return (summary, Self.stateJSON(doc))
+            return (summary, self.state(doc))
         }
         return .changed(summary, state: state)
     }
@@ -365,7 +368,7 @@ public final class ViewerMCPHost: LIFMCPHost {
             doc.setProjection(mode)
             let summary = mode == .max ? "Showing the max projection over \(doc.seriesInfo.depth) Z planes."
                                        : "Showing Z plane \(doc.z)."
-            return (summary, Self.stateJSON(doc))
+            return (summary, self.state(doc))
         }
         return .changed(summary, state: state)
     }
@@ -404,6 +407,12 @@ public final class ViewerMCPHost: LIFMCPHost {
         let maxPixels = try args.int("max_px", in: 64...4096) ?? 1024
         let (doc, caption) = try await MainActor.run { () throws -> (OpenDocument, String) in
             let doc = try resolve(id)
+            let info = doc.seriesInfo
+            let limit = RenderService.maxPlaneSide
+            if info.width > limit || info.height > limit {
+                throw ToolFailure("This image is too large to show (\(info.width) × \(info.height); the limit is "
+                    + "\(limit) px per side).")
+            }
             let view = doc.projection == .max ? "max projection" : "Z plane \(doc.z) of \(doc.seriesInfo.depth)"
             return (doc, "document \(doc.id), series \(doc.selectedSeries) (\"\(doc.seriesInfo.name)\"), \(view)")
         }
@@ -413,7 +422,8 @@ public final class ViewerMCPHost: LIFMCPHost {
             image = viewport
             source = "Viewport as shown in the window"
         } else {
-            image = SendableImage(image: try await doc.renderCurrent(scale: 1).image)
+            // Composited at the snapshot's size: no full-resolution image for a small preview.
+            image = SendableImage(image: try await doc.renderPreview(maxPixels: maxPixels).image)
             source = "Whole plane (no window shows this document)"
         }
         let encoded = try await Self.offMain { () throws -> (Data, Int, Int) in
@@ -463,10 +473,10 @@ public final class ViewerMCPHost: LIFMCPHost {
         }
         let names: [String]
         if let stem = target.fileStem {
-            let base = NamingTemplate.sanitize(stem)
-            names = separate
-                ? snapshot.visibleChannels.map { base + "_" + ExportPlacement.fileChannelName($0) }
-                : [base]
+            names = Self.fileNames(stem: stem, suffixes: separate
+                                    ? snapshot.visibleChannels.map { "_" + ExportPlacement.fileChannelName($0) }
+                                    : [""],
+                                   fileExtension: target.fileExtension)
         } else {
             names = ExportPlacement.names(for: snapshot, template: exportSettings?.exportNamingTemplate ?? NamingTemplate(),
                                           separate: separate, date: Date(), fileExtension: target.fileExtension)
@@ -482,7 +492,9 @@ public final class ViewerMCPHost: LIFMCPHost {
         } catch {
             throw ToolFailure(ToolErrorText.export(error, folder: target.folder))
         }
-        exportSettings?.noteExportFolder(result.paths)
+        if let exportSettings {
+            await MainActor.run { _ = exportSettings.noteExportFolder(result.paths) }
+        }
 
         let written = result.outcome.written
         let bytes = written.reduce(0) { sum, url in
@@ -554,8 +566,14 @@ public final class ViewerMCPHost: LIFMCPHost {
         return SendableImage(image: image)
     }
 
-    /// The document's view state as agents see it (snake_case; z is 0-based).
-    @MainActor public static func stateJSON(_ doc: OpenDocument) -> JSONValue {
+    /// The document's state JSON, with the zoom of the window that shows it (null without one).
+    @MainActor func state(_ doc: OpenDocument) -> JSONValue {
+        Self.stateJSON(doc, zoom: bridge?.viewportZoom(document: doc.id))
+    }
+
+    /// The document's view state as agents see it (snake_case; z is 0-based). `zoom` is the window's zoom, or
+    /// nil (JSON null) when no window shows the document: it is never guessed.
+    @MainActor public static func stateJSON(_ doc: OpenDocument, zoom: Double?) -> JSONValue {
         let s = doc.stateSnapshot()
         let info = doc.seriesInfo
         let channels: [JSONValue] = s.channels.enumerated().map { i, c in
@@ -581,7 +599,7 @@ public final class ViewerMCPHost: LIFMCPHost {
             "t": .int(doc.t),
             "frames": .int(s.frames),
             "projection": .string(s.projection.rawValue),
-            "zoom": .double(Self.rounded(s.zoom)),
+            "zoom": zoom.map { JSONValue.double(Self.rounded($0)) } ?? .null,
             "pixel_size_um": .double(s.pixelSizeMicrons),
             "z_step_um": s.zStepMicrons.map(JSONValue.double) ?? .null,
             "channels": .array(channels),
@@ -655,6 +673,20 @@ public final class ViewerMCPHost: LIFMCPHost {
         var fileExtension: String
     }
 
+    /// File-mode names: `stem` (sanitised) plus each suffix, the stem shortened so that every name with "." and
+    /// the extension fits in 255 UTF-8 bytes (as `ExportPlacement.names` does for the series part).
+    static func fileNames(stem: String, suffixes: [String], fileExtension ext: String) -> [String] {
+        let limit = ExportPlacement.maxNameBytes - 1 - ext.utf8.count
+        let base = NamingTemplate.sanitize(stem)
+        return suffixes.map { suffix in
+            var s = base
+            while (s + suffix).utf8.count > limit, !s.isEmpty { s.removeLast() }
+            var name = s + suffix
+            while name.utf8.count > limit { name.removeLast() }
+            return name.isEmpty ? "export" : name
+        }
+    }
+
     static func extensions(for format: ExportFormat) -> [String] {
         switch format {
         case .jpeg: return ["jpg", "jpeg"]
@@ -676,6 +708,10 @@ public final class ViewerMCPHost: LIFMCPHost {
         if exists, isDirectory.boolValue {
             try checkWritable(url, fm)
             return ExportTarget(folder: url, fileStem: nil, fileExtension: allowed[0])
+        }
+        if exists, url.pathExtension.isEmpty {
+            throw ToolFailure("\(url.path) is an existing file without an extension, not a folder. Give a folder, or "
+                + "a file path ending in .\(allowed[0]).")
         }
         if path.hasSuffix("/") || url.pathExtension.isEmpty {
             throw ToolFailure("The folder \(url.path) doesn't exist. Give an existing folder, or a file path ending "

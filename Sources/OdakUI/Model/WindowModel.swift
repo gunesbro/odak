@@ -179,7 +179,7 @@ public final class WindowModel: ObservableObject {
         // No tiling yet: a plane larger than one GPU texture gets a clear message instead of a failed render.
         if CanvasModel.isTooLarge(width: info.width, height: info.height) {
             pillTask?.cancel()
-            if canvas.image != nil { canvas.image = nil }
+            canvas.clearImage()
             if canvas.isRenderingSlowly { canvas.isRenderingSlowly = false }
             let failure = UserFacingError.planeTooLarge(width: info.width, height: info.height)
             if canvas.failure != failure { canvas.failure = failure }
@@ -198,7 +198,7 @@ public final class WindowModel: ObservableObject {
             self.renderInFlight = false
             let canvas = self.canvas
             if let result {
-                canvas.image = result.image
+                canvas.deliver(result.image, revision: result.revision)
                 self.viewport.setImageSize(CGSize(width: result.image.width, height: result.image.height))
             }
             let failure = doc.lastRenderFailure.map { UserFacingError($0) }
