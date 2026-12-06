@@ -126,7 +126,7 @@ public struct NamingTemplate: Codable, Equatable, Sendable {
     }
 
     /// `/`, `\`, `:` and control characters → "-".
-    static func sanitize(_ text: String) -> String {
+    public static func sanitize(_ text: String) -> String {
         String(String.UnicodeScalarView(text.unicodeScalars.map { scalar -> Unicode.Scalar in
             if scalar == "/" || scalar == "\\" || scalar == ":" || CharacterSet.controlCharacters.contains(scalar) {
                 return "-"

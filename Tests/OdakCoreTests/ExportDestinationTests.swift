@@ -83,28 +83,41 @@ final class ExportDestinationTests: XCTestCase {
         let url = dir.appendingPathComponent("off.lif")
         try SyntheticLIFFile.write([SyntheticLIFFile.Series(name: "A", width: 8, height: 8, channels: 2, depth: 1)],
                                    to: url)
+        let sidecar = Sidecar.url(for: url)
+
+        // A saved sidecar from an earlier session (switch on).
+        let first = ViewerState(renderService: RenderService())
+        let saver = try await first.open(url: url)
+        try saver.setChannel(0, gamma: 2.5)
+        await saver.flushSidecar()
+        await first.close(saver.id)
+        let saved = try Data(contentsOf: sidecar)
+
+        // Opened with the switch off: the sidecar is not read and edits are not written.
         let state = ViewerState(renderService: RenderService())
         state.sidecarEnabled = false
         let doc = try await state.open(url: url)
         XCTAssertFalse(doc.sidecarEnabled)
+        XCTAssertEqual(doc.currentSettings[0].gamma, 1, "not read")
         try doc.setChannel(0, gamma: 2)
         await doc.flushSidecar()
         try await Task.sleep(nanoseconds: 700_000_000)   // past the 500 ms debounce
-        XCTAssertFalse(FileManager.default.fileExists(atPath: Sidecar.url(for: url).path))
+        XCTAssertEqual(try Data(contentsOf: sidecar), saved)
 
-        // Turning it back on applies to the open document.
+        // Turning the switch back on does not affect this document: its edits never replace the saved file.
         state.sidecarEnabled = true
-        XCTAssertTrue(doc.sidecarEnabled)
+        XCTAssertFalse(doc.sidecarEnabled)
         try doc.setChannel(0, gamma: 3)
         await doc.flushSidecar()
-        XCTAssertTrue(FileManager.default.fileExists(atPath: Sidecar.url(for: url).path))
-
-        // With the switch off, an existing sidecar is not read either.
+        try await Task.sleep(nanoseconds: 700_000_000)
+        XCTAssertEqual(try Data(contentsOf: sidecar), saved, "the saved sidecar's bytes are unchanged")
         await state.close(doc.id)
-        let fresh = ViewerState(renderService: RenderService())
-        fresh.sidecarEnabled = false
-        let reopened = try await fresh.open(url: url)
-        XCTAssertEqual(reopened.currentSettings[0].gamma, 1)
+        XCTAssertEqual(try Data(contentsOf: sidecar), saved, "closing does not write either")
+
+        // Files opened after the switch is on read it again.
+        let reopened = try await state.open(url: url)
+        XCTAssertTrue(reopened.sidecarEnabled)
+        XCTAssertEqual(reopened.currentSettings[0].gamma, 2.5)
     }
 
     // MARK: GPU budget

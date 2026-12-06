@@ -98,6 +98,9 @@ private final class SeriesBuilder: NSObject, XMLParserDelegate {
             f.meta.numericalAperture = a["NumericalAperture"].flatMap(Double.init)
             f.meta.zoom = a["Zoom"].flatMap(Double.init)
             f.meta.pinholeAiry = (a["PinholeAiry"] ?? a["Pinhole"]).flatMap(Double.init)
+            if let immersion = a["Immersion"]?.trimmingCharacters(in: .whitespaces), !immersion.isEmpty {
+                f.meta.immersion = immersion
+            }
         case "Laser":
             if let n = a["LaserName"], !n.isEmpty, !f.meta.lasers.contains(n) {
                 f.meta.lasers.append(n)

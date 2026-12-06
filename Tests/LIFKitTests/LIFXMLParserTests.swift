@@ -38,6 +38,7 @@ final class LIFXMLParserTests: XCTestCase {
         XCTAssertEqual(s.pixelSizeMicrons.y, 0.1420, accuracy: 0.001)
         XCTAssertEqual(try XCTUnwrap(s.zStepMicrons), 3.648, accuracy: 0.01)
         XCTAssertTrue(try XCTUnwrap(s.metadata.objective).contains("40x/1.30"))
+        XCTAssertEqual(s.metadata.immersion, "OIL")
         XCTAssertEqual(s.metadata.systemType, "TCS SP8")
         XCTAssertEqual(s.metadata.magnification, 40)
         XCTAssertEqual(s.metadata.numericalAperture, 1.3)

@@ -50,6 +50,8 @@ public struct LIFMetadata: Equatable, Codable, Sendable {
     public var numericalAperture: Double?
     public var zoom: Double?
     public var pinholeAiry: Double?
+    /// Immersion medium as the objective settings state it (e.g. "OIL"), when present.
+    public var immersion: String?
     public var lasers: [String]
     public var systemType: String?
     public var microscopeModel: String?
@@ -57,7 +59,8 @@ public struct LIFMetadata: Equatable, Codable, Sendable {
 
     public init(objective: String? = nil, magnification: Double? = nil, numericalAperture: Double? = nil,
                 zoom: Double? = nil, pinholeAiry: Double? = nil, lasers: [String] = [],
-                systemType: String? = nil, microscopeModel: String? = nil, acquisitionDate: Date? = nil) {
+                systemType: String? = nil, microscopeModel: String? = nil, acquisitionDate: Date? = nil,
+                immersion: String? = nil) {
         self.objective = objective
         self.magnification = magnification
         self.numericalAperture = numericalAperture
@@ -67,6 +70,7 @@ public struct LIFMetadata: Equatable, Codable, Sendable {
         self.systemType = systemType
         self.microscopeModel = microscopeModel
         self.acquisitionDate = acquisitionDate
+        self.immersion = immersion
     }
 }
 

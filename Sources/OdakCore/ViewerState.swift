@@ -63,6 +63,22 @@ struct ViewSelection: Equatable {
     var projection: ProjectionMode
 }
 
+/// A frozen copy of a document's view for one export.
+///
+/// `@unchecked Sendable`: wraps a `RenderRequest` (immutable file plus value data).
+public struct ExportSnapshot: @unchecked Sendable {
+    let request: RenderRequest
+
+    public var series: Int { request.series }
+    public var seriesName: String { request.info.name }
+    public var depth: Int { request.info.depth }
+    public var z: Int { request.z }
+    public var projection: ProjectionMode { request.projection }
+    public var settings: [ChannelSettings] { request.settings }
+    /// Indices of the visible channels, in the order exported files are returned.
+    public var visibleChannels: [Int] { request.settings.indices.filter { request.settings[$0].visible } }
+}
+
 /// Percentile limits computed off the main actor.
 private struct AutoLimit: Sendable {
     let channel: Int
@@ -114,8 +130,9 @@ public final class OpenDocument: ObservableObject, Identifiable {
     /// The in-flight `requestRender` task (latest wins).
     private var renderTask: Task<RenderResult, Error>?
     private var lastDeliveredRevision: UInt64?
-    /// When false, display settings are kept in memory only: no sidecar is written (Settings ▸ General ▸
-    /// "Remember display settings next to each .lif"). Set through `ViewerState.sidecarEnabled`.
+    /// When false, display settings are kept in memory only: no sidecar is read or written (Settings ▸
+    /// General ▸ "Remember display settings next to each .lif"). Fixed when the document opens, from
+    /// `ViewerState.sidecarEnabled`.
     public internal(set) var sidecarEnabled = true
     /// Test hook: awaited in the export's writing phase (outside the render actor), before any file is written.
     var exportWriteHook: (@Sendable () async -> Void)?
@@ -327,7 +344,19 @@ public final class OpenDocument: ObservableObject, Identifiable {
     /// channels at the current Z (not supported for projections). Cancelling the calling task stops the
     /// export between files.
     public func export(to url: URL, options: ExportOptions) async throws -> [URL] {
-        let request = makeRequest()
+        try await export(exportSnapshot(), to: url, options: options)
+    }
+
+    /// The view an export will show, taken now (series, Z, T, projection and channel settings). Pass it to
+    /// `export(_:to:options:)` so that file names derived from it match the content even when the view
+    /// changes while the export is being prepared.
+    public func exportSnapshot() -> ExportSnapshot {
+        ExportSnapshot(request: makeRequest())
+    }
+
+    /// Exports `snapshot` (see `export(to:options:)`).
+    public func export(_ snapshot: ExportSnapshot, to url: URL, options: ExportOptions) async throws -> [URL] {
+        let request = snapshot.request
         let hook = exportWriteHook
         if options.format == .tiffRaw {
             return try await Self.detached {
@@ -448,14 +477,11 @@ public final class ViewerState: ObservableObject {
     public let renderService: RenderService
     private var nextID = 1
 
-    /// Whether documents read and write their `.odak.json` sidecar. When false, a newly opened file starts
-    /// from the defaults (an existing sidecar is neither read nor changed) and no document writes one.
-    /// Applies to open documents at once.
-    public var sidecarEnabled = true {
-        didSet {
-            for document in documents { document.sidecarEnabled = sidecarEnabled }
-        }
-    }
+    /// Whether documents opened from now on read and write their `.odak.json` sidecar. A document keeps the
+    /// value it was opened with for its whole lifetime: one opened while this was false never reads or writes
+    /// its sidecar, so turning the switch back on cannot overwrite a sidecar it never read. Documents already
+    /// open when the switch is turned off keep saving until they close.
+    public var sidecarEnabled = true
 
     public init(renderService: RenderService = RenderService()) {
         self.renderService = renderService
