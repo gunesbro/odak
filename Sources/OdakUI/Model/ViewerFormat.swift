@@ -1,5 +1,6 @@
 import Foundation
 import LIFKit
+import LIFRender
 
 /// Display strings shared by the toolbar, sidebar and Z bar. Pure functions of their inputs (tested).
 public enum ViewerFormat {
@@ -88,6 +89,30 @@ public enum ViewerFormat {
     public static func fileSize(_ bytes: Int64, locale: Locale) -> String {
         bytes.formatted(.byteCount(style: .file).locale(locale))
     }
+
+    /// The colour shown for a channel in swatches and histograms: its custom colour, or for presets a
+    /// slightly lighter tint than the pure LUT colour (pure blue is too dark to read on a dark sidebar).
+    public static func swatch(_ settings: ChannelSettings) -> SIMD3<Float> {
+        if let custom = settings.customColor { return custom }
+        switch settings.lut {
+        case .red: return SIMD3(1, 0.353, 0.353)
+        case .green: return SIMD3(0.204, 0.816, 0.345)
+        case .blue: return SIMD3(0.29, 0.482, 1)
+        case .cyan: return SIMD3(0.314, 0.902, 1)
+        case .magenta: return SIMD3(1, 0.314, 1)
+        case .yellow: return SIMD3(1, 0.839, 0.039)
+        case .grey: return SIMD3(0.82, 0.82, 0.84)
+        }
+    }
+
+    /// A channel's name on its card: "Ch1" (Turkish "Kn1").
+    public static func channelName(_ index: Int, l10n: L10n) -> String {
+        l10n.format("Ch%lld", index + 1)
+    }
+
+    /// A channel's name in export file names and the `{channel}` token: always "Ch1", so file names do not
+    /// depend on the UI language.
+    public static func fileChannelName(_ index: Int) -> String { "Ch\(index + 1)" }
 
     /// Localized colour name of a LUT preset.
     public static func lutName(_ lut: LUTPreset, l10n: L10n) -> String {

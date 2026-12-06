@@ -49,6 +49,14 @@ public final class WindowModel: ObservableObject {
     public let probe = PixelProbe()
     public let viewer: ViewerState
     public let recents: RecentFiles
+    /// Channel histograms of the plane on screen (observed only by the Channels tab).
+    public let histograms = HistogramStore()
+    /// Solo / composite-off state of the channel panel.
+    public let channelPanel = ChannelPanelModel()
+    /// Runs exports and remembers the last choices (⌘E).
+    public let exporter: ExportController
+    /// Non-modal messages over the canvas ("Exported 3 files").
+    public let toasts = ToastCenter()
 
     static let pillDelay: Duration = .milliseconds(150)
     static let historyLimit = 50
@@ -58,9 +66,11 @@ public final class WindowModel: ObservableObject {
     private var requestedRevision: UInt64?
     private var pillTask: Task<Void, Never>?
 
-    public init(viewer: ViewerState = .shared, recents: RecentFiles = .shared) {
+    public init(viewer: ViewerState = .shared, recents: RecentFiles = .shared,
+                exportStore: ExportSettingsStore = ExportSettingsStore()) {
         self.viewer = viewer
         self.recents = recents
+        self.exporter = ExportController(store: exportStore)
     }
 
     public var isMultiSelect: Bool { selection.count > 1 }
@@ -102,6 +112,8 @@ public final class WindowModel: ObservableObject {
         probe.stop()
         thumbnails?.removeAll()
         thumbnails = nil
+        histograms.removeAll()
+        toasts.dismiss()
         canvas.reset()
         selection = []
         backStack = []
@@ -260,6 +272,44 @@ public final class WindowModel: ObservableObject {
     public func toggleChannel(_ c: Int) {
         guard let doc = document, doc.currentSettings.indices.contains(c) else { return }
         try? doc.setChannel(c, visible: !doc.currentSettings[c].visible)
+    }
+
+    // MARK: Export
+
+    /// Exports the current view with `preferences` to `destination` and reports the result in a toast.
+    /// Returns true when the export finished (also when every file was skipped).
+    @discardableResult
+    public func export(preferences: ExportPreferences, destination: ExportDestination, l10n: L10n) async -> Bool {
+        guard let doc = document, !isMultiSelect else { return false }
+        guard let outcome = await exporter.export(doc, preferences: preferences, destination: destination) else {
+            return false
+        }
+        toasts.show(Self.exportMessage(outcome, l10n: l10n), reveal: outcome.written)
+        return true
+    }
+
+    /// File ▸ Export Again (⌘E): the last export's choices, applied to the current view.
+    public func exportAgain(l10n: L10n) {
+        guard let preferences = exporter.store.lastPreferences else {
+            showExportSheet = true
+            return
+        }
+        let destination = exporter.store.destination
+        Task {
+            if !(await export(preferences: preferences, destination: destination, l10n: l10n)),
+               let failure = exporter.failure {
+                toasts.show(failure.message(l10n))
+            }
+        }
+    }
+
+    /// "Exported 3 files", "Exported 1 file · 1 skipped", "Skipped 2 files that already exist".
+    nonisolated static func exportMessage(_ outcome: ExportOutcome, l10n: L10n) -> String {
+        let n = outcome.written.count
+        if n == 0 { return l10n.format("Skipped %lld files that already exist", outcome.skipped) }
+        var text = n == 1 ? l10n["Exported 1 file"] : l10n.format("Exported %lld files", n)
+        if outcome.skipped > 0 { text += " · " + l10n.format("%lld skipped", outcome.skipped) }
+        return text
     }
 
     public func showMetadata() {

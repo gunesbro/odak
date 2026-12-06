@@ -1,0 +1,311 @@
+import XCTest
+import LIFKit
+import LIFRender
+import OdakCore
+@testable import OdakUI
+
+/// Pure logic behind the inspector, the export sheet and Settings (Task 9b).
+final class InspectorLogicTests: XCTestCase {
+    private var dir: URL!
+
+    override func setUpWithError() throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("odak-9b-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    // MARK: Gamma
+
+    func testGammaLogMappingAndDetent() {
+        XCTAssertEqual(GammaScale.position(for: 0.1), 0, accuracy: 1e-9)
+        XCTAssertEqual(GammaScale.position(for: 5), 1, accuracy: 1e-9)
+        XCTAssertEqual(GammaScale.neutralPosition, log(10) / log(50), accuracy: 1e-9)
+        XCTAssertEqual(GammaScale.gamma(at: 0), 0.1)
+        XCTAssertEqual(GammaScale.gamma(at: 1), 5)
+        XCTAssertEqual(GammaScale.gamma(at: -3), 0.1, "clamped")
+        // Round trip away from the detent.
+        for g: Float in [0.2, 0.5, 2, 3.5] {
+            XCTAssertEqual(GammaScale.gamma(at: GammaScale.position(for: g)), g, accuracy: 0.011)
+        }
+        // Detent: within ±0.04 of 1 snaps to exactly 1.
+        XCTAssertEqual(GammaScale.snapped(1.04), 1)
+        XCTAssertEqual(GammaScale.snapped(0.96), 1)
+        XCTAssertEqual(GammaScale.snapped(1.05), 1.05)
+        XCTAssertEqual(GammaScale.gamma(at: GammaScale.neutralPosition + 0.005), 1)
+        XCTAssertNotEqual(GammaScale.gamma(at: GammaScale.neutralPosition + 0.05), 1)
+        XCTAssertEqual(GammaScale.snapped(9), 5)
+    }
+
+    // MARK: Keyboard steps
+
+    func testKeyboardSteps() {
+        XCTAssertEqual(ValueStep.step(10, by: 1, large: false, in: 0...255), 11)
+        XCTAssertEqual(ValueStep.step(10, by: -1, large: true, in: 0...255), 0)
+        XCTAssertEqual(ValueStep.step(250, by: 1, large: true, in: 0...255), 255)
+        XCTAssertEqual(ValueStep.step(5, by: -1, large: true, in: 0...255), 0)
+        XCTAssertEqual(ValueStep.stepGamma(1, by: 1, large: false), 1.01, accuracy: 1e-6)
+        XCTAssertEqual(ValueStep.stepGamma(1, by: -1, large: true), 0.9, accuracy: 1e-6)
+        XCTAssertEqual(ValueStep.stepGamma(0.12, by: -1, large: true), 0.1, accuracy: 1e-6)
+        XCTAssertEqual(ValueStep.stepGamma(4.95, by: 1, large: true), 5, accuracy: 1e-6)
+    }
+
+    func testRangeGeometry() {
+        XCTAssertEqual(RangeGeometry.x(for: 255, width: 200, maxValue: 255), 200)
+        XCTAssertEqual(RangeGeometry.value(atX: 100, width: 200, maxValue: 255), 128)
+        // A full-width drag covers the range; with ⌥ a quarter of it.
+        XCTAssertEqual(RangeGeometry.dragged(from: 0, translation: 200, width: 200, maxValue: 255, fine: false), 255)
+        XCTAssertEqual(RangeGeometry.dragged(from: 0, translation: 200, width: 200, maxValue: 255, fine: true), 64)
+        XCTAssertEqual(RangeGeometry.dragged(from: 10, translation: -500, width: 200, maxValue: 255, fine: false), 0)
+        XCTAssertEqual(RangeGeometry.nearestHandle(toX: 10, minX: 20, maxX: 150), .min)
+        XCTAssertEqual(RangeGeometry.nearestHandle(toX: 140, minX: 20, maxX: 150), .max)
+        XCTAssertEqual(RangeGeometry.nearestHandle(toX: 30, minX: 50, maxX: 50), .min)
+        XCTAssertEqual(RangeGeometry.nearestHandle(toX: 70, minX: 50, maxX: 50), .max)
+        let bars = RangeGeometry.bars([Int](repeating: 1, count: 256), count: 64)
+        XCTAssertEqual(bars.count, 64)
+        XCTAssertEqual(bars.max(), 1)
+        XCTAssertEqual(RangeGeometry.bars([Int](repeating: 0, count: 256), count: 8), [Double](repeating: 0, count: 8))
+    }
+
+    // MARK: Drag coalescing
+
+    func testDragCoalescingSendsAtMostOncePerFrame() {
+        var c = FrameCoalescer<Int>(interval: 0.016)
+        guard case .send(1)? = c.submit(1, now: 0) else { return XCTFail("first value goes out at once") }
+        guard case .deferUntil(let t)? = c.submit(2, now: 0.004) else { return XCTFail("held within the frame") }
+        XCTAssertEqual(t, 0.016, accuracy: 1e-12)
+        XCTAssertNil(c.submit(3, now: 0.008), "replaces the held value; a wake-up is already scheduled")
+        XCTAssertEqual(c.pending, 3)
+        XCTAssertEqual(c.flush(now: 0.016), 3, "newest wins")
+        XCTAssertNil(c.flush(now: 0.017))
+        guard case .deferUntil? = c.submit(4, now: 0.020) else { return XCTFail("within a frame of the flush") }
+        guard case .send(5)? = c.submit(5, now: 0.040) else { return XCTFail("a frame later it goes out") }
+        XCTAssertNil(c.pending, "sending drops what was held")
+
+        // 1 s of 1 kHz input yields about 60 deliveries.
+        var d = FrameCoalescer<Int>(interval: 1.0 / 60)
+        var sent = 0
+        var wake: Double?
+        for i in 0..<1000 {
+            let now = Double(i) / 1000
+            if let w = wake, now >= w { if d.flush(now: now) != nil { sent += 1 }; wake = nil }
+            switch d.submit(i, now: now) {
+            case .send?: sent += 1
+            case .deferUntil(let w)?: wake = w
+            case nil: break
+            }
+        }
+        XCTAssertLessThanOrEqual(sent, 61)
+        XCTAssertGreaterThanOrEqual(sent, 55)
+    }
+
+    @MainActor
+    func testThrottledSenderWithInjectedClock() async throws {
+        var now = 0.0
+        var delivered: [Int] = []
+        let sender = ThrottledSender<Int>(interval: 0.05, clock: { now }) { delivered.append($0) }
+        sender.submit(1)
+        now = 0.01
+        sender.submit(2)
+        sender.submit(3)
+        XCTAssertEqual(delivered, [1])
+        sender.end()
+        XCTAssertEqual(delivered, [1, 3], "end delivers the held value at once")
+        now = 0.02
+        sender.submit(4)
+        XCTAssertEqual(delivered, [1, 3, 4], "after end a new drag starts fresh")
+    }
+
+    // MARK: Solo / composite
+
+    func testSoloAndCompositeRestoreTheVisibility() {
+        let start = [true, false, true]
+        let solo = ChannelIsolation.solo(2, current: start, state: nil)
+        XCTAssertEqual(solo.visibility, [false, false, true])
+        let other = ChannelIsolation.solo(0, current: solo.visibility, state: solo.state)
+        XCTAssertEqual(other.visibility, [true, false, false])
+        XCTAssertEqual(other.state?.saved, start, "keeps the visibility from before the first solo")
+        let back = ChannelIsolation.solo(0, current: other.visibility, state: other.state)
+        XCTAssertEqual(back.visibility, start)
+        XCTAssertNil(back.state)
+
+        let off = ChannelIsolation.setComposite(false, current: start, state: nil)
+        XCTAssertEqual(off.visibility, [true, false, false], "the first visible channel alone")
+        let on = ChannelIsolation.setComposite(true, current: off.visibility, state: off.state)
+        XCTAssertEqual(on.visibility, start)
+        XCTAssertEqual(ChannelIsolation.hideOthers(1, current: start), [false, true, false])
+    }
+
+    // MARK: Destination menu
+
+    func testDestinationMenuKeepsThreeRecentFoldersWithoutDuplicates() {
+        var menu = DestinationMenuModel()
+        menu.note("/Users/lab/A")
+        menu.note("/Users/lab/B")
+        menu.note("/Users/lab/C/")
+        menu.note("/Users/lab/A")            // moves to the top, no duplicate
+        XCTAssertEqual(menu.recent, ["/Users/lab/A", "/Users/lab/C", "/Users/lab/B"])
+        menu.note("/Users/lab/D")
+        XCTAssertEqual(menu.recent, ["/Users/lab/D", "/Users/lab/A", "/Users/lab/C"], "at most three")
+
+        let items = menu.items(selection: .folder("/Users/lab/A"))
+        XCTAssertEqual(items.map(\.destination), [.desktop, .sameFolder, .folder("/Users/lab/D"),
+                                                  .folder("/Users/lab/A"), .folder("/Users/lab/C")])
+        XCTAssertEqual(items.filter(\.isChecked).map(\.destination), [.folder("/Users/lab/A")])
+        // A chosen folder that is not recent is still listed and checked.
+        let other = menu.items(selection: .folder("/Volumes/data"))
+        XCTAssertEqual(other.filter(\.isChecked).map(\.destination), [.folder("/Volumes/data")])
+        XCTAssertEqual(DestinationMenuModel(recent: ["/a", "/b", "/a", "/c", "/d"]).recent, ["/a", "/b", "/c"])
+    }
+
+    func testExportSettingsStorePersistsAndDecodesTolerantly() throws {
+        let suite = "odak-9b-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ExportSettingsStore(defaults: defaults)
+        XCTAssertNil(store.lastPreferences)
+        XCTAssertEqual(store.destination, .desktop)
+        var prefs = ExportPreferences()
+        prefs.format = .png
+        prefs.separateChannels = true
+        prefs.template = NamingTemplate(pattern: "{series}_{channel}")
+        store.save(prefs)
+        store.destination = .folder("/tmp/x")
+        XCTAssertEqual(store.lastPreferences, prefs)
+        XCTAssertEqual(store.destination, .folder("/tmp/x"))
+        XCTAssertEqual(prefs.options.format, .png)
+        XCTAssertEqual(prefs.options.channels, .separate)
+
+        defaults.set(Data(#"{"format":"tiff","scale":7,"kind":"nope"}"#.utf8), forKey: ExportSettingsStore.preferencesKey)
+        let partial = try XCTUnwrap(store.lastPreferences)
+        XCTAssertEqual(partial.format, .tiff)
+        XCTAssertEqual(partial.scale, 1, "invalid scale keeps the default")
+        XCTAssertEqual(partial.kind, .rendered)
+        var raw = ExportPreferences()
+        raw.kind = .raw
+        XCTAssertEqual(raw.options.format, .tiffRaw)
+        XCTAssertFalse(raw.options.scaleBar)
+        XCTAssertEqual(raw.fileExtension, "tif")
+    }
+
+    // MARK: Export placement
+
+    func testExportNamesAndPlacementFollowTemplateAndPolicy() throws {
+        let date = Date(timeIntervalSince1970: 1_796_000_000)
+        let names = ExportPlacement.names(template: NamingTemplate(pattern: "{series}_{mode}"), series: "rfp gfp lc3",
+                                          channels: ["Ch1", "Ch3"], separate: true, mode: "MIP", date: date)
+        XCTAssertEqual(names, ["rfp gfp lc3_MIP", "rfp gfp lc3_MIP_Ch3"], "without {channel} names stay unique")
+        XCTAssertEqual(ExportPlacement.names(template: NamingTemplate(pattern: "{series}_{channel}"), series: "s",
+                                             channels: ["Ch1", "Ch2"], separate: true, mode: "", date: date),
+                       ["s_Ch1", "s_Ch2"])
+
+        let staging = dir.appendingPathComponent("stage")
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        func produce(_ n: Int) throws -> [URL] {
+            try (0..<n).map { i in
+                let url = staging.appendingPathComponent("p\(i)-\(UUID().uuidString).jpg")
+                try Data([UInt8(i)]).write(to: url)
+                return url
+            }
+        }
+        let first = try ExportPlacement.place(try produce(1), names: ["a"], fileExtension: "jpg", in: dir, policy: .addNumber)
+        XCTAssertEqual(first.written.map(\.lastPathComponent), ["a.jpg"])
+        let second = try ExportPlacement.place(try produce(1), names: ["a"], fileExtension: "jpg", in: dir, policy: .addNumber)
+        XCTAssertEqual(second.written.map(\.lastPathComponent), ["a 2.jpg"])
+        let skipped = try ExportPlacement.place(try produce(1), names: ["a"], fileExtension: "jpg", in: dir, policy: .skip)
+        XCTAssertEqual(skipped, ExportOutcome(written: [], skipped: 1))
+        let replaced = try ExportPlacement.place(try produce(2), names: ["a", "b"], fileExtension: "jpg", in: dir,
+                                                 policy: .replace)
+        XCTAssertEqual(replaced.written.map(\.lastPathComponent), ["a.jpg", "b.jpg"])
+        XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent("b.jpg")), Data([1]))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: staging.path), [], "staging emptied")
+    }
+
+    func testExportToastWording() {
+        let en = L10n(code: "en"), tr = L10n(code: "tr")
+        let u = URL(fileURLWithPath: "/tmp/a.jpg")
+        XCTAssertEqual(WindowModel.exportMessage(ExportOutcome(written: [u], skipped: 0), l10n: en), "Exported 1 file")
+        XCTAssertEqual(WindowModel.exportMessage(ExportOutcome(written: [u, u, u], skipped: 1), l10n: en),
+                       "Exported 3 files · 1 skipped")
+        XCTAssertEqual(WindowModel.exportMessage(ExportOutcome(written: [], skipped: 2), l10n: en),
+                       "Skipped 2 files that already exist")
+        XCTAssertEqual(WindowModel.exportMessage(ExportOutcome(written: [u, u], skipped: 0), l10n: tr),
+                       "2 dosya dışa aktarıldı")
+    }
+
+    func testExportErrorsNameTheFolderProblem() {
+        XCTAssertEqual(UserFacingError(exportError: CocoaError(.fileWriteNoPermission)), .cannotWriteFolder)
+        XCTAssertEqual(UserFacingError(exportError: CocoaError(.fileWriteOutOfSpace)), .diskFull)
+        XCTAssertEqual(UserFacingError(exportError: LIFRenderError.exportFailed("x")), .saveFailed)
+        let en = L10n(code: "en"), tr = L10n(code: "tr")
+        for kind in [UserFacingError.cannotWriteFolder, .diskFull] {
+            XCTAssertNotEqual(kind.message(en), kind.message(tr))
+        }
+    }
+
+    // MARK: Info tab
+
+    private func richSeries() -> LIFSeries {
+        let channel = { (i: Int) in
+            LIFChannel(index: i, bitDepth: 8, bytesPerSample: 1, bytesInc: 0, tag: 0, lutName: "Green", defaultLUT: .green)
+        }
+        return LIFSeries(id: 0, name: "rfp gfp lc3", path: [], memoryBlockName: "MemBlock_1", memorySize: 0,
+                         width: 1024, height: 1024, depth: 5, frames: 1, tiles: 1,
+                         channels: [channel(0), channel(1), channel(2)], dimensions: [],
+                         pixelSizeMicrons: PixelSize(x: 0.142, y: 0.142), zStepMicrons: -3.65,
+                         metadata: LIFMetadata(objective: "HC PL APO CS2 40x/1.30 OIL", magnification: 40,
+                                               numericalAperture: 1.3, zoom: 2, pinholeAiry: 1,
+                                               lasers: ["Diode 405", "Argon"], systemType: "TCS SP8"))
+    }
+
+    func testInfoGroupsShowFileValuesAndDashesForMissing() {
+        let en = L10n(code: "en")
+        let facts = InfoModel.FileFacts(fileName: "x.lif", bytes: 192_000_000, seriesIndex: 0, seriesCount: 29)
+        let groups = InfoModel.groups(richSeries(), file: facts, l10n: en)
+        XCTAssertEqual(groups.map(\.title), ["Image", "Objective", "Acquisition", "File"])
+        func value(_ g: Int, _ label: String) -> String? { groups[g].rows.first { $0.label == label }?.value }
+        XCTAssertEqual(value(0, "Dimensions"), "1024 × 1024 px")
+        XCTAssertEqual(value(0, "Pixel size"), "0.142 µm")
+        XCTAssertEqual(value(0, "Z step"), "3.65 µm")
+        XCTAssertEqual(value(0, "Field of view"), "145.4 × 145.4 × 14.6 µm")
+        XCTAssertEqual(value(1, "Magnification"), "40×")
+        XCTAssertEqual(value(1, "Numerical aperture"), "1.30")
+        XCTAssertEqual(value(1, "Immersion"), "Oil")
+        XCTAssertEqual(value(2, "Stand"), InfoModel.missing, "no stand in the file: a dash, not a guess")
+        XCTAssertEqual(value(2, "Date"), InfoModel.missing)
+        XCTAssertEqual(value(3, "Series"), "29 · this is 1 of 29")
+        XCTAssertEqual(InfoModel.groups(richSeries(), file: facts, l10n: L10n(code: "tr"))[0].rows[4].value, "0,142 µm")
+        XCTAssertNil(InfoModel.immersion("HC PL APO 20x/0.75 CS2"))
+        XCTAssertEqual(InfoModel.immersion("HC PL APO 63x/1.20 W CORR"), "Water")
+    }
+
+    func testInfoJSONIsValidAndHasObjectiveAndPixelSize() throws {
+        let facts = InfoModel.FileFacts(fileName: "x.lif", bytes: nil, seriesIndex: 2, seriesCount: 29)
+        let text = InfoModel.json(richSeries(), file: facts)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        let objective = try XCTUnwrap(object["objective"] as? [String: Any])
+        XCTAssertEqual(objective["name"] as? String, "HC PL APO CS2 40x/1.30 OIL")
+        XCTAssertEqual(objective["numericalAperture"] as? Double, 1.3)
+        let image = try XCTUnwrap(object["image"] as? [String: Any])
+        let pixel = try XCTUnwrap(image["pixelSizeMicrons"] as? [String: Any])
+        XCTAssertEqual(pixel["x"] as? Double, 0.142)
+        XCTAssertEqual(image["zStepMicrons"] as? Double, 3.65)
+        XCTAssertTrue((object["file"] as? [String: Any])?["bytes"] is NSNull, "missing values are null")
+        XCTAssertTrue((object["acquisition"] as? [String: Any])?["stand"] is NSNull)
+    }
+
+    // MARK: Settings
+
+    func testAgentsSnippetsAndPorts() {
+        let snippets = AppSettings.snippets(port: 7500, bridgePath: "/Applications/Odak.app/Contents/MacOS/odak-mcp")
+        XCTAssertEqual(snippets.map(\.client), ["Claude Code", "Claude Desktop", "Cursor / Codex"])
+        XCTAssertTrue(snippets[0].text.hasSuffix("http://127.0.0.1:7500/mcp"))
+        XCTAssertTrue(snippets[1].text.contains("odak-mcp"))
+        XCTAssertTrue(AppSettings.isValidPort(7421))
+        XCTAssertFalse(AppSettings.isValidPort(80))
+        XCTAssertFalse(AppSettings.isValidPort(70000))
+        XCTAssertEqual(AppSettings.defaultGPUBudgetMB, 512)
+    }
+}

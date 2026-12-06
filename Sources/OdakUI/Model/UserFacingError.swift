@@ -21,6 +21,10 @@ public enum UserFacingError: Equatable, Sendable {
     case noPermission
     /// A plane wider or taller than the canvas can show in one piece (no tiling yet).
     case planeTooLarge(width: Int, height: Int)
+    /// An export target folder that cannot be written (permissions, read-only volume, gone).
+    case cannotWriteFolder
+    /// The export ran out of disk space.
+    case diskFull
     case unknown
 
     /// Classifies any error the viewer can meet.
@@ -85,6 +89,8 @@ public enum UserFacingError: Equatable, Sendable {
             // Plain digits, like the "1024 × 1024" sizes elsewhere (no grouping separators).
             return l10n.format("This image is %@ × %@ pixels. Odak can show images up to %@ pixels on a side.",
                                String(width), String(height), String(CanvasModel.maxPlaneSide))
+        case .cannotWriteFolder: return l10n["Odak can’t save to this folder. Choose another destination."]
+        case .diskFull: return l10n["There isn’t enough free space to save the export."]
         case .unknown: return l10n["Something went wrong while reading this file."]
         }
     }
