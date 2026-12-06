@@ -22,10 +22,13 @@ products += [
 targets += [
     .target(name: "LIFRender", dependencies: ["LIFKit"], resources: [.process("Shaders.metal")]),
     .target(name: "OdakCore", dependencies: ["LIFKit", "LIFRender", "LIFMCP"]),
-    .executableTarget(name: "Odak", dependencies: ["OdakCore", "LIFKit", "LIFRender", "LIFMCP"]),
+    // SwiftUI views and view models; `Odak` keeps only `@main` and the app delegate so the UI is testable.
+    .target(name: "OdakUI", dependencies: ["OdakCore", "LIFKit", "LIFRender"], resources: [.process("Resources")]),
+    .executableTarget(name: "Odak", dependencies: ["OdakUI", "OdakCore", "LIFKit", "LIFRender", "LIFMCP"]),
     .executableTarget(name: "odak-mcp"),
     .testTarget(name: "LIFRenderTests", dependencies: ["LIFRender"]),
     .testTarget(name: "OdakCoreTests", dependencies: ["OdakCore"]),
+    .testTarget(name: "OdakUITests", dependencies: ["OdakUI", "OdakCore", "LIFKit", "LIFRender"]),
 ]
 #endif
 
@@ -36,6 +39,7 @@ for target in targets {
 
 let package = Package(
     name: "Odak",
+    defaultLocalization: "en",
     platforms: [.macOS(.v14)],
     products: products,
     targets: targets
