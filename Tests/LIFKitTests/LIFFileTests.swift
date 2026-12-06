@@ -94,6 +94,15 @@ final class LIFFileTests: XCTestCase {
         XCTAssertEqual(try f.plane(series: 1, channel: 0, z: 0).sample(x: 0, y: 0), 2)
     }
 
+    func testHostileSizesDoNotTrap() throws {
+        let xml = X.document(X.series(name: "evil", memory: "M1", size: 24,
+            channels: [.init(bits: 16, inc: 0)],
+            dims: [.init(id: 1, count: Int.max / 2, inc: 2), .init(id: 2, count: 3, inc: 8)]))
+        let f = try LIFFile(url: write(SyntheticLIF.make(xml: xml, blocks: [("M1", Data(repeating: 0, count: 24))])))
+        XCTAssertEqual(f.unreadable[0], .outOfRange("size overflow"))
+        XCTAssertThrowsError(try f.plane(series: 0, channel: 0, z: 0))
+    }
+
     func testHistogramAndAutoContrast() throws {
         let xml = X.document(X.series(name: "a", memory: "M1", size: 256,
             channels: [.init(bits: 8, inc: 0)],
