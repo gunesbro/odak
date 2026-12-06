@@ -281,6 +281,25 @@ v1.1 (not in this plan): named display presets applied across series/files; side
   series: [Int] | "all", files?: [path], destination, template, …same options)`
   returning a job id, plus `get_job(id)` and `cancel_job(id)`.
 
+
+### Findability and ease of use (owner request, 2026-12-06)
+
+- Every command is reachable from the menu bar (with its shortcut), the ⌘K
+  palette, and a toolbar button or context menu, under one consistent name
+  taken from the command registry (Task 15). macOS Help ▸ Search then finds
+  menu items for free.
+- Context menus exist on series rows (Open, Export…, Export Max Projection…,
+  Copy Name, Show in Finder, Select All in Group) and on channel cards (Solo,
+  Hide Others, Reset, Auto Contrast, Colour ▸, Copy/Paste Settings).
+- Icon-only controls have tooltips with the name and shortcut, and
+  accessibility labels.
+- The empty state teaches three things (drop a file, ⌘K, connect an agent)
+  and can be dismissed. There is no modal onboarding.
+- Undo is always available and named ("Undo Gamma Change"), so exploring is
+  safe.
+- Acceptance check (Task 9/13): each core task is findable in ≤ 2 clicks or
+  one shortcut from a cold start.
+
 ## Left to the builder
 
 - Swift MCP library choice vs hand-written JSON-RPC over HTTP.
