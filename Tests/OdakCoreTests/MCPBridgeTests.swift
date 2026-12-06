@@ -675,9 +675,9 @@ final class MCPBridgeTests: XCTestCase {
         messages.append(errorText(try await host.call(tool: "export_image", arguments: ["path": "/nonexistent/x.jpg"])))
         messages.append(errorText(try await host.call(tool: "get_histogram", arguments: ["channel": 3])))
         for m in messages {
-            for internal in ["LIFError", "outOfRange(", "ViewerError", "ToolFailure", "CocoaError", "NSError",
+            for internalName in ["LIFError", "outOfRange(", "ViewerError", "ToolFailure", "CocoaError", "NSError",
                              "Optional(", "DocumentID(", "Error Domain", "notALIF", "missingBlock("] {
-                XCTAssertFalse(m.contains(internal), "\"\(m)\" contains \(internal)")
+                XCTAssertFalse(m.contains(internalName), "\"\(m)\" contains \(internalName)")
             }
             XCTAssertTrue(m.first?.isUppercase == true || m.first == "z" || m.hasPrefix("/"), "\"\(m)\" starts like a sentence")
             XCTAssertTrue(m.hasSuffix("."), "\"\(m)\" ends with a full stop")
