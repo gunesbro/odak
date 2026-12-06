@@ -88,6 +88,9 @@ struct HTTPRequestParser {
 
     var bufferedByteCount: Int { buffer.count }
 
+    /// The head of a request whose body is still arriving.
+    var pendingHead: HTTPRequest? { pending?.head }
+
     /// Declared body length of a request whose head is parsed but whose body is still arriving.
     var pendingContentLength: Int? { pending?.length }
 
@@ -250,10 +253,22 @@ public final class HTTPServer: @unchecked Sendable {
     private var bufferedBodyBytes = 0
     private var _onStateChange: (@Sendable (ServerState) -> Void)?
     private var _onConnectionsChange: (@Sendable (Int) -> Void)?
+    /// State callbacks are enqueued here while `lock` is held, so they arrive in the order of the changes.
+    private let stateDelivery = DispatchQueue(label: "app.odak.mcp.http.state")
+    /// Tests only: when non-nil, every state change is appended in change order.
+    var stateChangeLog: [ServerState]? {
+        get { lock.synchronized { _stateChangeLog } }
+        set { lock.synchronized { _stateChangeLog = newValue } }
+    }
+    private var _stateChangeLog: [ServerState]?
 
     #if canImport(Network)
     let queue = DispatchQueue(label: "app.odak.mcp.http")
     private var listener: NWListener?
+    /// Incremented for every `start()`; callbacks carry the generation they were created for and act only
+    /// while it is still the current one.
+    private var generation: UInt64 = 0
+    private var listenerGeneration: UInt64 = 0
     private var startWaiter: StartWaiter?
     private var connections: [ObjectIdentifier: HTTPConnection] = [:]
     private var connectionsNotifyPending = false
@@ -279,14 +294,16 @@ public final class HTTPServer: @unchecked Sendable {
     public var boundPort: UInt16 { lock.synchronized { _boundPort } }
     public var state: ServerState { lock.synchronized { _state } }
 
-    /// Called on an arbitrary thread whenever `state` changes, including a listener failure after start.
+    /// Called whenever `state` changes, including a listener failure after start. Calls are made one at a time
+    /// on a private serial queue, in the order of the changes, so the last value delivered equals `state`.
     public var onStateChange: (@Sendable (ServerState) -> Void)? {
         get { lock.synchronized { _onStateChange } }
         set { lock.synchronized { _onStateChange = newValue } }
     }
 
     /// Called on an arbitrary thread with the number of open connections after it changes, at most 4 times
-    /// a second (the last value is always delivered).
+    /// a second (the last value is always delivered). Because of that throttle, one trailing call (with
+    /// count 0) may arrive up to 250 ms after `stop()`.
     public var onConnectionsChange: (@Sendable (Int) -> Void)? {
         get { lock.synchronized { _onConnectionsChange } }
         set { lock.synchronized { _onConnectionsChange = newValue } }
@@ -403,9 +420,12 @@ public final class HTTPServer: @unchecked Sendable {
         return host.isEmpty ? nil : (host, p)
     }
 
-    private func notifyState(_ s: ServerState) {
-        let callback = lock.synchronized { _onStateChange }
-        callback?(s)
+    /// Records a state change and enqueues its delivery. Call with `lock` held.
+    private func setState(_ s: ServerState) {
+        _state = s
+        _stateChangeLog?.append(s)
+        let callback = _onStateChange
+        stateDelivery.async { callback?(s) }
     }
 
     // MARK: Listener
@@ -423,24 +443,25 @@ public final class HTTPServer: @unchecked Sendable {
         params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: port)
 
         let listener = try NWListener(using: params)
-        let id = ObjectIdentifier(listener)
         let waiter = StartWaiter()
-        try lock.synchronized {
+        let id: UInt64 = try lock.synchronized {
             guard self.listener == nil else { throw HTTPServerError.alreadyRunning }
+            generation += 1
             self.listener = listener
+            listenerGeneration = generation
             self.startWaiter = waiter
-            _state = .starting
+            setState(.starting)
+            return generation
         }
-        notifyState(.starting)
 
-        // Late callbacks from an older listener are ignored: every handler checks the listener's identity.
+        // Late callbacks from an older listener are ignored: every handler checks its generation.
         listener.stateUpdateHandler = { [weak self] state in self?.listenerStateChanged(state, id: id) }
         listener.newConnectionHandler = { [weak self] connection in
             guard let self else { connection.cancel(); return }
             self.accept(connection, from: id)
         }
         // `stop()` may already have run (e.g. from an `onStateChange` callback); then the waiter has failed.
-        if lock.synchronized({ self.listener === listener }) { listener.start(queue: queue) }
+        if lock.synchronized({ isCurrent(id) }) { listener.start(queue: queue) }
 
         try await withTaskCancellationHandler {
             try await waiter.wait()
@@ -450,40 +471,39 @@ public final class HTTPServer: @unchecked Sendable {
     }
 
     /// Stops listening and closes every connection (in-flight requests are cancelled). A pending `start()`
-    /// throws `CancellationError`.
+    /// throws `CancellationError`. `onStateChange` gets `.stopped`; `onConnectionsChange` may still get one
+    /// trailing call (count 0) up to 250 ms later.
     public func stop() {
-        let (l, waiter, open, wasActive): (NWListener?, StartWaiter?, [HTTPConnection], Bool) = lock.synchronized {
+        let (l, waiter, open): (NWListener?, StartWaiter?, [HTTPConnection]) = lock.synchronized {
             let l = listener
             let w = startWaiter
-            let wasActive = l != nil
             listener = nil
             startWaiter = nil
             _isRunning = false
             _boundPort = 0
-            if wasActive { _state = .stopped }
+            if l != nil { setState(.stopped) }
             let open = Array(connections.values)
             connections = [:]
-            return (l, w, open, wasActive)
+            return (l, w, open)
         }
         l?.cancel()
         waiter?.finish(.failure(CancellationError()))
-        if wasActive { notifyState(.stopped) }
         if !open.isEmpty {
             queue.async { for c in open { c.close() } }
             connectionsChanged()
         }
     }
 
-    private func isCurrent(_ id: ObjectIdentifier) -> Bool {
-        listener.map(ObjectIdentifier.init) == id  // call with `lock` held
+    private func isCurrent(_ id: UInt64) -> Bool {
+        listener != nil && listenerGeneration == id  // call with `lock` held
     }
 
-    private func abortStart(id: ObjectIdentifier) {
+    private func abortStart(id: UInt64) {
         let starting = lock.synchronized { isCurrent(id) && startWaiter != nil }
         if starting { stop() }
     }
 
-    private func listenerStateChanged(_ state: NWListener.State, id: ObjectIdentifier) {
+    private func listenerStateChanged(_ state: NWListener.State, id: UInt64) {
         switch state {
         case .ready:
             let ready: (UInt16, StartWaiter?)? = lock.synchronized {
@@ -491,13 +511,12 @@ public final class HTTPServer: @unchecked Sendable {
                 let port = listener.port?.rawValue ?? 0
                 _boundPort = port
                 _isRunning = true
-                _state = .running(port: port)
+                setState(.running(port: port))
                 let w = startWaiter
                 startWaiter = nil
                 return (port, w)
             }
             guard let ready else { return }
-            notifyState(.running(port: ready.0))
             ready.1?.finish(.success(()))
         case .failed(let error), .waiting(let error):
             listenerFailed(id: id, error: error)
@@ -509,7 +528,7 @@ public final class HTTPServer: @unchecked Sendable {
         }
     }
 
-    private func listenerFailed(id: ObjectIdentifier, error: Error) {
+    private func listenerFailed(id: UInt64, error: Error) {
         let message = String(describing: error)
         let ended: (NWListener?, StartWaiter?, [HTTPConnection])? = lock.synchronized {
             guard isCurrent(id) else { return nil }
@@ -519,7 +538,7 @@ public final class HTTPServer: @unchecked Sendable {
             startWaiter = nil
             _isRunning = false
             _boundPort = 0
-            _state = .failed(message)
+            setState(.failed(message))
             let open = Array(connections.values)
             connections = [:]
             return (l, w, open)
@@ -527,7 +546,6 @@ public final class HTTPServer: @unchecked Sendable {
         guard let ended else { return }
         let open = ended.2
         ended.0?.cancel()
-        notifyState(.failed(message))
         ended.1?.finish(.failure(error))
         if !open.isEmpty {
             queue.async { for c in open { c.close() } }
@@ -535,7 +553,7 @@ public final class HTTPServer: @unchecked Sendable {
         }
     }
 
-    private func accept(_ nw: NWConnection, from id: ObjectIdentifier) {
+    private func accept(_ nw: NWConnection, from id: UInt64) {
         let c = HTTPConnection(connection: nw, server: self, queue: queue)
         let admitted: Bool = lock.synchronized {
             guard isCurrent(id), _isRunning, connections.count < maxConnections else { return false }
@@ -659,8 +677,13 @@ final class HTTPConnection: @unchecked Sendable {
             }
             if let data, !data.isEmpty {
                 self.parser.append(data)
-                // Pipelined bytes beyond one maximal request while busy: refuse to buffer more.
-                if self.parser.bufferedByteCount > self.parser.maxBodyBytes + HTTPRequestParser.maxHeaderBytes {
+                // Buffering bounds. While a request is being handled or its response written, input that
+                // arrives (pipelined requests) may use at most `maxHeaderBytes`; beyond that the connection is
+                // closed, which cancels the request. Otherwise a request is buffered up to its head plus its
+                // body, and the body is charged to the global budget once the head is parsed.
+                let busy = self.inFlight != nil || self.writing
+                let limit = busy ? HTTPRequestParser.maxHeaderBytes : self.parser.maxBodyBytes + HTTPRequestParser.maxHeaderBytes
+                if self.parser.bufferedByteCount > limit {
                     self.close()
                     return
                 }
@@ -683,9 +706,16 @@ final class HTTPConnection: @unchecked Sendable {
                 }
                 reserved = length
             }
-            if parser.pendingExpectsContinue, !continueSent {
-                continueSent = true
-                connection.send(content: Data("HTTP/1.1 100 Continue\r\n\r\n".utf8), completion: .idempotent)
+            // 100 Continue only to HTTP/1.1 clients whose Host/Origin pass; a rejected one learns it now.
+            if parser.pendingExpectsContinue, !continueSent, let head = parser.pendingHead {
+                if let reason = server.rejectionReason(head) {
+                    rejectAndDrain(.error(403, reason))
+                    return
+                }
+                if head.version == "HTTP/1.1" {
+                    continueSent = true
+                    connection.send(content: Data("HTTP/1.1 100 Continue\r\n\r\n".utf8), completion: .idempotent)
+                }
             }
         case .failure(let status, let message):
             rejectAndDrain(.error(status, message))

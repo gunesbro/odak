@@ -105,6 +105,32 @@ final class MCPServerTests: XCTestCase {
         XCTAssertEqual(modern.json?["error"]?["code"], -32602)
     }
 
+    /// A host that would happily run any tool name: the server must still refuse names it did not list.
+    private final class PermissiveHost: LIFMCPHost, @unchecked Sendable {
+        private let lock = NSLock()
+        private var _calls: [String] = []
+        var calls: [String] { lock.synchronized { _calls } }
+        let tools = [ToolSpec(name: "echo", description: "", inputSchema: ["type": "object"])]
+        func call(tool: String, arguments: JSONValue) async throws -> ToolResult {
+            lock.synchronized { _calls.append(tool) }
+            return ToolResult(content: [.text("accepted \(tool)")])
+        }
+        func listResources() async -> [(uri: String, name: String, mimeType: String)] { [] }
+        func readResource(uri: String) async throws -> String { "" }
+    }
+
+    func testServerRejectsUnlistedToolsBeforeCallingTheHost() async {
+        let host = PermissiveHost()
+        let server = MCPServer(host: host, version: "1")
+        let r = await server.handle(body: Wire.message("tools/call", params: ["name": "ghost"]), headers: [:])
+        XCTAssertEqual(r.json?["error"]?["code"], -32602)
+        XCTAssertEqual(r.json?["error"]?["message"], "Unknown tool: ghost")
+        XCTAssertEqual(host.calls, [], "the host is never asked to run an unlisted tool")
+        let ok = await server.handle(body: Wire.message("tools/call", params: ["name": "echo"]), headers: [:])
+        XCTAssertEqual(ok.json?["result"]?["content"]?[0]?["text"], "accepted echo")
+        XCTAssertEqual(host.calls, ["echo"])
+    }
+
     func testHostMCPErrorBecomesJSONRPCError() async {
         let (server, _) = makeServer()
         let r = await server.handle(body: Wire.message("tools/call", id: 9, params: ["name": "mcpfail"]), headers: [:])

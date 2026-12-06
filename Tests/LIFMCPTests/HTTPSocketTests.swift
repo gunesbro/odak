@@ -383,6 +383,81 @@ final class HTTPSocketTests: XCTestCase {
         let dropped = await waitUntil(timeout: 10) { http.activeConnectionCount == 0 }
         XCTAssertTrue(dropped, "a stalled write must not pin the connection")
     }
+
+    // MARK: - Fix round 2
+
+    func testStateCallbacksArriveInChangeOrderUnderContention() async throws {
+        let http = HTTPServer(port: 0, server: MCPServer(host: FakeHost(), version: "1.0"))
+        http.stateChangeLog = []
+        let delivered = Recorder<ServerState>()
+        http.onStateChange = { delivered.append($0) }
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<4 {
+                group.addTask {
+                    for _ in 0..<15 {
+                        try? await http.start()
+                        await Task.yield()
+                        http.stop()
+                    }
+                }
+            }
+            for _ in 0..<2 {
+                group.addTask {
+                    for _ in 0..<40 {
+                        http.stop()
+                        await Task.yield()
+                    }
+                }
+            }
+        }
+        http.stop()
+        let log = try XCTUnwrap(http.stateChangeLog)
+        XCTAssertGreaterThan(log.count, 4)
+        let drained = await waitUntil(timeout: 3) { delivered.values.count == log.count }
+        XCTAssertTrue(drained, "delivered \(delivered.values.count) of \(log.count)")
+        XCTAssertEqual(delivered.values, log, "callbacks arrive in the order of the changes")
+        XCTAssertEqual(delivered.values.last, http.state)
+        XCTAssertEqual(http.state, .stopped)
+    }
+
+    func testPipelinedInputWhileBusyIsCappedAtMaxHeaderBytes() async throws {
+        let (http, host, _) = try await startServer()
+        defer { http.stop() }
+        var payload = Wire.raw(host: "127.0.0.1:\(http.boundPort)", body: Wire.message("tools/call", params: ["name": "sleep"]))
+        payload.append(Data(repeating: 0x61, count: 4 * HTTPRequestParser.maxHeaderBytes))
+        let r = await rawExchange(port: http.boundPort, payload: payload)
+        XCTAssertTrue(r.response.isEmpty, String(decoding: r.response, as: UTF8.self))
+        XCTAssertLessThan(r.elapsed, 3)
+        let cancelled = await waitUntil(timeout: 2) { host.sleepCancelledAt != nil }
+        XCTAssertTrue(cancelled, "closing the connection cancels the in-flight request")
+        XCTAssertEqual(http.activeConnectionCount, 0)
+    }
+
+    func testContinueRequiresValidHostAndHTTP11() async throws {
+        let (http, _, _) = try await startServer()
+        defer { http.stop() }
+        let port = http.boundPort
+        let body = Wire.message("ping", id: 3)
+
+        let bad = await rawExchange(port: port, payload: Data(
+            "POST /mcp HTTP/1.1\r\nHost: evil.com:\(port)\r\nExpect: 100-continue\r\nContent-Length: \(body.count)\r\n\r\n".utf8))
+        let badText = String(decoding: bad.response, as: UTF8.self)
+        XCTAssertTrue(badText.hasPrefix("HTTP/1.1 403"), badText)
+        XCTAssertFalse(badText.contains("100 Continue"))
+
+        let old = await offPool { () -> (first: Data, rest: String) in
+            let c = RawClient(port: port, recvTimeoutSeconds: 1)
+            defer { c.close() }
+            c.send(Data("POST /mcp HTTP/1.0\r\nHost: 127.0.0.1:\(port)\r\nExpect: 100-continue\r\nContent-Length: \(body.count)\r\n\r\n".utf8))
+            let first = c.read(until: { _ in true })  // times out after 1 s if nothing is sent
+            c.send(body)
+            let rest = c.read(until: { _ in false })
+            return (first.data, String(decoding: rest.data, as: UTF8.self))
+        }
+        XCTAssertTrue(old.first.isEmpty, "no 100 Continue for HTTP/1.0: \(String(decoding: old.first, as: UTF8.self))")
+        XCTAssertTrue(old.rest.hasPrefix("HTTP/1.1 200 OK"), old.rest)
+        XCTAssertTrue(old.rest.contains(#""id":3"#))
+    }
 }
 
 /// Runs blocking work on a global queue, off the cooperative pool.
