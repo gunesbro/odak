@@ -152,49 +152,49 @@ public struct MainWindow: View {
 
     // MARK: Toolbar
 
-    /// Toolbar insets and spacing the measurements below do not see (both ends, between back/forward and the
-    /// title, before the trailing items), with room to spare: an item wider than the space would move to the
-    /// overflow menu; the flexible space before the trailing items takes what is left.
-    static let toolbarChrome: CGFloat = 64
+    /// Toolbar insets and item spacing the measurements below do not see (both ends, around the title), with a few
+    /// points to spare: an item wider than the space would move to the overflow menu.
+    static let toolbarChrome: CGFloat = 48
     /// The traffic lights and the sidebar button, in the detail's toolbar when the sidebar is hidden (or there is
     /// no sidebar: the empty state).
     static let windowControlsWidth: CGFloat = 124
 
     /// The title's width: the free space between back/forward and the trailing controls, so the title is centred
-    /// in it as in the Main board (`flex:1; align-items:center`). `.principal` centres it on the column and lets
-    /// the trailing controls push it aside.
+    /// in it as in the Main board (`flex:1; align-items:center`); a title item of its own width would be centred
+    /// on the column and pushed aside by the trailing controls.
     private var titleWidth: CGFloat {
         let windowControls = model.document == nil || columns == .detailOnly ? Self.windowControlsWidth : 0
-        let trailing = trailingWidths.values.reduce(0, +) + CGFloat(max(trailingWidths.count - 1, 0)) * 8
+        let shown = trailingWidths.values.filter { $0 > 0 }
+        let trailing = shown.reduce(0, +) + CGFloat(max(shown.count - 1, 0)) * 8
         return max(120, detailWidth - navigationWidth - trailing - windowControls - Self.toolbarChrome)
     }
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        // Back/forward and the title (filling the free space, centred in it) lead; the toolbar's flexible space
-        // takes any rounding, so the trailing controls stay at the window's right edge with Export last.
         ToolbarItem(placement: .navigation) {
-            HStack(spacing: 10) {
-                HStack(spacing: 2) {
-                    Button { model.goBack() } label: { Image(systemName: "chevron.left") }
-                        .help(AppCommands.help(CommandID.back, l10n))
-                        .accessibilityLabel(AppCommands.title(CommandID.back, l10n))
-                        .disabled(!model.canGoBack)
-                    Button { model.goForward() } label: { Image(systemName: "chevron.right") }
-                        .help(AppCommands.help(CommandID.forward, l10n))
-                        .accessibilityLabel(AppCommands.title(CommandID.forward, l10n))
-                        .disabled(!model.canGoForward)
-                }
-                .measuringWidth { navigationWidth = $0 }
-                Group {
-                    if let doc = model.document {
-                        DocumentTitle(model: model, document: doc)
-                    } else {
-                        ToolbarTitle(title: "Odak", subtitle: l10n["No file open"])
-                    }
-                }
-                .frame(width: titleWidth)
+            HStack(spacing: 2) {
+                Button { model.goBack() } label: { Image(systemName: "chevron.left") }
+                    .help(AppCommands.help(CommandID.back, l10n))
+                    .accessibilityLabel(AppCommands.title(CommandID.back, l10n))
+                    .disabled(!model.canGoBack)
+                Button { model.goForward() } label: { Image(systemName: "chevron.right") }
+                    .help(AppCommands.help(CommandID.forward, l10n))
+                    .accessibilityLabel(AppCommands.title(CommandID.forward, l10n))
+                    .disabled(!model.canGoForward)
             }
+            .measuringWidth { navigationWidth = $0 }
+        }
+        // The centred item, as wide as the free space: the toolbar cannot centre it on the column, so it sits
+        // between back/forward and the trailing controls (which stay flush right), and the title is centred in it.
+        ToolbarItem(placement: .principal) {
+            Group {
+                if let doc = model.document {
+                    DocumentTitle(model: model, document: doc)
+                } else {
+                    ToolbarTitle(title: "Odak", subtitle: l10n["No file open"])
+                }
+            }
+            .frame(width: titleWidth)
         }
         // Separate items, as the toolbar lays them out flush with the window's right edge; each reports its width
         // for `titleWidth`.
@@ -247,6 +247,7 @@ extension View {
             Color.clear
                 .onAppear { report(geometry.size.width) }
                 .onChange(of: geometry.size.width) { _, width in report(width) }
+                .onDisappear { report(0) }
         })
     }
 }
