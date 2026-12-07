@@ -139,6 +139,8 @@ final class ReadmeSnapshotTests: XCTestCase {
             sample.model.canvas.imageRevision == sample.document.revision
                 && (sample.model.thumbnails?.loadingCount ?? 0) == 0
         }
+        // As the app's `WindowConfigurator` does: the toolbar's centred title replaces the window's own.
+        window.titleVisibility = .hidden
         spin(1.0)
         window.contentView?.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
