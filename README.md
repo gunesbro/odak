@@ -1,12 +1,160 @@
 # Odak
 
-Native macOS viewer for Leica LAS X `.lif` confocal files: per-channel contrast, colour and visibility, Z-stack navigation with max projection, JPEG/PNG/TIFF export, and an embedded MCP server so AI agents (Claude, Cursor, Codex...) can drive it.
+Odak is a small, native macOS viewer for Leica LAS X `.lif` confocal files. It opens multi-gigabyte
+projects in well under a second by memory-mapping them, shows each series with per-channel contrast,
+colour and visibility, scrubs through Z stacks or shows their maximum-intensity projection, and exports what
+you see. An embedded MCP server lets AI agents such as Claude, Cursor or Codex open files, adjust channels and
+take snapshots on your behalf. Everything runs locally.
 
-## Build
+- Series list with folders, search and thumbnails; acquisition metadata in the inspector.
+- Per channel: show or hide, LUT colour, black and white points on a live histogram, gamma.
+- Z bar with slice stepping, and a maximum-intensity projection over Z.
+- Export as JPEG, PNG or 8-bit TIFF (composite or one file per channel, optional scale bar), or raw TIFF
+  at the native bit depth with pixel size for ImageJ/Fiji.
+- Display settings are remembered in a small sidecar file next to each `.lif` (`<name>.lif.odak.json`).
+  The `.lif` itself is never modified.
+- English and Turkish interface (Settings ▸ General ▸ Language).
+- MCP server on `127.0.0.1` for AI agents, plus an `odak-mcp` stdio bridge for clients that start servers
+  themselves (Claude Desktop).
+
+## Install
+
+Odak needs macOS 14 (Sonoma) or later on an Apple silicon Mac.
+
+1. Download the **`Odak-arm64`** artifact from the latest successful
+   [CI run](https://github.com/gunesbro/odak/actions/workflows/ci.yml). It contains `Odak-arm64.zip`.
+2. Unzip it (double-click `Odak-arm64.zip`) and move **Odak.app** to your Applications folder.
+3. The first time, open it like this. Odak is **ad-hoc signed and not notarized** (it has no Apple
+   Developer ID yet), so macOS will not open it with a plain double-click.
+   - **macOS 14:** right-click Odak.app ▸ **Open**, then click **Open** in the dialog.
+   - **macOS 15:** double-click Odak.app and close the warning. Then go to **System Settings ▸ Privacy &
+     Security**, scroll down to the message about Odak and click **Open Anyway**. Confirm with your password.
+
+   From then on it opens normally. If you prefer the Terminal, `xattr -dr com.apple.quarantine
+   /Applications/Odak.app` has the same effect.
+
+## Use
+
+- **Open a file:** File ▸ Open… (⌘O), drag a `.lif` onto the window or the Dock icon, or double-click it in
+  Finder (Odak registers itself as a viewer for `.lif`). File ▸ Open Recent lists recent files.
+- **Pick a series** in the sidebar. Use the search field to filter by name. ⌘[ and ⌘] go back and forward.
+- **Channels:** ⌘1…⌘9 toggle channels. In the channel panel, drag the black and white points on the
+  histogram, type exact values, change the colour, or set the gamma.
+- **Z:** drag the Z bar at the bottom, or press ← and → while the image has focus.
+- **Max projection:** press M (with the image focused) or use View ▸ Max Projection.
+- **Zoom:** ⌘+ and ⌘−, ⌘0 to fit, ⌥⌘0 for actual size, or pinch on a trackpad. Two-finger scroll pans.
+- **Export:** ⇧⌘E opens the export sheet, ⌥⇧⌘E exports the max projection, and ⌘E repeats the last
+  export with the same settings. Defaults are set in Settings ▸ Export.
+- **Metadata:** ⌘I shows objective, pixel size, Z step, lasers and other acquisition details.
+- **Command palette (⌘K):** coming soon.
+
+## Connect an AI agent
+
+Odak's MCP server starts with the app and listens on `http://127.0.0.1:7421/mcp` (Settings ▸ Agents shows
+the status, lets you change the port or turn the server off, and has these snippets ready to copy).
+
+**Claude Code** (terminal):
 
 ```sh
-swift build
-swift test
+claude mcp add --transport http odak http://127.0.0.1:7421/mcp
 ```
 
-macOS 14+ and Xcode 16 are required for the app. `LIFKit` and `LIFMCP` also build on Linux.
+**Claude Desktop** (`~/Library/Application Support/Claude/claude_desktop_config.json`). This uses the
+bundled stdio bridge, which starts Odak in the background if it is not running:
+
+```json
+{
+  "mcpServers": {
+    "odak": {
+      "command": "/Applications/Odak.app/Contents/MacOS/odak-mcp",
+      "args": ["--port", "7421"]
+    }
+  }
+}
+```
+
+**Cursor** (`~/.cursor/mcp.json`):
+
+```json
+{"mcpServers":{"odak":{"url":"http://127.0.0.1:7421/mcp"}}}
+```
+
+**Codex** (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.odak]
+url = "http://127.0.0.1:7421/mcp"
+```
+
+Any other client that speaks MCP over Streamable HTTP can use `http://127.0.0.1:7421/mcp` directly. Agents
+work on the files you open, and on files they open with `open_file`; each gets a window, so you can watch.
+
+### MCP tools
+
+| Tool | What it does |
+|---|---|
+| `list_documents` | Lists the open `.lif` files with their ids and which one is frontmost. |
+| `open_file` | Opens a `.lif` by absolute path and returns its series and view state. |
+| `list_series` | Lists a document's series: size, depth, frames, channels, pixel size, readability. |
+| `select_series` | Shows another series (Z goes to the middle plane, projection resets). |
+| `get_state` | Reads the view: series, Z, projection, zoom and every channel's settings. |
+| `set_channel` | Changes one channel's visibility, colour, min/max or gamma. |
+| `auto_contrast` | Sets min/max from histogram percentiles of the current plane. |
+| `set_z` | Shows another Z plane (0-based). |
+| `set_projection` | Switches between a single plane and the max projection. |
+| `get_histogram` | Returns the 256-bin histogram of a channel as shown. |
+| `get_snapshot` | Returns a PNG of what the viewer shows, downscaled to `max_px`. |
+| `export_image` | Exports the current view as JPEG, PNG, TIFF or raw TIFF. |
+| `get_metadata` | Returns acquisition metadata: objective, NA, pinhole, lasers, pixel size, date. |
+
+## Build from source
+
+Requirements: macOS 14+, Xcode 16 (Swift 5.10 or later). There are no third-party dependencies.
+
+```sh
+swift build            # debug build
+swift test             # unit, render and MCP tests (Metal needed for the render tests)
+swift run Odak         # run the app from the build folder
+Scripts/make-app.sh    # build/Odak.app (arm64, stripped, ad-hoc signed) and build/Odak-arm64.zip
+```
+
+`Scripts/make-app.sh` also draws the app icon (`Scripts/make-icon.swift`), checks the signature with
+`codesign --verify --deep --strict` and runs `Odak --self-check`, which loads the bundled resources and
+compiles the Metal shader without showing a window. `LIFKit`, `LIFMCP` and the bridge also build and test
+on Linux.
+
+## Performance
+
+Targets: open a 2 GB file in under 1 s; Z stepping at 60 fps (p95 ≤ 16 ms per step) for 1024² × 3
+channels; under 400 MB resident memory after opening a 2 GB file; about 0 % CPU when idle.
+
+`.github/workflows/perf.yml` (run by hand) generates a 2.26 GB synthetic file (60 series × 1024² × 3
+channels × 12 Z, 8-bit) with `Scripts/gen-large-lif.swift` and measures it with `odak-bench`:
+
+**Not measured yet.** GitHub only runs hand-started workflows that are on the default branch, so the first
+run can happen once this branch is merged into `main`. The table will go here, with the date and runner.
+Real Leica files from the owner have not been measured either.
+
+## Privacy and security
+
+- The MCP server listens on the loopback interface (`127.0.0.1`) only. It rejects requests whose `Host` or
+  `Origin` header is not local, so web pages cannot reach it. You can turn it off in Settings ▸ Agents.
+- Odak makes no network connections of its own: no update checks, no telemetry, no analytics, no crash
+  reporting.
+- Files are only read. The only files Odak writes are your exports and the display-settings sidecar next to
+  each `.lif` (which you can turn off in Settings ▸ General).
+- The app is not sandboxed, so agents can open and export files wherever your user account can.
+
+## Known limitations
+
+- No time-lapse (T) playback and no tile-scan (mosaic) display yet: the first time point is shown.
+- No measurements, annotations or 3D rendering (not planned for v1).
+- `.lof` files (single-image LAS X exports) are planned for v1.1.
+- Built and tested for Apple silicon only; Intel Macs are untested.
+- Ad-hoc signed and not notarized: the first launch needs the steps under [Install](#install).
+- The command palette (⌘K), channel solo, colour-blind-safe palettes and batch export are still being
+  built.
+
+## Licence
+
+TBD by the owner.
