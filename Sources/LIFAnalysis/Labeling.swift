@@ -5,65 +5,71 @@
 
 enum SegLabeling {
     /// Labels the `true` pixels of a row-major mask. Returns the label image and the number of components.
+    /// Run-based union-find: runs of a row join the overlapping runs of the row above (touching diagonally too
+    /// when 8-connected); components are then numbered by their first run in raster order.
     static func label(_ mask: [Bool], width: Int, height: Int, eightConnected: Bool) -> (labels: [Int32], count: Int) {
         var labels = [Int32](repeating: 0, count: width * height)
         guard width > 0, height > 0 else { return (labels, 0) }
-        var parent: [Int32] = [0]
+        var runStart = [Int32](), runEnd = [Int32](), runRow = [Int32](), parent = [Int32]()
+        runStart.reserveCapacity(1024)
+        runEnd.reserveCapacity(1024)
+        runRow.reserveCapacity(1024)
         parent.reserveCapacity(1024)
         @inline(__always)
-        func find(_ a: Int32) -> Int32 {
+        func find(_ a: Int) -> Int {
             var x = a
-            while parent[Int(x)] != x {
-                let up = parent[Int(parent[Int(x)])]
-                parent[Int(x)] = up   // path halving
+            while Int(parent[x]) != x {
+                let up = Int(parent[Int(parent[x])])
+                parent[x] = Int32(up)   // path halving
                 x = up
             }
             return x
         }
-        @inline(__always)
-        func merge(_ current: Int32, _ other: Int32) -> Int32 {
-            if current == 0 { return find(other) }
-            let ra = find(current), rb = find(other)
-            if ra == rb { return ra }
-            let lo = min(ra, rb)
-            parent[Int(max(ra, rb))] = lo
-            return lo
-        }
+        let reach = eightConnected ? 1 : 0
+        var previousFirst = 0, previousCount = 0
         mask.withUnsafeBufferPointer { m in
-            labels.withUnsafeMutableBufferPointer { lab in
-                for y in 0..<height {
-                    let row = y * width
-                    for x in 0..<width {
-                        let i = row + x
-                        guard m[i] else { continue }
-                        var current: Int32 = 0
-                        if y > 0 {
-                            let up = i - width
-                            if eightConnected && x > 0 && lab[up - 1] != 0 { current = merge(current, lab[up - 1]) }
-                            if lab[up] != 0 { current = merge(current, lab[up]) }
-                            if eightConnected && x + 1 < width && lab[up + 1] != 0 { current = merge(current, lab[up + 1]) }
-                        }
-                        if x > 0 && lab[i - 1] != 0 { current = merge(current, lab[i - 1]) }
-                        if current == 0 {
-                            current = Int32(parent.count)
-                            parent.append(current)
-                        }
-                        lab[i] = current
+            for y in 0..<height {
+                let row = y * width
+                let first = runStart.count
+                var x = 0
+                while x < width {
+                    guard m[row + x] else {
+                        x += 1
+                        continue
+                    }
+                    let start = x
+                    while x < width && m[row + x] { x += 1 }
+                    let run = runStart.count
+                    runStart.append(Int32(start))
+                    runEnd.append(Int32(x))
+                    runRow.append(Int32(y))
+                    parent.append(Int32(run))
+                    // Join the overlapping runs of the previous row.
+                    for k in previousFirst..<(previousFirst + previousCount) {
+                        let ps = Int(runStart[k]), pe = Int(runEnd[k])
+                        if pe + reach <= start { continue }
+                        if ps >= x + reach { break }
+                        let ra = find(run), rb = find(k)
+                        if ra != rb { parent[max(ra, rb)] = Int32(min(ra, rb)) }
                     }
                 }
+                previousFirst = first
+                previousCount = runStart.count - first
             }
         }
-        // Renumber in raster order of first appearance.
-        var newLabel = [Int32](repeating: 0, count: parent.count)
+        // Number components by their first run in raster order and paint the runs.
+        var number = [Int32](repeating: 0, count: parent.count)
         var next: Int32 = 0
         labels.withUnsafeMutableBufferPointer { lab in
-            for i in 0..<lab.count where lab[i] != 0 {
-                let root = Int(find(lab[i]))
-                if newLabel[root] == 0 {
+            for run in 0..<parent.count {
+                let root = find(run)
+                if number[root] == 0 {
                     next += 1
-                    newLabel[root] = next
+                    number[root] = next
                 }
-                lab[i] = newLabel[root]
+                let value = number[root]
+                let base = Int(runRow[run]) * width
+                for x in Int(runStart[run])..<Int(runEnd[run]) { lab[base + x] = value }
             }
         }
         return (labels, Int(next))

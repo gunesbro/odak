@@ -124,6 +124,42 @@ final class SegmentationPortTests: XCTestCase {
         XCTAssertEqual(SegLabeling.relabel([0, 5, 5, 9, 0, 2]).labels, [0, 2, 2, 3, 0, 1])
     }
 
+    func testLabelingAgreesWithFloodFillOnRandomMasks() {
+        var rng = SyntheticRandom(seed: 8)
+        for trial in 0..<60 {
+            let width = 1 + Int(rng.next() * 25), height = 1 + Int(rng.next() * 25)
+            let density = rng.next()
+            let mask = (0..<(width * height)).map { _ in rng.next() < density }
+            for eight in [false, true] {
+                // Reference: flood fill from each unlabelled pixel in raster order.
+                var expected = [Int32](repeating: 0, count: mask.count)
+                var next: Int32 = 0
+                for start in 0..<mask.count where mask[start] && expected[start] == 0 {
+                    next += 1
+                    expected[start] = next
+                    var stack = [start]
+                    while let p = stack.popLast() {
+                        let x = p % width, y = p / width
+                        for dy in -1...1 {
+                            for dx in -1...1 where (dx != 0 || dy != 0) && (eight || dx == 0 || dy == 0) {
+                                let nx = x + dx, ny = y + dy
+                                guard nx >= 0, ny >= 0, nx < width, ny < height else { continue }
+                                let q = ny * width + nx
+                                if mask[q] && expected[q] == 0 {
+                                    expected[q] = next
+                                    stack.append(q)
+                                }
+                            }
+                        }
+                    }
+                }
+                let (labels, count) = SegLabeling.label(mask, width: width, height: height, eightConnected: eight)
+                XCTAssertEqual(labels, expected, "trial \(trial), eight \(eight)")
+                XCTAssertEqual(count, Int(next))
+            }
+        }
+    }
+
     func testFillLabeledHoles() {
         // A ring around one hole pixel is filled.
         let ring: [Int32] = [0, 0, 0, 0, 0,

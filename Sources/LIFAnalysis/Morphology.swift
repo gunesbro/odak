@@ -14,7 +14,6 @@ enum SegMorphology {
     static func fillLabeledHoles(_ labelsIn: [Int32], width: Int, height: Int, mask: [Bool]? = nil,
                                  sizeFn: ((Int, Bool) -> Bool)? = nil) -> [Int32] {
         guard width > 0, height > 0 else { return labelsIn }
-        SegProfile.mark("fh.begin")
         let n = width * height
         var background = [Bool](repeating: false, count: n)
         if let mask {
@@ -23,7 +22,6 @@ enum SegMorphology {
             for i in 0..<n { background[i] = labelsIn[i] == 0 }
         }
         let (blabels, bcount) = SegLabeling.label(background, width: width, height: height, eightConnected: false)
-        SegProfile.mark("fh.bglabel")
         let lcount = Int(labelsIn.max() ?? 0)
         let lmax = lcount + bcount + 1
         var labels = labelsIn
@@ -74,7 +72,6 @@ enum SegMorphology {
         }
         if !keys.isEmpty {
             keys.sort()
-            SegProfile.mark("fh.keys(\(keys.count))+sort")
             var neighbours = [Int]()
             var first = [Int](repeating: 0, count: lmax + 2)
             var previous = UInt64.max
@@ -84,7 +81,6 @@ enum SegMorphology {
                 neighbours.append(Int(key & 0xFFFF_FFFF))
             }
             for k in 1..<first.count { first[k] += first[k - 1] }
-            SegProfile.mark("fh.csr")
 
             if let sizeFn {
                 var areas = [Int](repeating: 0, count: lmax + 1)
@@ -128,7 +124,6 @@ enum SegMorphology {
             }
         }
         var newIndexes = [Int32](repeating: 0, count: lmax + 1)
-        SegProfile.mark("fh.graph")
         for k in 0...lcount { newIndexes[k] = Int32(k) }
         for k in 0...lmax where !isNotHole[k] { newIndexes[k] = Int32(adjacentNonHole[k]) }
         var out = labelsIn
@@ -137,7 +132,6 @@ enum SegMorphology {
         } else {
             for i in 0..<n { out[i] = newIndexes[Int(labels[i])] }
         }
-        SegProfile.mark("fh.out")
         return out
     }
 

@@ -48,10 +48,7 @@ public extension Segmentation {
         let labels = secondary(cytoplasm: cytoplasm, seeds: seeds, segmented: nuclei.labels, lambda: p.propagationLambda,
                                isCancelled: isCancelled)
         guard let labels else { return [] }
-        SegProfile.mark("ce.secondary")
-        let result = masks(from: labels, count: nuclei.nuclei.map(\.id).max() ?? 0, width: width, height: height)
-        SegProfile.mark("ce.masks")
-        return result
+        return masks(from: labels, count: nuclei.nuclei.map(\.id).max() ?? 0, width: width, height: height)
     }
 
     /// Cells grown from (possibly user-edited) nucleus masks: each mask seeds propagation with its own id and the
@@ -89,14 +86,12 @@ public extension Segmentation {
         guard width > 0, height > 0, !isCancelled() else { return nil }
         let image = SegImage(cytoplasm)
         let mask = foregroundMask(image)
-        SegProfile.mark("ce.foreground")
         if isCancelled() { return nil }
         let propagated = SegPropagation.propagate(image: image.pixels, labels: seeds, mask: mask, width: width,
                                                   height: height, weight: lambda, isCancelled: isCancelled)
         if isCancelled() { return nil }
         let filled = SegMorphology.fillLabeledHoles(propagated, width: width, height: height,
                                                     mask: propagated.map { $0 == 0 })
-        SegProfile.mark("ce.fill")
         // filter_labels: lookup = scipy.ndimage.maximum(segmented, labels_out, range(max_out + 1)); lookup[0] = 0
         let maxOut = Int(filled.max() ?? 0)
         guard maxOut > 0 else { return filled }

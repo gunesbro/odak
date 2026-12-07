@@ -33,7 +33,6 @@ enum SegPropagation {
     static func propagate(image: [Double], labels: [Int32], mask: [Bool], width: Int, height: Int,
                           weight: Double, isCancelled: () -> Bool) -> [Int32] {
         precondition(width < (1 << 21) && height < (1 << 21), "image too large for the propagation queue")
-        SegProfile.mark("pr.begin")
         let n = width * height
         var out = [Int32](repeating: 0, count: n)
         guard n > 0 else { return out }
@@ -86,7 +85,6 @@ enum SegPropagation {
                     if top.key != 0 {
                         // Hand the remaining (positive) entries over to the indexed queue.
                         phaseTwo = true
-                        SegProfile.mark("pr.phase1(\(popped) pops)")
                         while let item = heap.pop() {
                             let p = Int((item.tie >> 21) & 0x1F_FFFF) * width + Int(item.tie & 0x1F_FFFF)
                             if lab[p] == 0 { queue.offer(item, pixel: p) }
@@ -151,7 +149,6 @@ enum SegPropagation {
         }
         }
         }
-        SegProfile.mark("pr.phase2(\(popped) pops)")
         for i in 0..<n where labels[i] > 0 { out[i] = labels[i] }
         return out
     }

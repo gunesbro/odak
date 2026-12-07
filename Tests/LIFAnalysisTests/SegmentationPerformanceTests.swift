@@ -103,24 +103,5 @@ final class SegmentationPerformanceTests: XCTestCase {
         _ = SegMorphology.fillLabeledHoles(propagated, width: width, height: height, mask: propagated.map { $0 == 0 })
         lap("fill holes (cells)")
         print("segmentation stages \(size)²: " + report.joined(separator: ", "))
-        let bg = binary.map { !$0 }
-        lap("bg map")
-        _ = SegLabeling.label(bg, width: width, height: height, eightConnected: false)
-        lap("label bg 4")
-        _ = SegLabeling.label(bg, width: width, height: height, eightConnected: true)
-        lap("label bg 8")
-        _ = SegLabeling.label(binary, width: width, height: height, eightConnected: false)
-        lap("label fg 4")
-        print("segmentation labelling: " + report.suffix(4).joined(separator: ", "))
-        SegProfile.enabled = true
-        SegProfile.start()
-        let n2 = Segmentation.segmentNuclei(scene.dapi, pixelSizeMicrons: 0.5, SegmentationParameters(), isCancelled: { false })
-        SegProfile.mark("nuclei done")
-        let c2 = Segmentation.cytoplasmImage(red: scene.red, green: scene.green)
-        SegProfile.mark("cytoplasm done")
-        _ = Segmentation.cells(nuclei: n2, cytoplasm: c2, SegmentationParameters())
-        SegProfile.mark("cells done")
-        print("segmentation profile: " + SegProfile.log.joined(separator: ", "))
-        SegProfile.enabled = false
     }
 }
