@@ -84,7 +84,7 @@ final class MCPUIBridgeTests: XCTestCase {
         // Nothing claims it (the route request went nowhere): a new window is requested once.
         var routed: [URL] = []
         var opened: [URL] = []
-        let bridge = AppUIBridge(route: { routed += $0 }, newWindow: { opened.append($0) },
+        let bridge = AppUIBridge(route: { routed += $0 }, newWindow: { opened.append($0); return true },
                                  claimTimeout: .milliseconds(100))
         let doc = try await viewer.open(url: url)
         bridge.openWindow(for: doc)
@@ -103,7 +103,8 @@ final class MCPUIBridgeTests: XCTestCase {
 
         // Claimed in time: no extra window.
         var opened2: [URL] = []
-        let bridge2 = AppUIBridge(route: { _ in }, newWindow: { opened2.append($0) }, claimTimeout: .milliseconds(100))
+        let bridge2 = AppUIBridge(route: { _ in }, newWindow: { opened2.append($0); return true },
+                                  claimTimeout: .milliseconds(100))
         let url2 = try sample("b.lif")
         let doc2 = try await viewer.open(url: url2)
         bridge2.openWindow(for: doc2)
@@ -119,8 +120,69 @@ final class MCPUIBridgeTests: XCTestCase {
         let bridge3 = AppUIBridge(route: { routed3 += $0 }, claimTimeout: .milliseconds(50))
         let doc3 = try await viewer.open(url: try sample("c.lif"))
         bridge3.openWindow(for: doc3)
-        let retried = await waitUntil(timeout: 2) { routed3.count == 2 }
+        let retried = await waitUntil(timeout: 2) { routed3.count >= 2 }
         XCTAssertTrue(retried, "routed \(routed3.count) times")
+    }
+
+    /// Fix round 1: a document the agent closes while it waits for a window never gets one.
+    @MainActor
+    func testDocumentClosedWhileWaitingGetsNoWindow() async throws {
+        let viewer = ViewerState(renderService: RenderService())
+        viewer.sidecarEnabled = false
+        var opened: [URL] = []
+        let bridge = AppUIBridge(route: { _ in }, newWindow: { opened.append($0); return true },
+                                 claimTimeout: .milliseconds(150))
+        bridge.observe(viewer)
+        let url = try sample()
+        let doc = try await viewer.open(url: url)
+        bridge.openWindow(for: doc)
+        XCTAssertTrue(bridge.isWaiting(url))
+        await viewer.close(doc.id)
+        XCTAssertTrue(doc.isClosed)
+        XCTAssertFalse(bridge.isWaiting(url), "closing removes the waiting entry")
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertTrue(opened.isEmpty, "no window for a closed document")
+        XCTAssertNil(bridge.claim(url, in: viewer))
+
+        // Without the observer (a bridge that does not watch this viewer), the closed flag alone stops it.
+        var opened2: [URL] = []
+        let unobserved = AppUIBridge(route: { _ in }, newWindow: { opened2.append($0); return true },
+                                     claimTimeout: .milliseconds(100))
+        let doc2 = try await viewer.open(url: url)
+        unobserved.openWindow(for: doc2)
+        await viewer.close(doc2.id)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertTrue(opened2.isEmpty)
+        XCTAssertFalse(unobserved.isWaiting(url), "the closed document is dropped at the check")
+    }
+
+    /// Fix round 1: no second window while the first one requested for the same file is still on its way;
+    /// a request that never arrives may be repeated after `windowArrivalTimeout`.
+    @MainActor
+    func testCoordinatorSkipsAWindowThatIsOnItsWay() {
+        let coordinator = OpenCoordinator()
+        var opened: [URL] = []
+        var clock = Date(timeIntervalSince1970: 1_000_000)
+        coordinator.openOverride = { opened.append($0) }
+        coordinator.now = { clock }
+        let url = URL(fileURLWithPath: "/tmp/a.lif")
+
+        coordinator.open([url])   // no empty window: a new window is requested
+        XCTAssertEqual(opened, [url])
+        XCTAssertFalse(coordinator.openNewWindow(for: url), "the requested window is still coming")
+        XCTAssertEqual(opened.count, 1)
+        clock += 1.5
+        XCTAssertFalse(coordinator.openNewWindow(for: url), "SwiftUI may take more than a second")
+        clock += 5
+        XCTAssertTrue(coordinator.openNewWindow(for: url), "a request that never arrived is repeated")
+        XCTAssertEqual(opened.count, 2)
+
+        // Once a window shows the file, a later fallback may open a window again.
+        coordinator.registerFile(UUID(), url: url)
+        XCTAssertTrue(coordinator.openNewWindow(for: url))
+        XCTAssertEqual(opened.count, 3)
+        // Another file is independent.
+        XCTAssertTrue(coordinator.openNewWindow(for: URL(fileURLWithPath: "/tmp/b.lif")))
     }
 
     func testViewportSnapshotDrawsTheVisibleRegionAndScaleBar() throws {

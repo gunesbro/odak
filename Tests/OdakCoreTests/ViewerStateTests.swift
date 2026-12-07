@@ -578,19 +578,63 @@ final class ViewerStateTests: XCTestCase {
         _ = try await doc.export(to: dir.appendingPathComponent("big.jpg"),
                                  options: ExportOptions(format: .jpeg, channels: .separate))
         await heartbeat.stop()
-        // The intent: no IO, decoding or GPU work runs on the main actor. Work that blocked it would show as one
-        // long gap (a whole render or export, ≥ 100 ms for this 1024² × 3-channel series). A shared CI runner
-        // also delays single ticks now and then (one 51.7 ms gap was seen with nothing blocking), so the check
-        // is statistical: the 95th percentile of the gaps must stay under 40 ms (a real block repeats on every
-        // render and export) and no single gap may exceed 150 ms. The first gap is excluded: it spans the
-        // heartbeat's own start-up.
-        let gaps = heartbeat.gaps.dropFirst().sorted()
-        XCTAssertGreaterThan(gaps.count, 5, "heartbeat ran during the work")
-        let p95 = gaps[min(gaps.count - 1, Int((Double(gaps.count) * 0.95).rounded(.up)) - 1)]
-        let maxGap = gaps.last ?? 0
-        XCTAssertLessThan(p95, 0.040, "main actor gaps p95 \(p95 * 1000) ms over \(gaps.count) ticks")
-        XCTAssertLessThan(maxGap, 0.150, "main actor was blocked for \(maxGap * 1000) ms")
+        let failures = MainActorGapCheck.failures(heartbeat.gaps)
+        XCTAssertTrue(failures.isEmpty, failures.joined(separator: "; "))
     }
+
+    /// The checker must catch what the test is for: two deliberate 100 ms blocks of the main actor during a
+    /// heartbeat fail it, while the same run without them passes.
+    @MainActor
+    func testMainActorGapCheckCatchesRepeatedBlocks() async throws {
+        let heartbeat = Heartbeat()
+        heartbeat.start()
+        try await Task.sleep(nanoseconds: 100_000_000)
+        usleep(100_000)   // blocks the main actor
+        try await Task.sleep(nanoseconds: 100_000_000)
+        usleep(100_000)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        await heartbeat.stop()
+        let failures = MainActorGapCheck.failures(heartbeat.gaps)
+        XCTAssertFalse(failures.isEmpty, "two 100 ms blocks went unnoticed")
+        XCTAssertTrue(failures.contains { $0.contains("gaps over 50 ms") }, failures.joined(separator: "; "))
+
+        // Pure cases: one slow tick on a busy runner passes; two 100 ms blocks, a single 160 ms block, or a
+        // high p95 fail.
+        let calm = [TimeInterval](repeating: 0.006, count: 200)
+        XCTAssertEqual(MainActorGapCheck.failures([1.0] + calm + [0.052]), [], "the first gap is start-up")
+        XCTAssertFalse(MainActorGapCheck.failures([0.005] + calm + [0.1, 0.1]).isEmpty)
+        XCTAssertFalse(MainActorGapCheck.failures([0.005] + calm + [0.16]).isEmpty)
+        XCTAssertFalse(MainActorGapCheck.failures([0.005] + [TimeInterval](repeating: 0.045, count: 50) + calm).isEmpty)
+        XCTAssertFalse(MainActorGapCheck.failures([0.005, 0.006]).isEmpty, "too few ticks")
+    }
+}
+
+/// Judges a main-actor heartbeat (gaps between 5 ms ticks). The intent: no IO, decoding or GPU work runs on
+/// the main actor; such work shows as long gaps (≥ 100 ms for a 1024² × 3-channel render or export),
+/// repeated on every render and export. A shared CI runner also delays a single tick now and then (one
+/// 51.7 ms gap was seen with nothing blocking), so the rules are:
+/// - the first gap is ignored (it spans the heartbeat's own start-up);
+/// - more than 5 ticks;
+/// - no gap of 150 ms or more;
+/// - at most one gap over 50 ms (a real block repeats; one slow tick does not);
+/// - the 95th percentile under 40 ms.
+/// Pure, so a meta-test can prove it fails on deliberate blocks without failing the suite.
+enum MainActorGapCheck {
+    static func failures(_ allGaps: [TimeInterval]) -> [String] {
+        let gaps = Array(allGaps.dropFirst())
+        guard gaps.count > 5 else { return ["heartbeat ticked only \(gaps.count) times"] }
+        var out: [String] = []
+        let sorted = gaps.sorted()
+        let maxGap = sorted.last ?? 0
+        if maxGap >= 0.150 { out.append("main actor was blocked for \(ms(maxGap)) ms") }
+        let long = gaps.filter { $0 > 0.050 }
+        if long.count > 1 { out.append("\(long.count) gaps over 50 ms: \(long.map(ms))") }
+        let p95 = sorted[min(sorted.count - 1, Int((Double(sorted.count) * 0.95).rounded(.up)) - 1)]
+        if p95 >= 0.040 { out.append("p95 gap \(ms(p95)) ms over \(gaps.count) ticks") }
+        return out
+    }
+
+    private static func ms(_ t: TimeInterval) -> String { String(format: "%.1f", t * 1000) }
 }
 
 /// Ticks on the main actor every 5 ms and records every gap between ticks (the first one spans start-up).

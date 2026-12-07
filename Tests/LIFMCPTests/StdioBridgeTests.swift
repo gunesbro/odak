@@ -12,7 +12,15 @@ import Glibc
 /// a scripted response or error.
 final class RecordingTransport: BridgeTransport, @unchecked Sendable {
     let endpoint = "http://127.0.0.1:7421/mcp"
+    let port = 7421
     private let lock = NSLock()
+    private var _active = 0
+    private var _maxActive = 0
+    private var _cancelledPosts = 0
+    /// What the probe finds when the server is not up (nothing, or another server).
+    var downResult: ProbeResult = .unreachable
+    /// Each POST first waits this long (cancellable).
+    var delay: Duration?
     private var _posts: [(body: Data, headers: [String: String])] = []
     private var _probes = 0
     private let server: MCPServer?
@@ -33,8 +41,24 @@ final class RecordingTransport: BridgeTransport, @unchecked Sendable {
         set { lock.synchronized { up = newValue } }
     }
 
+    var maxActive: Int { lock.synchronized { _maxActive } }
+    var cancelledPosts: Int { lock.synchronized { _cancelledPosts } }
+
     func post(_ body: Data, headers: [String: String]) async throws -> BridgeHTTPResponse {
-        lock.synchronized { _posts.append((body, headers)) }
+        lock.synchronized {
+            _posts.append((body, headers))
+            _active += 1
+            _maxActive = max(_maxActive, _active)
+        }
+        defer { lock.synchronized { _active -= 1 } }
+        if let delay = lock.synchronized({ delay }) {
+            do {
+                try await Task.sleep(for: delay)
+            } catch {
+                lock.synchronized { _cancelledPosts += 1 }
+                throw error
+            }
+        }
         if let scripted = lock.synchronized({ scripted }) { return try scripted.get() }
         let r = await server!.handle(body: body, headers: headers)
         return BridgeHTTPResponse(status: r.status, contentType: r.header("Content-Type"), body: r.body ?? Data())
@@ -45,11 +69,11 @@ final class RecordingTransport: BridgeTransport, @unchecked Sendable {
         lock.synchronized { _upFromProbe = _probes + count }
     }
 
-    func probe() async -> Bool {
+    func probe() async -> ProbeResult {
         lock.synchronized {
             _probes += 1
             if let from = _upFromProbe, _probes >= from { up = true }
-            return up
+            return up ? .odak : downResult
         }
     }
 }
@@ -227,6 +251,13 @@ final class StdioBridgeTests: XCTestCase {
         XCTAssertEqual(wrapped["id"], 8)
         XCTAssertEqual(wrapped["error"]?["code"], .int(-32000))
         XCTAssertEqual(wrapped["error"]?["data"]?["status"], 403)
+        XCTAssertEqual(wrapped["error"]?["message"]?.stringValue,
+                       "Something else is using port 7421; it is not Odak. Change the port in Odak ▸ Settings ▸ Agents and pass --port.")
+        // Odak's own transport errors (503 busy) carry no id: the reply gets the request's id.
+        transport.scripted = .success(BridgeHTTPResponse(status: 503, body: Data(#"{"error":{"code":-32000,"message":"Server busy"},"id":null,"jsonrpc":"2.0"}"#.utf8)))
+        let busy = try json(await bridge.handle(line: line("tools/list", id: "busy")))
+        XCTAssertEqual(busy["id"], "busy")
+        XCTAssertEqual(busy["error"]?["message"], "Server busy")
         // Pretty-printed bodies are re-serialized onto one line; SSE bodies are unwrapped.
         transport.scripted = .success(BridgeHTTPResponse(status: 200, body: Data("{\n \"jsonrpc\": \"2.0\",\n \"id\": 9,\n \"result\": {}\n}\n".utf8)))
         let prettyReply = await bridge.handle(line: line("ping", id: 9))
@@ -296,11 +327,109 @@ final class StdioBridgeTests: XCTestCase {
         XCTAssertEqual(try BridgeOptions.parse(["--port=8000"]).port, 8000)
         XCTAssertThrowsError(try BridgeOptions.parse(["--port"]))
         XCTAssertThrowsError(try BridgeOptions.parse(["--port", "0"]))
+        XCTAssertThrowsError(try BridgeOptions.parse(["--port", "80"]), "the app accepts 1024–65535 only")
+        XCTAssertThrowsError(try BridgeOptions.parse(["--port", "65536"]))
+        XCTAssertEqual(try BridgeOptions.parse(["--port", "1024"]).port, 1024)
         XCTAssertThrowsError(try BridgeOptions.parse(["--bogus"]))
         XCTAssertEqual(AppLauncher.enclosingApp(of: URL(fileURLWithPath: "/Applications/Odak.app/Contents/MacOS/odak-mcp"))?.path,
                        "/Applications/Odak.app")
         XCTAssertNil(AppLauncher.enclosingApp(of: URL(fileURLWithPath: "/tmp/.build/debug/odak-mcp")))
         XCTAssertEqual(AppLauncher.bundleIdentifier, "app.odak.Odak")
+    }
+
+    func testCancellationCancelsTheRequestAndWritesNoReply() async throws {
+        let transport = RecordingTransport()
+        transport.delay = .seconds(30)
+        let bridge = StdioBridge(transport: transport, launcher: nil)
+        let request = await bridge.submit(line: line("tools/call", id: 5, params: ["name": "echo", "arguments": [:]]))
+        let started = await waitUntil(timeout: 5) { transport.posts.count == 1 }
+        XCTAssertTrue(started)
+        let running = await bridge.runningIDs
+        XCTAssertEqual(running, [5])
+        let cancel = await bridge.submit(line: line("notifications/cancelled", id: nil, params: ["requestId": 5, "reason": "user"]))
+        let cancelReply = await cancel.value
+        XCTAssertNil(cancelReply)
+        let clock = ContinuousClock()
+        let begin = clock.now
+        let reply = await request.value
+        XCTAssertNil(reply, "no reply for a cancelled request")
+        XCTAssertLessThan(clock.now - begin, .seconds(5), "the HTTP request was cancelled, not waited out")
+        XCTAssertEqual(transport.cancelledPosts, 1)
+        XCTAssertEqual(transport.posts.count, 1, "the cancellation itself is not forwarded")
+        let after = await bridge.runningIDs
+        XCTAssertTrue(after.isEmpty)
+        // An unknown id is ignored, and the next request still works.
+        transport.delay = nil
+        let unknown = await bridge.handle(line: line("notifications/cancelled", id: nil, params: ["requestId": 99]))
+        XCTAssertNil(unknown)
+        let echo = try json(await bridge.handle(line: line("tools/call", id: 6, params: ["name": "echo", "arguments": ["text": "ok"]])))
+        XCTAssertEqual(echo["result"]?["content"]?[0]?["text"], "ok")
+    }
+
+    func testAtMostEightRequestsInFlight() async throws {
+        let transport = RecordingTransport()
+        transport.delay = .milliseconds(100)
+        let bridge = StdioBridge(transport: transport, launcher: nil)
+        var tasks: [Task<Data?, Never>] = []
+        for i in 0..<20 { tasks.append(await bridge.submit(line: line("ping", id: .int(i)))) }
+        var ids: [Int] = []
+        for task in tasks {
+            let reply = try json(await task.value)
+            ids.append(try XCTUnwrap(reply["id"]?.intValue))
+        }
+        XCTAssertEqual(ids.sorted(), Array(0..<20))
+        XCTAssertEqual(transport.maxActive, 8)
+    }
+
+    func testInvalidUTF8AndTooLargeLines() async throws {
+        let bridge = StdioBridge(transport: RecordingTransport(), launcher: nil)
+        let invalid = try json(await bridge.handle(line: Data([0x7B, 0x22, 0x61, 0x22, 0x3A, 0xFF, 0x7D])))
+        XCTAssertEqual(invalid["error"]?["code"], .int(JSONRPCErrorCode.parseError))
+        XCTAssertEqual(invalid["id"], .null)
+
+        let big = try JSONValue(parsing: StdioBridge.tooLargeLine(prefix: Data(#"{"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"x":"aaaa"#.utf8)))
+        XCTAssertEqual(big["error"]?["code"], .int(JSONRPCErrorCode.invalidRequest))
+        XCTAssertTrue(big["error"]?["message"]?.stringValue?.hasPrefix("Request too large") ?? false)
+        XCTAssertEqual(big["id"], 42)
+        XCTAssertEqual(StdioBridge.requestID(inPrefix: Data(#"{ "id" : "a-1", "method":"x""#.utf8)), "a-1")
+        XCTAssertNil(StdioBridge.requestID(inPrefix: Data(#"{"jsonrpc":"2.0","method":"x","params":{"#.utf8)))
+        let anonymous = try JSONValue(parsing: StdioBridge.tooLargeLine(prefix: Data("{\"params\":".utf8)))
+        XCTAssertEqual(anonymous["id"], .null)
+    }
+
+    func testLineReaderLimitsLineLength() throws {
+        var fds: [Int32] = [0, 0]
+        XCTAssertEqual(pipe(&fds), 0)
+        let reader = LineReader(fd: fds[0], maxLine: 64)
+        let writer = FileHandle(fileDescriptor: fds[1], closeOnDealloc: true)
+        var input = Data("short\n".utf8)
+        input.append(Data(("{\"id\":7," + String(repeating: "x", count: 200)).utf8))
+        input.append(Data("\nafter\n".utf8))
+        input.append(Data(String(repeating: "y", count: 64).utf8))   // exactly the limit, no newline at EOF
+        writer.write(input)
+        try writer.close()
+        XCTAssertEqual(reader.next(), .line(Data("short".utf8)))
+        guard case .tooLong(let prefix) = reader.next() else { return XCTFail("expected tooLong") }
+        XCTAssertEqual(StdioBridge.requestID(inPrefix: prefix), 7)
+        XCTAssertEqual(reader.next(), .line(Data("after".utf8)))
+        XCTAssertEqual(reader.next(), .line(Data(String(repeating: "y", count: 64).utf8)))
+        XCTAssertNil(reader.next())
+        close(fds[0])
+    }
+
+    func testAnotherServerOnThePortIsNamed() async throws {
+        let transport = RecordingTransport(up: false)
+        transport.downResult = .notOdak(status: 404)
+        let launcher = CountingLauncher()
+        let bridge = StdioBridge(transport: transport, launcher: launcher)
+        let reply = try json(await bridge.handle(line: line("tools/list", id: 3)))
+        XCTAssertEqual(reply["id"], 3)
+        XCTAssertEqual(reply["error"]?["message"]?.stringValue,
+                       "Something else is using port 7421; it is not Odak. Change the port in Odak ▸ Settings ▸ Agents and pass --port.")
+        XCTAssertEqual(launcher.launches, 0, "nothing is launched over another server")
+        XCTAssertEqual(HTTPBridgeTransport.classify(status: 405, body: Data(#"{"jsonrpc":"2.0","id":null,"error":{"code":-32000,"message":"Method not allowed"}}"#.utf8)), .odak)
+        XCTAssertEqual(HTTPBridgeTransport.classify(status: 404, body: Data("Not Found".utf8)), .notOdak(status: 404))
+        XCTAssertEqual(HTTPBridgeTransport.classify(status: 405, body: Data("<html>".utf8)), .notOdak(status: 405))
     }
 
     func testLineWriterSerializesWholeLines() throws {
@@ -309,7 +438,14 @@ final class StdioBridgeTests: XCTestCase {
         let writer = LineWriter(fd: fds[1])
         let reader = FileHandle(fileDescriptor: fds[0], closeOnDealloc: true)
         let lines = (0..<50).map { i in Data(String(repeating: Character(UnicodeScalar(UInt8(65 + i % 26))), count: 300).utf8) }
-        DispatchQueue.concurrentPerform(iterations: lines.count) { writer.write(lines[$0]) }
+        DispatchQueue.concurrentPerform(iterations: lines.count) { _ = writer.write(lines[$0]) }
+        // A writer whose reader is gone reports it (EPIPE; SIGPIPE is ignored as in odak-mcp).
+        var gone: [Int32] = [0, 0]
+        XCTAssertEqual(pipe(&gone), 0)
+        close(gone[0])
+        signal(SIGPIPE, SIG_IGN)
+        XCTAssertFalse(LineWriter(fd: gone[1]).write(Data("x".utf8)))
+        close(gone[1])
         close(fds[1])
         let all = reader.readDataToEndOfFile()
         let read = all.split(separator: 0x0A).map { Data($0) }
@@ -449,6 +585,31 @@ final class StdioBridgeProcessTests: XCTestCase {
         let unblocked = try await bridge.reply(id: 10)
         XCTAssertNotNil(unblocked["result"])
         XCTAssertEqual(bridge.output.lines.compactMap { try? JSONValue(parsing: $0)["id"] }, [11, 10])
+        try bridge.stdin.close()
+        _ = await waitUntil(timeout: 10) { !bridge.process.isRunning }
+        XCTAssertEqual(bridge.process.terminationStatus, 0)
+    }
+
+    func testBuiltBridgeCancelsARequestOnTheServer() async throws {
+        let host = FakeHost()
+        let http = HTTPServer(port: 0, server: MCPServer(host: host, version: "1.0"))
+        try await http.start()
+        defer { http.stop() }
+        let bridge = try launch(port: http.boundPort)
+        defer { if bridge.process.isRunning { bridge.process.terminate() } }
+
+        bridge.send(Wire.message("tools/call", id: 20, params: ["name": "sleep", "arguments": [:]]))
+        let started = await waitUntil(timeout: 10) { host.sleepStartedAt != nil }
+        XCTAssertTrue(started)
+        bridge.send(Wire.message("notifications/cancelled", id: nil, params: ["requestId": 20]))
+        let cancelled = await waitUntil(timeout: 5) { host.sleepCancelledAt != nil }
+        XCTAssertTrue(cancelled, "the dropped connection cancelled the tool call on the server")
+        bridge.send(Wire.message("tools/call", id: 21, params: ["name": "echo", "arguments": ["text": "next"]]))
+        let next = try await bridge.reply(id: 21)
+        XCTAssertEqual(next["result"]?["content"]?[0]?["text"], "next")
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(bridge.output.lines.compactMap { try? JSONValue(parsing: $0)["id"] }, [21],
+                       "no reply for the cancelled request")
         try bridge.stdin.close()
         _ = await waitUntil(timeout: 10) { !bridge.process.isRunning }
         XCTAssertEqual(bridge.process.terminationStatus, 0)

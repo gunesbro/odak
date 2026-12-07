@@ -289,7 +289,7 @@ struct LiveMCPStatusView: View {
     }
 }
 
-/// The MCP server dot: green while running (tooltip: endpoint and connected agents), grey when off or
+/// The MCP server dot: green while running (tooltip: endpoint and open connections), grey when off or
 /// starting, red when the server could not start.
 struct MCPStatusView: View {
     let status: MCPStatus
@@ -332,8 +332,8 @@ struct MCPStatusView: View {
             return l10n["MCP server is starting…"]
         case .on(let port, let clients):
             let endpoint = MCPController.endpoint(port: port)
-            return clients == 1 ? l10n.format("MCP server · %@ · 1 agent connected", endpoint)
-                                : l10n.format("MCP server · %@ · %lld agents connected", endpoint, clients)
+            return clients == 1 ? l10n.format("MCP server · %@ · 1 connection", endpoint)
+                                : l10n.format("MCP server · %@ · %lld connections", endpoint, clients)
         case .failed(let failure):
             return failureText(failure, l10n: l10n)
         }

@@ -458,16 +458,16 @@ final class InspectorLogicTests: XCTestCase {
     @MainActor
     func testAgentsStatusTextAndFooterTooltip() {
         let en = L10n(code: "en"), tr = L10n(code: "tr")
-        XCTAssertEqual(AgentsSettings.statusText(.running(port: 7421), clients: 1, l10n: en), "Running · 1 client")
-        XCTAssertEqual(AgentsSettings.statusText(.running(port: 7421), clients: 3, l10n: en), "Running · 3 clients")
+        XCTAssertEqual(AgentsSettings.statusText(.running(port: 7421), clients: 1, l10n: en), "Running · 1 connection")
+        XCTAssertEqual(AgentsSettings.statusText(.running(port: 7421), clients: 3, l10n: en), "Running · 3 connections")
         XCTAssertEqual(AgentsSettings.statusText(.disabled, clients: 0, l10n: en), "Not running")
-        XCTAssertEqual(AgentsSettings.statusText(.running(port: 7421), clients: 1, l10n: tr), "Çalışıyor · 1 istemci")
+        XCTAssertEqual(AgentsSettings.statusText(.running(port: 7421), clients: 1, l10n: tr), "Çalışıyor · 1 bağlantı")
         XCTAssertEqual(MCPStatusView.help(.on(port: 7421, clients: 1), l10n: en),
-                       "MCP server · http://127.0.0.1:7421/mcp · 1 agent connected")
+                       "MCP server · http://127.0.0.1:7421/mcp · 1 connection")
         XCTAssertEqual(MCPStatusView.help(.on(port: 7421, clients: 2), l10n: en),
-                       "MCP server · http://127.0.0.1:7421/mcp · 2 agents connected")
+                       "MCP server · http://127.0.0.1:7421/mcp · 2 connections")
         XCTAssertEqual(MCPStatusView.help(.on(port: 7421, clients: 1), l10n: tr),
-                       "MCP sunucusu · http://127.0.0.1:7421/mcp · 1 ajan bağlı")
+                       "MCP sunucusu · http://127.0.0.1:7421/mcp · 1 bağlantı")
         XCTAssertEqual(MCPStatusView.failureText(.portInUse(port: 7421), l10n: en),
                        MCPController.sentence(for: .portInUse(port: 7421)), "the English UI text is the controller's sentence")
         XCTAssertEqual(MCPStatusView.failureText(.stoppedUnexpectedly, l10n: en),
@@ -475,6 +475,12 @@ final class InspectorLogicTests: XCTestCase {
         XCTAssertEqual(MCPStatusView.failureText(.other("x"), l10n: en), MCPController.sentence(for: .other("x")))
         XCTAssertNotEqual(MCPStatusView.failureText(.portInUse(port: 7421), l10n: tr),
                           MCPController.sentence(for: .portInUse(port: 7421)))
+
+        // Only valid ports are stored; the same port is no change; an invalid one is rejected (field reverts).
+        XCTAssertEqual(AgentsSettings.portCommit(8123, stored: 7421), .apply(8123))
+        XCTAssertEqual(AgentsSettings.portCommit(7421, stored: 7421), .unchanged)
+        XCTAssertEqual(AgentsSettings.portCommit(80, stored: 7421), .reject)
+        XCTAssertEqual(AgentsSettings.portCommit(70000, stored: 7421), .reject)
 
         let controller = MCPController(defaults: UserDefaults(suiteName: "odak-12-\(UUID().uuidString)")!, version: "t")
         XCTAssertEqual(MCPStatus(controller), .off)

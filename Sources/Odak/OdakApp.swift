@@ -35,6 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// starts the MCP server (Settings ▸ Agents) once the first window is on screen.
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppSettings.apply()
+        // Documents an agent opens and closes again before a window claims them never get a window.
+        AppUIBridge.shared.observe(ViewerState.shared)
         let controller = MCPController.shared
         controller.hostFactory = {
             ViewerMCPHost(viewer: .shared, bridge: AppUIBridge.shared, exportSettings: ExportSettingsStore.shared)

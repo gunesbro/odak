@@ -101,6 +101,8 @@ private struct LoadedFile: @unchecked Sendable {
 @MainActor
 public final class OpenDocument: ObservableObject, Identifiable {
     public nonisolated let id: DocumentID
+    /// Set when `ViewerState.close` removes the document.
+    public internal(set) var isClosed = false
     public let file: LIFFile
 
     @Published public private(set) var selectedSeries: Int
@@ -485,6 +487,7 @@ public final class ViewerState: ObservableObject {
 
     public let renderService: RenderService
     private var nextID = 1
+    private var closeHandlers: [@MainActor (OpenDocument) -> Void] = []
 
     /// Whether documents opened from now on read and write their `.odak.json` sidecar. A document keeps the
     /// value it was opened with for its whole lifetime: one opened while this was false never reads or writes
@@ -494,6 +497,11 @@ public final class ViewerState: ObservableObject {
 
     public init(renderService: RenderService = RenderService()) {
         self.renderService = renderService
+    }
+
+    /// Calls `handler` whenever a document is closed (after it left `documents`).
+    public func onDocumentClosed(_ handler: @escaping @MainActor (OpenDocument) -> Void) {
+        closeHandlers.append(handler)
     }
 
     /// Memory-maps and parses `url` off the main actor, loads its sidecar, and makes it frontmost.
@@ -523,7 +531,9 @@ public final class ViewerState: ObservableObject {
     public func close(_ id: DocumentID) async {
         guard let index = documents.firstIndex(where: { $0.id == id }) else { return }
         let document = documents.remove(at: index)
+        document.isClosed = true
         if frontmost == id { frontmost = documents.last?.id }
+        for handler in closeHandlers { handler(document) }
         // Synchronous, before the first suspension: a pending save is on disk even if the app quits while
         // the rest of the close is still running.
         document.flushSidecarNow()

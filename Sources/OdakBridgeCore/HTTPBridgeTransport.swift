@@ -1,4 +1,5 @@
 import Foundation
+import LIFMCP
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -10,11 +11,13 @@ import FoundationNetworking
 /// `@unchecked Sendable`: `URLSession` is thread-safe; the other properties are immutable.
 public final class HTTPBridgeTransport: BridgeTransport, @unchecked Sendable {
     public let endpoint: String
+    public let port: Int
     let url: URL
     let session: URLSession
     let probeTimeout: TimeInterval
 
     public init(port: Int, requestTimeout: TimeInterval = 3600, probeTimeout: TimeInterval = 1) {
+        self.port = port
         endpoint = "http://127.0.0.1:\(port)/mcp"
         url = URL(string: endpoint)!
         let config = URLSessionConfiguration.ephemeral
@@ -44,25 +47,67 @@ public final class HTTPBridgeTransport: BridgeTransport, @unchecked Sendable {
         return BridgeHTTPResponse(status: response.statusCode, contentType: contentType, body: data)
     }
 
-    public func probe() async -> Bool {
+    public func probe() async -> ProbeResult {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: probeTimeout)
         request.httpMethod = "GET"
         request.setValue(BridgeHeaders.accept, forHTTPHeaderField: "Accept")
-        return (try? await send(request)) != nil
+        guard let result = try? await send(request) else { return .unreachable }
+        return Self.classify(status: result.1.statusCode, body: result.0)
     }
 
+    /// Odak answers `GET /mcp` with 405 and a JSON-RPC error body; anything else is another server.
+    public static func classify(status: Int, body: Data) -> ProbeResult {
+        guard status == 405, let value = try? JSONValue(parsing: body), value["jsonrpc"] == "2.0",
+              value["error"] != nil else { return .notOdak(status: status) }
+        return .odak
+    }
+
+    /// One request; cancelling the calling task cancels the URLSession task (the connection closes).
     private func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>) in
-            let task = session.dataTask(with: request) { data, response, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else if let http = response as? HTTPURLResponse {
-                    continuation.resume(returning: (data ?? Data(), http))
+        let box = SessionTaskBox()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>) in
+                let task = session.dataTask(with: request) { data, response, error in
+                    if let error {
+                        continuation.resume(throwing: error)
+                    } else if let http = response as? HTTPURLResponse {
+                        continuation.resume(returning: (data ?? Data(), http))
+                    } else {
+                        continuation.resume(throwing: BridgeError("No HTTP response."))
+                    }
+                }
+                if box.set(task) {
+                    task.resume()
                 } else {
-                    continuation.resume(throwing: BridgeError("No HTTP response."))
+                    continuation.resume(throwing: CancellationError())
                 }
             }
-            task.resume()
+        } onCancel: {
+            box.cancel()
         }
+    }
+}
+
+/// The URLSession task of one request, for cancellation from another thread.
+private final class SessionTaskBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: URLSessionTask?
+    private var cancelled = false
+
+    /// Stores the task; false when the request was already cancelled (the task is then not started).
+    func set(_ task: URLSessionTask) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !cancelled else { return false }
+        self.task = task
+        return true
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        let task = self.task
+        lock.unlock()
+        task?.cancel()
     }
 }

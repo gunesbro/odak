@@ -270,6 +270,10 @@ struct DefaultFolderPicker: View {
 struct AgentsSettings: View {
     @AppStorage(AppSettings.mcpEnabledKey) private var enabled = true
     @AppStorage(AppSettings.mcpPortKey) private var port = AppSettings.defaultMCPPort
+    /// The field's value; only a valid port is ever stored (`commit`).
+    @State private var draftPort = AppSettings.defaultMCPPort
+    /// The last commit was out of range and was reverted.
+    @State private var portRejected = false
     @ObservedObject var controller: MCPController = .shared
     @Environment(\.l10n) private var l10n
 
@@ -290,15 +294,15 @@ struct AgentsSettings: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 10) {
                         // A number field commits on Return or when it loses focus; only then is the port applied.
-                        TextField(l10n["Port"], value: $port, format: .number.grouping(.never))
+                        TextField(l10n["Port"], value: $draftPort, format: .number.grouping(.never))
                             .labelsHidden()
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 72)
                             .font(.system(size: 12).monospacedDigit())
-                        Text(AppSettings.isValidPort(port) ? l10n["Loopback only (127.0.0.1). Nothing leaves this Mac."]
-                                                          : l10n["Use a port between 1024 and 65535."])
+                        Text(portRejected ? l10n["Use a port between 1024 and 65535."]
+                                          : l10n["Loopback only (127.0.0.1). Nothing leaves this Mac."])
                             .font(.system(size: 11))
-                            .foregroundStyle(AppSettings.isValidPort(port) ? Color.secondary : Color.red)
+                            .foregroundStyle(portRejected ? Color.red : Color.secondary)
                     }
                     if enabled, let failure = controller.lastFailure, case .failed = controller.status {
                         Text(MCPStatusView.failureText(failure, l10n: l10n))
@@ -347,11 +351,35 @@ struct AgentsSettings: View {
         .formStyle(.columns)
         .toggleStyle(.checkbox)
         .padding(EdgeInsets(top: 20, leading: 28, bottom: 24, trailing: 28))
+        .onAppear { draftPort = AppSettings.mcpPort(port) }
         .onChange(of: enabled) { _, _ in controller.applySettings() }
-        .onChange(of: port) { _, new in
-            // An invalid port stays in the field with the red hint; the server keeps its current port.
-            if AppSettings.isValidPort(new) { controller.applySettings() }
+        .onChange(of: draftPort) { _, typed in commit(typed) }
+    }
+
+    /// A committed port: a valid one is stored and applied (the server restarts on it); an invalid one is
+    /// never stored, the field reverts to the stored port and the range hint turns red.
+    private func commit(_ typed: Int) {
+        let stored = AppSettings.mcpPort(port)
+        switch Self.portCommit(typed, stored: stored) {
+        case .apply(let value):
+            portRejected = false
+            port = value
+            controller.applySettings()
+        case .unchanged:
+            break   // also the revert below arriving back here: keep the hint
+        case .reject:
+            portRejected = true
+            draftPort = stored
         }
+    }
+
+    enum PortCommit: Equatable {
+        case apply(Int), unchanged, reject
+    }
+
+    static func portCommit(_ typed: Int, stored: Int) -> PortCommit {
+        guard AppSettings.isValidPort(typed) else { return .reject }
+        return typed == stored ? .unchanged : .apply(typed)
     }
 
     private var statusColor: Color {
@@ -362,16 +390,17 @@ struct AgentsSettings: View {
         }
     }
 
-    /// "Running · 1 client", "Starting…", "Not running".
+    /// "Running · 1 connection", "Starting…", "Not running". One agent may hold several HTTP connections, so the
+    /// count is shown as connections, not agents.
     static func statusText(_ status: MCPController.Status, clients: Int, l10n: L10n) -> String {
         switch status {
         case .disabled, .failed: return l10n["Not running"]
         case .starting: return l10n["Starting…"]
         case .running:
             switch clients {
-            case 0: return l10n["Running · no clients"]
-            case 1: return l10n["Running · 1 client"]
-            default: return l10n.format("Running · %lld clients", clients)
+            case 0: return l10n["Running · no connections"]
+            case 1: return l10n["Running · 1 connection"]
+            default: return l10n.format("Running · %lld connections", clients)
             }
         }
     }

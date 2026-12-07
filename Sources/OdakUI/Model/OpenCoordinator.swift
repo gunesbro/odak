@@ -79,14 +79,48 @@ public final class OpenCoordinator: ObservableObject {
     /// Opens a new window for `url` (an agent-opened document no window claimed): withdraws it from the
     /// waiting requests and asks SwiftUI for a window presenting it. Without an `openWindow` action yet the
     /// request waits for the first window, which claims it.
-    public func openNewWindow(for url: URL) {
+    ///
+    /// Returns false, opening nothing, while a window requested for the same URL less than
+    /// `windowArrivalTimeout` ago has not shown up yet (SwiftUI can take over a second): no duplicate window.
+    @discardableResult
+    public func openNewWindow(for url: URL) -> Bool {
         let url = url.standardizedFileURL
-        guard let openWindow = openWindow ?? menuOpenWindow else {
+        if let requested = windowRequests[url], now().timeIntervalSince(requested) < windowArrivalTimeout {
+            return false
+        }
+        guard let open = windowOpener else {
             if !pending.contains(url) { pending.append(url) }
-            return
+            return true
         }
         pending.removeAll { $0 == url }
-        openWindow(value: url)
+        open(url)
+        return true
+    }
+
+    /// URLs a new window was requested for, until a window shows that file.
+    private var windowRequests: [URL: Date] = [:]
+    /// After this long a requested window counts as lost and may be requested again.
+    var windowArrivalTimeout: TimeInterval = 5
+    /// The clock (tests move it).
+    var now: () -> Date = Date.init
+    /// Replaces SwiftUI's `openWindow(value:)` (tests).
+    var openOverride: ((URL) -> Void)?
+
+    /// Opens a window for the URL (or brings forward the one showing it) and remembers the request.
+    private var windowOpener: ((URL) -> Void)? {
+        let action: ((URL) -> Void)?
+        if let openOverride {
+            action = openOverride
+        } else if let openWindow = openWindow ?? menuOpenWindow {
+            action = { openWindow(value: $0) }
+        } else {
+            action = nil
+        }
+        guard let action else { return nil }
+        return { [weak self] url in
+            self?.windowRequests[url] = self?.now()
+            action(url)
+        }
     }
 
     /// A window without a file registers how to load one; it immediately takes a waiting request.
@@ -106,6 +140,7 @@ public final class OpenCoordinator: ObservableObject {
     func registerFile(_ id: UUID, url: URL) {
         emptyWindows[id] = nil
         openFiles[id] = url.standardizedFileURL
+        windowRequests[url.standardizedFileURL] = nil
     }
 
     func windowClosed(_ id: UUID) {
@@ -118,9 +153,16 @@ public final class OpenCoordinator: ObservableObject {
         keyWindow = id
     }
 
+    /// Ordinary requests use only a window's own action (or the test override), never the menu bar's: at
+    /// launch they wait for the first window instead of opening a second one.
+    private var routeOpener: ((URL) -> Void)? {
+        openWindow == nil && openOverride == nil ? nil : windowOpener
+    }
+
     private func route(_ url: URL, preferring window: UUID?) {
-        if openFiles.values.contains(url), let openWindow {
-            openWindow(value: url)   // SwiftUI brings the window presenting this value to the front
+        if openFiles.values.contains(url), let open = routeOpener {
+            open(url)   // SwiftUI brings the window presenting this value to the front
+            windowRequests[url] = nil   // nothing new is on its way
             return
         }
         for candidate in [window, keyWindow].compactMap({ $0 }) {
@@ -129,8 +171,8 @@ public final class OpenCoordinator: ObservableObject {
                 return
             }
         }
-        if let openWindow {
-            openWindow(value: url)
+        if let open = routeOpener {
+            open(url)
         } else if let first = emptyWindows.first {
             emptyWindows[first.key] = nil
             first.value(url)

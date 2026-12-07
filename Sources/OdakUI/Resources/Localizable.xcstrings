@@ -1448,22 +1448,22 @@
         }
       }
     },
-    "MCP server · %@ · %lld agents connected": {
+    "MCP server · %@ · %lld connections": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "MCP sunucusu · %@ · %lld ajan bağlı"
+            "value": "MCP sunucusu · %@ · %lld bağlantı"
           }
         }
       }
     },
-    "MCP server · %@ · 1 agent connected": {
+    "MCP server · %@ · 1 connection": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "MCP sunucusu · %@ · 1 ajan bağlı"
+            "value": "MCP sunucusu · %@ · 1 bağlantı"
           }
         }
       }
@@ -2038,32 +2038,32 @@
         }
       }
     },
-    "Running · %lld clients": {
+    "Running · %lld connections": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Çalışıyor · %lld istemci"
+            "value": "Çalışıyor · %lld bağlantı"
           }
         }
       }
     },
-    "Running · 1 client": {
+    "Running · 1 connection": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Çalışıyor · 1 istemci"
+            "value": "Çalışıyor · 1 bağlantı"
           }
         }
       }
     },
-    "Running · no clients": {
+    "Running · no connections": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Çalışıyor · istemci yok"
+            "value": "Çalışıyor · bağlantı yok"
           }
         }
       }

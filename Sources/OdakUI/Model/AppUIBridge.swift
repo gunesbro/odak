@@ -25,21 +25,23 @@ public final class AppUIBridge: ViewerUIBridge {
     private var adoptable: [URL: OpenDocument] = [:]
     /// Routes a file to its window, or to an empty or new one (the app's `OpenCoordinator`).
     private let route: @MainActor ([URL]) -> Void
-    /// Opens a new window for a file whose document no window claimed in time.
-    private let newWindow: @MainActor (URL) -> Void
+    /// Opens a new window for a file whose document no window claimed in time; false when it skipped because
+    /// a window for that file is already on its way.
+    private let newWindow: @MainActor (URL) -> Bool
     private let defaults: UserDefaults
 
     /// How long a window may take to claim a document an agent opened before a new window is opened for it.
     public static let defaultClaimTimeout: Duration = .seconds(1)
     let claimTimeout: Duration
+    static let maxClaimChecks = 10
 
     /// `newWindow` defaults to `OpenCoordinator.shared.openNewWindow(for:)` with the default `route`, and to
     /// `route` itself when a custom route is given (tests).
-    public init(route: (@MainActor ([URL]) -> Void)? = nil, newWindow: (@MainActor (URL) -> Void)? = nil,
+    public init(route: (@MainActor ([URL]) -> Void)? = nil, newWindow: (@MainActor (URL) -> Bool)? = nil,
                 claimTimeout: Duration = AppUIBridge.defaultClaimTimeout, defaults: UserDefaults = .standard) {
         if let route {
             self.route = route
-            self.newWindow = newWindow ?? { route([$0]) }
+            self.newWindow = newWindow ?? { route([$0]); return true }
         } else {
             self.route = { OpenCoordinator.shared.open($0) }
             self.newWindow = newWindow ?? { OpenCoordinator.shared.openNewWindow(for: $0) }
@@ -49,6 +51,20 @@ public final class AppUIBridge: ViewerUIBridge {
     }
 
     // MARK: Window registry
+
+    /// Forgets documents `viewer` closes while they wait for a window (the app observes `ViewerState.shared`).
+    public func observe(_ viewer: ViewerState) {
+        viewer.onDocumentClosed { [weak self] document in self?.forget(document) }
+    }
+
+    /// Drops a closed document from the waiting list, so no window is opened for it.
+    func forget(_ document: OpenDocument) {
+        let url = document.file.url.standardizedFileURL
+        if adoptable[url] === document { adoptable[url] = nil }
+    }
+
+    /// True while a document waits for a window (tests).
+    func isWaiting(_ url: URL) -> Bool { adoptable[url.standardizedFileURL] != nil }
 
     func register(_ model: WindowModel, document: DocumentID) {
         windows[document] = WeakWindow(model)
@@ -133,16 +149,24 @@ public final class AppUIBridge: ViewerUIBridge {
         route([document.file.url])
         let timeout = claimTimeout
         Task { @MainActor [weak self, weak document] in
-            try? await Task.sleep(for: timeout)
-            guard let self, let document, self.isUnclaimed(document) else { return }
-            self.newWindow(url)
+            // Checked every `claimTimeout` for a while: a window that was requested but is slow to appear is
+            // not doubled (the coordinator skips a URL whose window is on its way), and a lost one is retried.
+            for _ in 0..<Self.maxClaimChecks {
+                try? await Task.sleep(for: timeout)
+                guard let self, let document, self.isUnclaimed(document) else { return }
+                _ = self.newWindow(url)
+            }
         }
     }
 
     /// True while the agent-opened document still waits for a window: no window shows it and it has not
     /// been claimed.
     func isUnclaimed(_ document: OpenDocument) -> Bool {
-        windows[document.id]?.model == nil && adoptable[document.file.url.standardizedFileURL] === document
+        guard !document.isClosed else {
+            forget(document)   // closed by the agent while waiting: never reopen it
+            return false
+        }
+        return windows[document.id]?.model == nil && adoptable[document.file.url.standardizedFileURL] === document
     }
 }
 

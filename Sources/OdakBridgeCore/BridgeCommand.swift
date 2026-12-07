@@ -23,7 +23,7 @@ public struct BridgeOptions: Equatable, Sendable {
         Connects an MCP client that speaks stdio (newline-delimited JSON-RPC) to Odak's MCP server at
         http://127.0.0.1:<port>/mcp. Starts Odak when nothing answers, unless --no-launch is given.
 
-          --port N      the port set in Odak ▸ Settings ▸ Agents (default 7421)
+          --port N      the port set in Odak ▸ Settings ▸ Agents, 1024–65535 (default 7421)
           --no-launch   never start Odak; report an error instead
         """
 
@@ -51,9 +51,83 @@ public struct BridgeOptions: Equatable, Sendable {
         return options
     }
 
+    /// The ports Odak accepts in Settings ▸ Agents (unprivileged).
+    public static let validPorts = 1024...65535
+
     static func port(_ text: String) throws -> Int {
-        guard let value = Int(text), (1...65535).contains(value) else { throw BridgeError("invalid port: \(text)") }
+        guard let value = Int(text), validPorts.contains(value) else {
+            throw BridgeError("invalid port: \(text) (use the port from Odak ▸ Settings ▸ Agents, 1024–65535)")
+        }
         return value
+    }
+}
+
+/// Reads newline-delimited lines from a file descriptor with a length limit: a line longer than `maxLine`
+/// is skipped up to its newline and reported as `.tooLong` with its first bytes (to find its id).
+public final class LineReader {
+    public enum Item: Equatable, Sendable {
+        case line(Data)
+        case tooLong(prefix: Data)
+    }
+
+    public static let prefixBytes = 4096
+    private let fd: Int32
+    private let maxLine: Int
+    private var buffer = Data()
+    private var discarding = false
+    private var discardedPrefix = Data()
+    private var atEnd = false
+
+    public init(fd: Int32, maxLine: Int) {
+        self.fd = fd
+        self.maxLine = maxLine
+    }
+
+    /// The next line (without its newline), or nil at the end of input. Blocks while reading.
+    public func next() -> Item? {
+        while true {
+            if let newline = buffer.firstIndex(of: 0x0A) {
+                let line = Data(buffer[buffer.startIndex..<newline])
+                buffer.removeSubrange(buffer.startIndex...newline)
+                if discarding {
+                    discarding = false
+                    return .tooLong(prefix: discardedPrefix)
+                }
+                if line.count > maxLine { return .tooLong(prefix: Data(line.prefix(Self.prefixBytes))) }
+                return .line(line)
+            }
+            if discarding {
+                buffer.removeAll(keepingCapacity: true)
+            } else if buffer.count > maxLine {
+                discarding = true
+                discardedPrefix = Data(buffer.prefix(Self.prefixBytes))
+                buffer.removeAll(keepingCapacity: true)
+            }
+            if atEnd {
+                if discarding {
+                    discarding = false
+                    return .tooLong(prefix: discardedPrefix)
+                }
+                guard !buffer.isEmpty else { return nil }
+                let rest = buffer
+                buffer = Data()
+                return rest.count > maxLine ? .tooLong(prefix: Data(rest.prefix(Self.prefixBytes))) : .line(rest)
+            }
+            var chunk = [UInt8](repeating: 0, count: 65536)
+            let n = chunk.withUnsafeMutableBytes { raw -> Int in
+                #if canImport(Darwin)
+                return Darwin.read(fd, raw.baseAddress, raw.count)
+                #else
+                return Glibc.read(fd, raw.baseAddress, raw.count)
+                #endif
+            }
+            if n < 0 && errno == EINTR { continue }
+            if n <= 0 {
+                atEnd = true
+            } else {
+                buffer.append(contentsOf: chunk[0..<n])
+            }
+        }
     }
 }
 
@@ -152,21 +226,56 @@ public enum BridgeCommand {
         let inFlight = InFlightCounter()
         log("odak-mcp: forwarding stdio to \(transport.endpoint)" + (options.launch ? "" : " (no launch)"))
 
-        while let line = readLine(strippingNewline: true) {
-            let data = Data(line.utf8)
-            inFlight.enter()
-            Task.detached {
-                if let reply = await bridge.handle(line: data) { output.write(reply) }
-                inFlight.leave()
+        // stdin is read on this (main) thread; one consumer registers lines with the bridge in input order (so a
+        // cancellation always finds the request it names), and each reply is written when it is ready.
+        let (lines, feed) = AsyncStream<LineReader.Item>.makeStream()
+        let consumed = InFlightCounter()
+        consumed.enter()
+        Task.detached {
+            for await item in lines {
+                switch item {
+                case .line(let data):
+                    let reply = await bridge.submit(line: data)
+                    inFlight.enter()
+                    Task.detached {
+                        if let line = await reply.value { emit(line, to: output, log: log) }
+                        inFlight.leave()
+                    }
+                case .tooLong(let prefix):
+                    log("odak-mcp: input line over \(StdioBridge.maxLineBytes) bytes refused")
+                    emit(StdioBridge.tooLargeLine(prefix: prefix), to: output, log: log)
+                }
             }
+            consumed.leave()
         }
+        let reader = LineReader(fd: 0, maxLine: StdioBridge.maxLineBytes)
+        while let item = reader.next() { feed.yield(item) }
+        feed.finish()
+        _ = consumed.waitUntilZero(timeout: drainTimeout)
         if !inFlight.waitUntilZero(timeout: drainTimeout) {
             log("odak-mcp: stdin closed; leaving replies still in flight")
         }
         exit(0)
     }
 
+    /// Writes one reply; when stdout is gone (EPIPE: the client quit) there is no one left to answer, so the
+    /// bridge stops forwarding and exits 0.
+    static func emit(_ line: Data, to output: LineWriter, log: @Sendable (String) -> Void) {
+        guard output.write(line) else {
+            log("odak-mcp: stdout closed; exiting")
+            exit(0)
+        }
+    }
+
+    /// Plain `write(2)` to stderr; errors are ignored (`FileHandle.write` raises on EPIPE).
     static func logToStderr(_ message: String) {
-        FileHandle.standardError.write(Data((message + "\n").utf8))
+        let bytes = Array((message + "\n").utf8)
+        bytes.withUnsafeBytes { raw in
+            #if canImport(Darwin)
+            _ = Darwin.write(2, raw.baseAddress, raw.count)
+            #else
+            _ = Glibc.write(2, raw.baseAddress, raw.count)
+            #endif
+        }
     }
 }

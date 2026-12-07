@@ -25,8 +25,11 @@ public struct OdakCommands: Commands {
     }
 
     public var body: some Commands {
-        // The menu bar exists before any window: hand its `openWindow` to the coordinator so documents an
-        // agent opens while no window is open still get one.
+        // A deliberate side effect in `body`: `Commands` has no `.onAppear`, and the menu bar exists before any
+        // window, so this is the one place to hand its `openWindow` to the coordinator (documents an agent
+        // opens while no window is open still get one). SwiftUI may evaluate `body` many times; the call is
+        // idempotent (the first action is kept, later ones are ignored) and changes no published state, so it
+        // never triggers another evaluation.
         let _ = OpenCoordinator.shared.captureOpenWindow(openWindow)
         SidebarCommands()
         InspectorCommands()
