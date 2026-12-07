@@ -157,7 +157,7 @@ public actor StdioBridge {
         let id = object["id"]
         if method == "notifications/cancelled" {
             if let target = object["params"]?["requestId"], let task = running.removeValue(forKey: target) {
-                log("odak-mcp: cancelling request \(Self.describe(target))")
+                log("odak-mcp: cancelling request \(String(decoding: target.serialized(), as: UTF8.self))")
                 task.cancel()
             }
             return Self.done(nil)
