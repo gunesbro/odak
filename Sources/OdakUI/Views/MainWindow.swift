@@ -19,7 +19,8 @@ public struct MainWindow: View {
     /// Widths for centring the toolbar title (see `titleWidth`).
     @State private var detailWidth: CGFloat = 0
     @State private var navigationWidth: CGFloat = 0
-    @State private var trailingWidth: CGFloat = 0
+    /// The trailing toolbar items' widths, by item.
+    @State private var trailingWidths: [String: CGFloat] = [:]
 
     public init(fileURL: Binding<URL?>, model: WindowModel? = nil, recents: RecentFiles = .shared,
                 coordinator: OpenCoordinator = .shared) {
@@ -151,9 +152,10 @@ public struct MainWindow: View {
 
     // MARK: Toolbar
 
-    /// Toolbar insets and item spacing the measurements below do not see (both ends, between the items), with
-    /// room to spare: an item wider than the space would move to the overflow menu.
-    static let toolbarChrome: CGFloat = 100
+    /// Toolbar insets and spacing the measurements below do not see (both ends, between back/forward and the
+    /// title, before the trailing items), with room to spare: an item wider than the space would move to the
+    /// overflow menu; the flexible space before the trailing items takes what is left.
+    static let toolbarChrome: CGFloat = 64
     /// The traffic lights and the sidebar button, in the detail's toolbar when the sidebar is hidden (or there is
     /// no sidebar: the empty state).
     static let windowControlsWidth: CGFloat = 124
@@ -163,7 +165,8 @@ public struct MainWindow: View {
     /// the trailing controls push it aside.
     private var titleWidth: CGFloat {
         let windowControls = model.document == nil || columns == .detailOnly ? Self.windowControlsWidth : 0
-        return max(120, detailWidth - navigationWidth - trailingWidth - windowControls - Self.toolbarChrome)
+        let trailing = trailingWidths.values.reduce(0, +) + CGFloat(max(trailingWidths.count - 1, 0)) * 8
+        return max(120, detailWidth - navigationWidth - trailing - windowControls - Self.toolbarChrome)
     }
 
     @ToolbarContentBuilder
@@ -193,29 +196,34 @@ public struct MainWindow: View {
                 .frame(width: titleWidth)
             }
         }
-        ToolbarItem(placement: .primaryAction) {
-            trailingControls
-                .measuringWidth { trailingWidth = $0 }
-        }
-    }
-
-    private var trailingControls: some View {
-        HStack(spacing: 6) {
-            if let doc = model.document {
-                ProjectionPicker(document: doc, disabled: model.isMultiSelect)
-                ClippingToggle(document: doc)
-            } else {
-                ProjectionPickerDisabled()
-                ClippingToggleDisabled()
+        // Separate items, as the toolbar lays them out flush with the window's right edge; each reports its width
+        // for `titleWidth`.
+        ToolbarItemGroup(placement: .primaryAction) {
+            Group {
+                if let doc = model.document {
+                    ProjectionPicker(document: doc, disabled: model.isMultiSelect)
+                } else {
+                    ProjectionPickerDisabled()
+                }
             }
-            HStack(spacing: 2) {
-                Button { model.showMetadata() } label: { Image(systemName: "info.circle") }
-                    .help(AppCommands.help(CommandID.showMetadata, l10n))
-                    .accessibilityLabel(AppCommands.title(CommandID.showMetadata, l10n))
-                    .disabled(model.document == nil)
-                ShareToolbarButton(model: model)
-                ExportProgressControl(window: model, center: model.jobs)
+            .measuringWidth { trailingWidths["view"] = $0 }
+            Group {
+                if let doc = model.document {
+                    ClippingToggle(document: doc)
+                } else {
+                    ClippingToggleDisabled()
+                }
             }
+            .measuringWidth { trailingWidths["clipping"] = $0 }
+            Button { model.showMetadata() } label: { Image(systemName: "info.circle") }
+                .help(AppCommands.help(CommandID.showMetadata, l10n))
+                .accessibilityLabel(AppCommands.title(CommandID.showMetadata, l10n))
+                .disabled(model.document == nil)
+                .measuringWidth { trailingWidths["info"] = $0 }
+            ShareToolbarButton(model: model)
+                .measuringWidth { trailingWidths["share"] = $0 }
+            ExportProgressControl(window: model, center: model.jobs)
+                .measuringWidth { trailingWidths["progress"] = $0 }
             Button { model.startExport() } label: {
                 Label(model.isMultiSelect ? l10n.format("Export %lld Series…", model.selection.count) : l10n["Export"],
                       systemImage: "tray.and.arrow.down")
@@ -227,7 +235,7 @@ public struct MainWindow: View {
                                 AppCommands.command(CommandID.export)?.shortcut?.display ?? "⇧⌘E")
                   : AppCommands.help(CommandID.export, l10n))
             .disabled(model.document == nil)
-            .padding(.leading, 4)
+            .measuringWidth { trailingWidths["export"] = $0 }
         }
     }
 }
