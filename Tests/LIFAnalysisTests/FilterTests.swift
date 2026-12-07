@@ -111,7 +111,7 @@ final class FilterTests: XCTestCase {
 
     func testStatisticsUseSampleSDAndMask() {
         // Values 2, 4, 4, 4, 5, 5, 7, 9: mean 5, Σ(v−5)² = 32, sample SD = √(32/7).
-        let image = Image2D(width: 4, height: 3, pixels: [2, 4, 4, 4, 5, 5, 7, 9, 100, 100, 100, 100])
+        let image = Image2D<Float>(width: 4, height: 3, pixels: [2, 4, 4, 4, 5, 5, 7, 9, 100, 100, 100, 100])
         let mask = (0..<12).map { $0 < 8 }
         let s = IJStatistics(image, mask: mask)
         XCTAssertEqual(s.pixelCount, 8)

@@ -3,7 +3,7 @@
 //    git clone https://github.com/imagej/ImageJ && cd ImageJ && git checkout 5addb754   # 1.54f release
 //    mkdir ../ij && javac -nowarn -encoding UTF-8 -d ../ij -sourcepath . ij/ImageJ.java ij/plugin/filter/*.java \
 //        ij/plugin/*.java ij/macro/*.java && cp IJ_Props.txt ../ij/
-//    javac -cp ../ij GoldGen.java && xvfb-run -a java -cp ../ij:. GoldGen > ImageJGolden.swift
+//    javac -cp ../ij GoldGen.java && xvfb-run -a java -cp ../ij:. GoldGen | grep -v '^Picked up ' > ImageJGolden.swift
 //
 //  GoldGen.java (below) runs RankFilters, GaussianBlur, MaximumFinder ("Find Maxima..." through IJ.run, so the
 //  PlugInFilterRunner ROI handling is ImageJ's), FloatStatistics, and steps 3b–3e of autoQC_counter.ijm @ 3af7b6a
