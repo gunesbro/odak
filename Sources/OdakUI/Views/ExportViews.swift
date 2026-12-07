@@ -572,10 +572,22 @@ struct ExportOptionRows: View {
                 Picker(l10n["Channels"], selection: $prefs.layout) {
                     Text(l10n["Composite"]).tag(ExportLayout.composite)
                     Text(l10n["Each separately"]).tag(ExportLayout.separate)
-                    Text(l10n["Panel (as shown)"]).tag(ExportLayout.panel)
+                    Text(l10n["Panel (as shown)"]).tag(ExportLayout.panel).disabled(!rendered)
                 }
                 .pickerStyle(.radioGroup)
                 .labelsHidden()
+                // Raw data has no panel: the choice falls back to Composite and says why.
+                .onChange(of: prefs.kind, initial: true) { _, _ in
+                    if !rendered, prefs.layout == .panel { prefs.layout = .composite }
+                }
+                .onChange(of: prefs.layout) { _, layout in
+                    if !rendered, layout == .panel { prefs.layout = .composite }
+                }
+                if !rendered {
+                    Text(l10n["Raw data has no panel: it keeps each channel’s own plane."])
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 VStack(alignment: .leading, spacing: 7) {
                     Toggle(l10n["Tile labels"], isOn: $prefs.panelLabels)
                     if let panelGrayscale {

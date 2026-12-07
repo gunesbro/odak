@@ -3118,6 +3118,16 @@
         }
       }
     },
+    "Raw data has no panel: it keeps each channel’s own plane.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ham veride panel yoktur: her kanalın kendi düzlemi korunur."
+          }
+        }
+      }
+    },
     "Raw data is exported per slice. Switch to Slice to export it.": {
       "localizations": {
         "tr": {

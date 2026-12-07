@@ -174,7 +174,10 @@ extension ViewerMCPHost {
                     + "files (list_series shows which series are readable).")
             }
             let source: SettingsSource = useCurrent ? .applyCurrent(current ?? []) : .perSeries
-            let spec = BatchJobSpec(items: items, options: options, settingsSource: source,
+            // "Panel (as shown)": the document's split view (Grayscale, Merge, Labels), as the batch sheet does.
+            var jobOptions = options
+            if options.channels == .panel, let doc = try? resolve(id) { jobOptions.panel = doc.panelStyle() }
+            let spec = BatchJobSpec(items: items, options: jobOptions, settingsSource: source,
                                     destination: .folder(folder), template: template, conflict: policy,
                                     zMode: zMode, sessionSettings: viewer.sessionSettings())
             return (viewer.startBatch(spec).id, items.count)

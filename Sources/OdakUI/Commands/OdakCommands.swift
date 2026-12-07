@@ -17,8 +17,8 @@ import OdakCore
 /// - ⌥⌘1…⌥⌘9 solo a channel (⌘1…⌘9 show or hide it).
 /// - Edit ▸ Undo/Redo act on the key window's document (display settings, named per step); while a text field
 ///   is being edited they go to the text field instead.
-/// - ⌘\ (View ▸ Split Channels) switches between the composite and the split view; it is not a single key, so it
-///   works wherever focus is in the window.
+/// - ⌥⌘G (View ▸ Split Channels) switches between the composite and the split view; it is not a single key, so it
+///   works wherever focus is in the window (⌘\ was avoided: backslash needs a modifier on Turkish-Q keyboards).
 /// - ⌘= is a hidden alias of Zoom In, handled by the canvas as a key equivalent (`CanvasKey.keyEquivalent`).
 /// - `WindowModel` changes only on selection, history and sheet state, and `CanvasFocus` only on focus changes,
 ///   so rendered frames never re-evaluate the menu bar.

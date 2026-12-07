@@ -73,7 +73,7 @@ Odak needs macOS 14 (Sonoma) or later on an Apple silicon Mac.
   do it again, click the "Solo" chip on the image or press Esc (image focused) to bring the others back.
 - **Clipping:** press S (with the image focused), click the toolbar button or use View ▸ Show Clipping to paint
   pixels below min blue and at or above max red; the legend and channel cards show how many.
-- **Split channels:** ⌘\ (View ▸ Split Channels, or Composite | Split in the toolbar) shows every visible
+- **Split channels:** ⌥⌘G (View ▸ Split Channels, or Composite | Split in the toolbar) shows every visible
   channel in its own tile with the merge last; zoom, pan, Z and projection move every tile together, the hover
   crosshair is mirrored in each tile and the readout lists every channel. The chips above the grid turn on
   Grayscale (single channels grey, merge in colour), the Merge tile and the tile Labels. Double-click a tile to

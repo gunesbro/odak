@@ -314,7 +314,7 @@ public final class WindowModel: ObservableObject {
         doc.clippingOverlay.toggle()
     }
 
-    /// View ▸ Split Channels (⌘\, the toolbar's Composite | Split): one series on screen only.
+    /// View ▸ Split Channels (⌥⌘G, the toolbar's Composite | Split): one series on screen only.
     public func toggleSplit() {
         guard let doc = document, !isMultiSelect else { return }
         doc.viewMode = doc.viewMode == .split ? .composite : .split

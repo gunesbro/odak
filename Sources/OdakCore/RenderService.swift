@@ -328,6 +328,19 @@ public actor RenderService {
     /// Keys of the plane textures currently cached.
     public func cachedTextureKeys() -> Set<TextureKey> { planeTextures.keys }
 
+    /// The longer side of every output image composited since the last call (at most the last 256), and clears the
+    /// record: tests check that previews never allocate full-resolution targets.
+    public func drainTargetSides() -> [Int] {
+        defer { targetSides.removeAll() }
+        return targetSides
+    }
+
+    private var targetSides: [Int] = []
+
+    private func noteTarget(width: Int, height: Int) {
+        if targetSides.count < 256 { targetSides.append(max(width, height)) }
+    }
+
     /// Summed `width * height * bytesPerSample` of the cached plane textures.
     public func cachedTextureBytes() -> Int { planeTextures.totalCost }
 
@@ -413,23 +426,12 @@ public actor RenderService {
             try Task.checkCancellation()
         }
         return try tiles.compactMap { tile -> TileImage? in
-            let channels: [Int]
-            let settings: [ChannelSettings]
-            switch tile {
-            case .channel(let c):
-                guard textures[c] != nil else { return nil }
-                channels = [c]
-                var s = request.settings[c]
-                s.visible = true
-                if grayscale { s.customColor = SIMD3(1, 1, 1) }
-                settings = [s]
-            case .merge:
-                channels = visible.prefix(CompositeRenderer.maxChannels).filter { textures[$0] != nil }
-                settings = channels.map { request.settings[$0] }
-            }
+            let (channels, settings) = tileInputs(tile, request: request, visible: visible, grayscale: grayscale,
+                                                  available: textures)
             guard !channels.isEmpty else { return nil }
             try Task.checkCancellation()
             let bitDepth = channels.map { info.channels[$0].bitDepth }.max() ?? 8
+            noteTarget(width: info.width * scale, height: info.height * scale)
             let output = try renderer.renderComposite(textures: channels.compactMap { textures[$0] }, settings: settings,
                                                       bitDepth: min(max(bitDepth, 1), 16), width: info.width,
                                                       height: info.height, scale: scale, options: options)
@@ -461,14 +463,75 @@ public actor RenderService {
             return uploaded
         }
         let bitDepth = visible.map { info.channels[$0].bitDepth }.max() ?? 8
+        let output = try compositePreview(renderer, textures: textures, settings: visible.map { request.settings[$0] },
+                                          bitDepth: bitDepth, width: outW, height: outH, options: request.options)
+        return RenderedImage(image: output.image, clipping: output.counts.map { ClippingStats($0, channels: visible) })
+    }
+
+    /// The split view's tiles like `renderTiles`, but each into a target whose longer side is at most `maxTileSide`
+    /// (nearest-neighbour sampling in the compositing kernel), so a small preview of a split view (MCP
+    /// `get_snapshot` without a window) never allocates full-resolution images. Same cached textures.
+    func renderTilesPreview(_ request: RenderRequest, tiles: [SplitTile], grayscale: Bool,
+                            maxTileSide: Int) throws -> [TileImage] {
+        try Task.checkCancellation()
+        let info = request.info
+        let longest = max(info.width, info.height)
+        let side = max(1, min(maxTileSide, longest))
+        let factor = Double(side) / Double(longest)
+        let outW = max(1, Int((Double(info.width) * factor).rounded()))
+        let outH = max(1, Int((Double(info.height) * factor).rounded()))
+        let renderer = try makeRenderer()
+        let visible = request.settings.indices.filter { request.settings[$0].visible }
+        var textures: [Int: MTLTexture] = [:]
+        for c in Set(tiles.compactMap(\.channel) + visible.prefix(CompositeRenderer.maxChannels)).sorted()
+        where request.settings.indices.contains(c) {
+            textures[c] = try texture(request, channel: c)
+            try Task.checkCancellation()
+        }
+        return try tiles.compactMap { tile -> TileImage? in
+            let (channels, settings) = tileInputs(tile, request: request, visible: visible, grayscale: grayscale,
+                                                  available: textures)
+            guard !channels.isEmpty else { return nil }
+            try Task.checkCancellation()
+            let bitDepth = channels.map { info.channels[$0].bitDepth }.max() ?? 8
+            let output = try compositePreview(renderer, textures: channels.compactMap { textures[$0] },
+                                              settings: settings, bitDepth: bitDepth, width: outW, height: outH,
+                                              options: request.options)
+            return TileImage(tile: tile, image: output.image,
+                             clipping: output.counts.map { ClippingStats($0, channels: channels) })
+        }
+    }
+
+    /// The channels and settings one split tile composites: its channel (white with `grayscale`), or the visible
+    /// channels for the merge.
+    private func tileInputs(_ tile: SplitTile, request: RenderRequest, visible: [Int], grayscale: Bool,
+                            available: [Int: MTLTexture]) -> ([Int], [ChannelSettings]) {
+        switch tile {
+        case .channel(let c):
+            guard available[c] != nil else { return ([], []) }
+            var s = request.settings[c]
+            s.visible = true
+            if grayscale { s.customColor = SIMD3(1, 1, 1) }
+            return ([c], [s])
+        case .merge:
+            let channels = visible.prefix(CompositeRenderer.maxChannels).filter { available[$0] != nil }
+            return (channels, channels.map { request.settings[$0] })
+        }
+    }
+
+    /// Composites into a new `width` × `height` target (nearest-neighbour) and reads it back as an sRGB image.
+    private func compositePreview(_ renderer: CompositeRenderer, textures: [MTLTexture], settings: [ChannelSettings],
+                                  bitDepth: Int, width outW: Int, height outH: Int,
+                                  options: RenderOptions) throws -> (image: CGImage, counts: ClippingCounts?) {
+        noteTarget(width: outW, height: outH)
         let device = renderer.device
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: outW, height: outH,
                                                             mipmapped: false)
         desc.usage = [.shaderWrite, .shaderRead]
         desc.resourceOptions = device.hasUnifiedMemory ? .storageModeShared : .storageModeManaged
         guard let target = device.makeTexture(descriptor: desc) else { throw LIFRenderError.textureFailed }
-        let counts = try renderer.composite(textures: textures, settings: visible.map { request.settings[$0] },
-                                            bitDepth: min(max(bitDepth, 1), 16), into: target, options: request.options)
+        let counts = try renderer.composite(textures: textures, settings: settings,
+                                            bitDepth: min(max(bitDepth, 1), 16), into: target, options: options)
         if target.storageMode == .managed {
             // Discrete GPUs: copy the result back to the CPU side before reading it.
             if previewQueue == nil { previewQueue = device.makeCommandQueue() }
@@ -493,7 +556,7 @@ public actor RenderService {
                                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
                                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
         else { throw LIFRenderError.encodeFailed }
-        return RenderedImage(image: image, clipping: counts.map { ClippingStats($0, channels: visible) })
+        return (image, counts)
     }
 
     /// Composites the image(s) of a rendered export (`.jpeg`, `.png`, `.tiff8`) on the GPU. Scale bars,
@@ -579,6 +642,7 @@ public actor RenderService {
         }
         let bitDepth = channels.map { info.channels[$0].bitDepth }.max() ?? 8
         try Task.checkCancellation()
+        noteTarget(width: info.width * scale, height: info.height * scale)
         return try renderer.renderComposite(textures: textures, settings: settings,
                                             bitDepth: min(max(bitDepth, 1), 16), width: info.width,
                                             height: info.height, scale: scale, options: options)

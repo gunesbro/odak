@@ -108,7 +108,7 @@ extension ViewerMCPHost {
                 summary: "Each visible channel in its own tile, plus the merge (set_view_mode)",
                 keywords: ["split", "tiles", "grid", "montage", "side by side", "channels", "composite", "ayrık",
                            "kanallar"],
-                shortcut: .command("\\"), exposure: [.mcp, .palette, .menu],
+                shortcut: .command("g", [.option]), exposure: [.mcp, .palette, .menu],
                 isAvailable: { $0?.commandDocument != nil },
                 paletteDefaults: { ["mode": .string($0.viewMode == .split ? "composite" : "split")] }) { host, args in
             try await host.setViewMode(args)

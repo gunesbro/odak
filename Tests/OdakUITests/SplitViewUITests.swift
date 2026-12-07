@@ -39,11 +39,11 @@ final class SplitViewUITests: XCTestCase {
 
     func testCommandsAndShortcut() {
         let split = AppCommands.command(CommandID.splitChannels)
-        XCTAssertEqual(split?.shortcut?.display, "⌘\\")
+        XCTAssertEqual(split?.shortcut?.display, "⌥⌘G")
         XCTAssertEqual(split?.exposure.contains(.mcp), true)
         XCTAssertEqual(split?.exposure.contains(.palette), true)
         XCTAssertEqual(split?.exposure.contains(.menu), true)
-        XCTAssertEqual(AppCommands.help(CommandID.splitChannels, L10n(code: "en")), "Split Channels (⌘\\)")
+        XCTAssertEqual(AppCommands.help(CommandID.splitChannels, L10n(code: "en")), "Split Channels (⌥⌘G)")
         XCTAssertEqual(AppCommands.title(CommandID.splitChannels, L10n(code: "tr")), "Kanalları Ayır")
         for id in [CommandID.splitGrayscale, CommandID.splitMerge, CommandID.splitLabels] {
             XCTAssertNotNil(AppCommands.command(id), id)
@@ -152,5 +152,20 @@ final class SplitViewUITests: XCTestCase {
         XCTAssertEqual(props[kCGImagePropertyPixelWidth] as? Int, 2 * 32 + 2)
         XCTAssertEqual(props[kCGImagePropertyPixelHeight] as? Int, 2 * 24 + 2)
         await model.close()
+    }
+
+    /// I-3: the mirrored crosshair marks the centre of the pixel the readout reports (the floored image point).
+    @MainActor
+    func testMirroredMarkerSitsOnTheReportedPixel() {
+        let transform = ViewportTransform(scale: 10, center: CGPoint(x: 8, y: 8))
+        let tile = CGSize(width: 160, height: 160)
+        // 3.9, 4.2 is pixel (3, 4): its centre 3.5, 4.5, not 4.4, 4.7 (which lies in pixel 4, 4).
+        let p = CanvasNSView.markerPoint(CGPoint(x: 3.9, y: 4.2), transform: transform, tileSize: tile)
+        let expected = transform.viewPoint(fromImage: CGPoint(x: 3.5, y: 4.5), view: tile)
+        XCTAssertEqual(p.x, expected.x, accuracy: 1e-9)
+        XCTAssertEqual(p.y, expected.y, accuracy: 1e-9)
+        let back = transform.imagePoint(fromView: p, view: tile)
+        XCTAssertEqual(Int(back.x.rounded(.down)), 3)
+        XCTAssertEqual(Int(back.y.rounded(.down)), 4)
     }
 }

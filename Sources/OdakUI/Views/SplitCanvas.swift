@@ -110,7 +110,7 @@ struct SplitEmptyMessage: View {
     }
 }
 
-/// "Split 2 × 2 [Grayscale] [Merge] [Labels] ⌘\": the split view's options (SplitView board). `compact` shows the
+/// "Split 2 × 2 [Grayscale] [Merge] [Labels] ⌥⌘G": the split view's options (SplitView board). `compact` shows the
 /// toggles as icons only (narrow windows).
 struct SplitOptionsBar: View {
     let model: WindowModel
@@ -143,7 +143,7 @@ struct SplitOptionsBar: View {
                 model.toggleSplitLabels()
             }
             if !compact {
-                KeyCap("⌘\\").foregroundStyle(Color(white: 0.82)).padding(.horizontal, 4)
+                KeyCap("⌥⌘G").foregroundStyle(Color(white: 0.82)).padding(.horizontal, 4)
                     .help(AppCommands.help(CommandID.splitChannels, l10n))
             }
         }

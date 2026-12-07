@@ -287,4 +287,58 @@ final class SplitViewTests: XCTestCase {
         XCTAssertEqual(w, 3 * 40 + 2 * 2, "merge off in the view: three tiles")
         XCTAssertEqual(h, 30)
     }
+
+    // MARK: - Fix round 1
+
+    /// I-1: MCP `export_batch` with `channels: "panel"` honours the document's Grayscale, Merge and Labels.
+    @MainActor
+    func testExportBatchPanelHonoursTheView() async throws {
+        try requireMetal()
+        let viewer = ViewerState(renderService: RenderService())
+        viewer.sidecarEnabled = false
+        let host = ViewerMCPHost(viewer: viewer)
+        _ = try await host.call(tool: "open_file", arguments: ["path": .string(try sampleFile().path)])
+        _ = try await host.call(tool: "set_view_mode", arguments: ["mode": "split", "merge": false,
+                                                                    "grayscale": true])
+        let out = dir.appendingPathComponent("batch", isDirectory: true)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let r = try await host.call(tool: "export_batch", arguments: [
+            "series": [0], "destination": .string(out.path), "format": "png", "channels": "panel",
+            "z_mode": "current_slice", "scale_bar": false,
+        ])
+        XCTAssertFalse(r.isError)
+        let record = try XCTUnwrap(viewer.jobs.current)
+        XCTAssertEqual(record.spec.options.panel.merge, false)
+        XCTAssertEqual(record.spec.options.panel.grayscale, true)
+        await record.job.wait()
+        let files = try FileManager.default.contentsOfDirectory(atPath: out.path).filter { $0.hasSuffix(".png") }
+        XCTAssertEqual(files.count, 1)
+        let (w, h) = try pixelSize(out.appendingPathComponent(files[0]))
+        XCTAssertEqual(w, 3 * 40 + 2 * 2, "merge off in the view: three tiles, no merge tile")
+        XCTAssertEqual(h, 30)
+    }
+
+    /// I-2: `get_snapshot` without a window in Split never composites at full resolution: every tile goes into a
+    /// target of about max_px / columns.
+    @MainActor
+    func testSplitPreviewNeverRendersFullResolution() async throws {
+        try requireMetal()
+        let url = dir.appendingPathComponent("big.lif")
+        try SyntheticLIFFile.write([S(name: "Big", width: 1024, height: 768, channels: 3, depth: 2)], to: url)
+        let viewer = ViewerState(renderService: RenderService())
+        viewer.sidecarEnabled = false
+        let doc = try await viewer.open(url: url)
+        doc.viewMode = .split
+        _ = await viewer.renderService.drainTargetSides()
+        let preview = try await doc.renderPreview(maxPixels: 256)
+        let sides = await viewer.renderService.drainTargetSides()
+        XCTAssertEqual(sides.count, 4, "three channel tiles and the merge")
+        XCTAssertLessThanOrEqual(sides.max() ?? .max, 127, "2 × 2: each tile at most (256 − 2) / 2 px")
+        XCTAssertEqual(preview.tiles.count, 4)
+        XCTAssertLessThanOrEqual(max(preview.image.width, preview.image.height), 256)
+        // The live view still renders full-resolution tiles (needed for zoom).
+        _ = await doc.requestRender()
+        let live = await viewer.renderService.drainTargetSides()
+        XCTAssertEqual(live, [1024, 1024, 1024, 1024])
+    }
 }

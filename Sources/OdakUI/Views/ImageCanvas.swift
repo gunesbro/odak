@@ -373,13 +373,20 @@ final class CanvasNSView: NSView {
         CATransaction.setDisableActions(true)
         for (i, (tile, frame)) in zip(tileViews, frames).enumerated() {
             let hidden = i == hovered
-            let v = transform.viewPoint(fromImage: CGPoint(x: q.x + 0.5, y: q.y + 0.5), view: frame.size)
+            let v = Self.markerPoint(q, transform: transform, tileSize: frame.size)
             for layer in [tile.markerShadow, tile.marker] {
                 layer.isHidden = hidden
                 layer.position = v
             }
         }
         CATransaction.commit()
+    }
+
+    /// Where the mirrored crosshair goes for image point `q` (tile coordinates): the centre of the pixel the
+    /// readout reports (`q` floored), so it never sits on a neighbouring pixel at high zoom.
+    static func markerPoint(_ q: CGPoint, transform: ViewportTransform, tileSize: CGSize) -> CGPoint {
+        transform.viewPoint(fromImage: CGPoint(x: q.x.rounded(.down) + 0.5, y: q.y.rounded(.down) + 0.5),
+                            view: tileSize)
     }
 
     private func hideMarkers() {

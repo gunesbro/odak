@@ -141,7 +141,7 @@ public final class OpenDocument: ObservableObject, Identifiable {
     @Published public var clippingOverlay = false {
         didSet { if oldValue != clippingOverlay { revision &+= 1 } }
     }
-    /// Composite or split-channel view (toolbar, View ▸ Split Channels ⌘\, MCP `set_view_mode`). Display only:
+    /// Composite or split-channel view (toolbar, View ▸ Split Channels ⌥⌘G, MCP `set_view_mode`). Display only:
     /// not saved, not undoable. Changing it re-renders.
     @Published public var viewMode: ViewMode = .composite {
         didSet { if oldValue != viewMode { revision &+= 1 } }
@@ -557,9 +557,18 @@ public final class OpenDocument: ObservableObject, Identifiable {
     public func renderPreview(maxPixels: Int) async throws -> RenderResult {
         let request = makeRequest()
         let revision = self.revision
-        if request.split != nil {
-            // The split view as a panel (labels, scale bar on the last tile); the caller downscales it.
-            let rendered = try await renderService.render(request, scale: 1)
+        if let split = request.split {
+            // The split view as a panel (labels, scale bar on the last tile), each tile composited small enough that
+            // the montage's longer side stays near `maxPixels` (never full resolution); the caller downscales it.
+            let grid = SplitGrid.dimensions(count: split.tiles.count)
+            let across = max(grid.columns, grid.rows, 1)
+            let tileSide = max(16, (maxPixels - 2 * (across - 1)) / across)
+            let tileImages = try await renderService.renderTilesPreview(request, tiles: split.tiles,
+                                                                        grayscale: split.grayscale,
+                                                                        maxTileSide: tileSide)
+            guard let lastTile = tileImages.last else { throw LIFRenderError.textureFailed }
+            let rendered = RenderedImage(image: lastTile.image, clipping: ClippingStats.combined(tileImages),
+                                         tiles: tileImages)
             let style = panelStyle()
             let settings = request.settings
             let visible = settings.indices.filter { settings[$0].visible }
@@ -567,7 +576,9 @@ public final class OpenDocument: ObservableObject, Identifiable {
                 PanelTile(image: tile.image, label: style.label(tile.tile),
                           swatches: tile.tile.channel.map { [settings[$0].color] } ?? visible.map { settings[$0].color })
             }
-            let pixel = request.info.pixelSizeMicrons.x
+            // µm per tile pixel (the tiles are smaller than the plane).
+            let pixel = request.info.pixelSizeMicrons.x * Double(request.info.width)
+                / Double(max(lastTile.image.width, 1))
             let image = try await Self.detached { () throws -> SendableCGImage in
                 guard let montage = PanelComposer.compose(tiles, gutter: 2, labels: style.labels,
                                                           scaleBarPixelSize: pixel > 0 ? pixel : nil,
