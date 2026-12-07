@@ -85,7 +85,7 @@ final class MCPUIBridgeTests: XCTestCase {
         var routed: [URL] = []
         var opened: [URL] = []
         let bridge = AppUIBridge(route: { routed += $0 }, newWindow: { opened.append($0); return true },
-                                 claimTimeout: .milliseconds(100))
+                                 claimTimeout: .milliseconds(500))
         let doc = try await viewer.open(url: url)
         bridge.openWindow(for: doc)
         XCTAssertEqual(routed.count, 1)

@@ -21,8 +21,9 @@ Codex open files, adjust channels and take snapshots on your behalf. Everything 
 
 Odak needs macOS 14 (Sonoma) or later on an Apple silicon Mac.
 
-1. Download the **`Odak-arm64`** artifact from the latest successful
-   [CI run](https://github.com/gunesbro/odak/actions/workflows/ci.yml). It contains `Odak-arm64.zip`.
+1. Download **`Odak-arm64.zip`** from the latest
+   [release](https://github.com/gunesbro/odak/releases/latest). (Development builds are the `Odak-arm64`
+   artifact of each [CI run](https://github.com/gunesbro/odak/actions/workflows/ci.yml).)
 2. Unzip it (double-click `Odak-arm64.zip`) and move **Odak.app** to your Applications folder.
 3. The first time, open it like this. Odak is **ad-hoc signed and not notarized** (it has no Apple
    Developer ID yet), so macOS will not open it with a plain double-click.
@@ -157,23 +158,24 @@ channels; under 400 MB resident memory after opening a 2 GB file; about 0 % CPU 
 `.github/workflows/perf.yml` (run by hand) generates a 2.26 GB synthetic file (60 series × 1024² × 3
 channels × 12 Z, 8-bit) with `Scripts/gen-large-lif.swift` and measures it with `odak-bench`:
 
-**The 2 GB run has not happened yet.** GitHub only starts hand-run workflows that are on the default branch,
-so the first run can happen once this branch is merged into `main`. Its table will go here, with the date
-and runner. Real Leica files have not been measured either.
+Measured 2026-12-07 by Perf run 47784112894 on a GitHub Actions `macos-15` runner. The runner is a
+virtual machine ("Apple M1 (Virtual)", 3 cores, paravirtual GPU, disk cache purged before the run), so
+these numbers are pessimistic; a real Apple silicon Mac is faster, especially on the GPU and on cold reads.
+Real Leica files have not been measured yet.
 
-Until then, CI runs the same tools on a small file (3 series, 113 MB) as a smoke test. These numbers only
-show that nothing is grossly slow; they say nothing about a 2 GB file. Measured 2026-12-07 on a GitHub
-Actions `macos-15` runner (Apple silicon VM, Apple Paravirtual GPU), CI run 47732483088:
-
-| Metric (113 MB smoke file) | Value | Target (2 GB file) |
+| Metric (2.26 GB synthetic file) | Value | Target |
 |---|---|---|
-| Open (`ViewerState.open`) | 1 ms | < 1000 ms |
-| Open → first image (includes the first Metal shader compile) | 350 ms | |
-| RSS after open | 19 MB | < 400 MB |
-| Z-step render latency, 200 steps p50 / p95 / max (not on-screen fps) | 4.3 / 6.6 / 9.7 ms | p95 ≤ 16 ms |
-| Z-step render latency, first visit of a plane (p50 / max) | 6.8 / 10.7 ms | |
-| Max projection, 12 slices (cold / cached) | 51.6 / 4.8 ms | |
-| CPU while idle for 5 s after a render | 0.01 % | ≈ 0 % |
+| Open (`ViewerState.open`) | 89 ms | < 1000 ms ✅ |
+| Open → first image (cold disk, first Metal shader compile, auto contrast) | 2.9 s | |
+| RSS after open | 23 MB | < 400 MB ✅ |
+| RSS after showing the middle slice of all 60 series | 393 MB | < 400 MB ✅ |
+| Z-step render latency, 200 steps p50 / p95 / max (not on-screen fps) | 12.8 / 24.9 / 49.0 ms | p95 ≤ 16 ms ❌ on this VM |
+| Z-step render latency, first visit of a plane (p50 / max) | 30.1 / 40.7 ms | |
+| Max projection, 12 slices (cold / cached) | 1.9 s / 18 ms | |
+| CPU while idle for 5 s after a render | 0.03 % | ≈ 0 % ✅ |
+
+Open → first image and the Z-step p95 miss their targets on this runner. Both are being looked at for a
+1.0.x update; check them on a real Mac with `odak-bench` (see `docs/MANUAL-CHECKS.md`).
 
 ## Privacy and security
 
