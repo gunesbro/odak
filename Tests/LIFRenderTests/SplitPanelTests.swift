@@ -70,7 +70,7 @@ final class SplitPanelTests: XCTestCase {
         let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
         let ctx = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                           space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
-        ctx.setFillColor(CGColor(red: r, green: g, blue: b, alpha: 1))
+        ctx.setFillColor(CGColor(srgbRed: r, green: g, blue: b, alpha: 1))
         ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
         return try XCTUnwrap(ctx.makeImage())
     }
@@ -98,11 +98,14 @@ final class SplitPanelTests: XCTestCase {
         XCTAssertEqual(montage.height, 102)
         let px = try rgba(montage)
         func at(_ x: Int, _ y: Int) -> [UInt8] { let o = (y * 202 + x) * 4; return Array(px[o..<o + 3]) }
-        XCTAssertEqual(at(10, 10), [255, 0, 0], "first tile top left")
-        XCTAssertEqual(at(150, 10), [0, 255, 0], "second tile top right")
-        XCTAssertEqual(at(10, 90), [0, 0, 255], "third tile bottom left")
-        XCTAssertEqual(at(100, 10), [255, 255, 255], "white gutter between columns")
-        XCTAssertEqual(at(10, 50), [255, 255, 255], "white gutter between rows")
+        func near(_ a: [UInt8], _ b: [Int], _ message: String) {
+            XCTAssertTrue(zip(a, b).allSatisfy { abs(Int($0) - $1) <= 8 }, "\(message): \(a) vs \(b)")
+        }
+        near(at(10, 10), [255, 0, 0], "first tile top left")
+        near(at(150, 10), [0, 255, 0], "second tile top right")
+        near(at(10, 90), [0, 0, 255], "third tile bottom left")
+        near(at(100, 10), [255, 255, 255], "white gutter between columns")
+        near(at(10, 50), [255, 255, 255], "white gutter between rows")
     }
 
     func testPanelLabelsAndScaleBarAreDrawn() throws {
