@@ -17,6 +17,8 @@ final class RecordingTransport: BridgeTransport, @unchecked Sendable {
     private var _probes = 0
     private let server: MCPServer?
     var up: Bool
+    /// When set, probes from this count on answer (a server that comes up a few polls after a launch).
+    private var _upFromProbe: Int?
     var scripted: Result<BridgeHTTPResponse, Error>?
 
     init(server: MCPServer? = MCPServer(host: FakeHost(), version: "1.0"), up: Bool = true) {
@@ -38,9 +40,17 @@ final class RecordingTransport: BridgeTransport, @unchecked Sendable {
         return BridgeHTTPResponse(status: r.status, contentType: r.header("Content-Type"), body: r.body ?? Data())
     }
 
+    /// Makes the probe after `count` more probes (and every one after it) answer.
+    func comeUp(afterProbes count: Int) {
+        lock.synchronized { _upFromProbe = _probes + count }
+    }
+
     func probe() async -> Bool {
-        lock.synchronized { _probes += 1 }
-        return isUp
+        lock.synchronized {
+            _probes += 1
+            if let from = _upFromProbe, _probes >= from { up = true }
+            return up
+        }
     }
 }
 
@@ -251,9 +261,7 @@ final class StdioBridgeTests: XCTestCase {
 
     func testLaunchesOnceAndPollsUntilUp() async throws {
         let transport = RecordingTransport(up: false)
-        let launcher = CountingLauncher(onLaunch: {
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { transport.isUp = true }
-        })
+        let launcher = CountingLauncher(onLaunch: { transport.comeUp(afterProbes: 3) })
         let bridge = StdioBridge(transport: transport, launcher: launcher, readyTimeout: .seconds(5),
                                  pollInterval: .milliseconds(20))
         // Three requests at once share one launch.
@@ -265,6 +273,7 @@ final class StdioBridgeTests: XCTestCase {
         XCTAssertEqual(replies.compactMap { $0["id"]?.intValue }.sorted(), [1, 2, 3])
         XCTAssertTrue(replies.allSatisfy { $0["result"] != nil })
         XCTAssertEqual(launcher.launches, 1)
+        XCTAssertEqual(transport.probes, 4, "one probe, the launch, then polls until the third answers")
     }
 
     func testLaunchTimeoutAndLaunchFailureAreErrors() async throws {

@@ -343,7 +343,7 @@ struct MCPStatusView: View {
     static func failureText(_ failure: MCPController.Failure, l10n: L10n) -> String {
         switch failure {
         case .portInUse(let port):
-            return l10n.format("Port %lld is in use by another app. Choose another port in Settings ▸ Agents.", port)
+            return l10n.format("Port %@ is in use by another app. Choose another port in Settings ▸ Agents.", String(port))
         case .stoppedUnexpectedly:
             return l10n["The MCP server stopped unexpectedly. Turn it off and on again in Settings ▸ Agents."]
         case .other(let message):

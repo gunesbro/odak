@@ -160,7 +160,7 @@ struct AgentLine: View {
     var body: some View {
         HStack(spacing: 8) {
             Circle().fill(.green).frame(width: 7, height: 7)
-            Text(l10n.format("Agents can open files and export for you — MCP is on at 127.0.0.1:%lld.", port))
+            Text(l10n.format("Agents can open files and export for you — MCP is on at 127.0.0.1:%@.", String(port)))
         }
         .font(.system(size: 12))
         .foregroundStyle(.secondary)

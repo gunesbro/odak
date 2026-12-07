@@ -28,6 +28,7 @@ final class MCPUIBridgeTests: XCTestCase {
         return url
     }
 
+    @MainActor
     private func waitUntil(timeout: TimeInterval, _ condition: () -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
