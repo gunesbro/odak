@@ -15,12 +15,6 @@ public struct MainWindow: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.controlActiveState) private var activeState
     @State private var dropTargeted = false
-    @State private var columns: NavigationSplitViewVisibility = .all
-    /// Widths for centring the toolbar title (see `titleWidth`).
-    @State private var detailWidth: CGFloat = 0
-    @State private var navigationWidth: CGFloat = 0
-    /// The trailing toolbar items' widths, by item.
-    @State private var trailingWidths: [String: CGFloat] = [:]
 
     public init(fileURL: Binding<URL?>, model: WindowModel? = nil, recents: RecentFiles = .shared,
                 coordinator: OpenCoordinator = .shared) {
@@ -41,9 +35,12 @@ public struct MainWindow: View {
             .navigationTitle(windowTitle)
             .navigationSubtitle(windowSubtitle)
             .toolbar { toolbar }
-            .background(WindowConfigurator(onWillClose: { [model, coordinator] in
-                // The window is really closing (not a tab being hidden): release the document.
+            .background(WindowConfigurator(onWindow: { [model] in model.hostWindow = $0 },
+                                           onWillClose: { [model, coordinator] in
+                // The window is really closing (not a tab being hidden): release the document and the files it
+                // shared.
                 coordinator.windowClosed(model.id)
+                model.removeOwnShareFolders()
                 Task { await model.close() }
             }))
             .dropDestination(for: URL.self) { urls, _ in
@@ -101,7 +98,7 @@ public struct MainWindow: View {
             // own with its own toolbar section): the toolbar is one continuous bar over the image and the
             // inspector, with Export at the window's right edge (Main board, "Unified toolbar").
             VStack(spacing: 0) {
-                NavigationSplitView(columnVisibility: $columns) {
+                NavigationSplitView {
                     SeriesList(model: model, document: doc, thumbnails: thumbnails)
                         .navigationSplitViewColumnWidth(min: 220, ideal: 272, max: 420)
                 } detail: {
@@ -110,7 +107,6 @@ public struct MainWindow: View {
                     } inspector: {
                         InspectorView(model: model, document: doc)
                     }
-                    .measuringWidth { detailWidth = $0 }
                 }
                 WindowZBar(model: model, document: doc)
             }
@@ -119,7 +115,6 @@ public struct MainWindow: View {
                 Color.black
                 StatusPill(text: l10n.format("Opening “%@”…", url.lastPathComponent))
             }
-            .measuringWidth { detailWidth = $0 }
         } else {
             EmptyStateView(recents: recents, isDropTargeted: dropTargeted, failure: failure,
                            onOpen: { coordinator.showOpenPanel() },
@@ -128,8 +123,7 @@ public struct MainWindow: View {
                                model.dismissFailure()
                                fileURL = nil
                            })
-                .measuringWidth { detailWidth = $0 }
-        }
+            }
     }
 
     private var failure: (name: String, message: String)? {
@@ -152,31 +146,6 @@ public struct MainWindow: View {
 
     // MARK: Toolbar
 
-    /// Toolbar insets and item spacing the measurements below do not see (both ends, around the title), with a few
-    /// points to spare: an item wider than the space would move to the overflow menu.
-    static let toolbarChrome: CGFloat = 60
-    /// The traffic lights and the sidebar button, in the detail's toolbar when the sidebar is hidden (or there is
-    /// no sidebar: the empty state).
-    static let windowControlsWidth: CGFloat = 124
-    /// The trailing items that always show (the batch progress control comes and goes).
-    static let trailingItems = ["view", "clipping", "info", "share", "export"]
-    /// The trailing items' width before they are measured (wider than in English or Turkish).
-    static let trailingEstimate: CGFloat = 520
-
-    /// The title's width: the free space between back/forward and the trailing controls, so the title is centred
-    /// in it as in the Main board (`flex:1; align-items:center`); a title item of its own width would be centred
-    /// on the column and pushed aside by the trailing controls.
-    private var titleWidth: CGFloat {
-        let windowControls = model.document == nil || columns == .detailOnly ? Self.windowControlsWidth : 0
-        // Until every trailing item has reported, a generous estimate, so the title never crowds the controls into
-        // the overflow menu (where they would never report). Widths are kept once known, so this cannot oscillate.
-        let shown = trailingWidths.values.filter { $0 > 0 }
-        let measured = Self.trailingItems.allSatisfy { (trailingWidths[$0] ?? 0) > 0 }
-        let trailing = measured ? shown.reduce(0, +) + CGFloat(max(shown.count - 1, 0)) * 8
-                                : Self.trailingEstimate
-        return max(120, detailWidth - navigationWidth - trailing - windowControls - Self.toolbarChrome)
-    }
-
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
@@ -190,22 +159,21 @@ public struct MainWindow: View {
                     .accessibilityLabel(AppCommands.title(CommandID.forward, l10n))
                     .disabled(!model.canGoForward)
             }
-            .measuringWidth { navigationWidth = $0 }
+            .background(ToolbarMarker(role: .navigationEnd))
         }
-        // The centred item, as wide as the free space: the toolbar cannot centre it on the column, so it sits
-        // between back/forward and the trailing controls (which stay flush right), and the title is centred in it.
+        // The centred item fills the gap between back/forward and the trailing controls (measured on screen), so the
+        // title is centred in the free space (Main board, `flex:1; align-items:center`); a title of its own width
+        // would be centred on the column and pushed aside by the trailing controls.
         ToolbarItem(placement: .principal) {
-            Group {
+            ToolbarTitleSlot {
                 if let doc = model.document {
                     DocumentTitle(model: model, document: doc)
                 } else {
                     ToolbarTitle(title: "Odak", subtitle: l10n["No file open"])
                 }
             }
-            .frame(width: titleWidth)
         }
-        // Separate items, as the toolbar lays them out flush with the window's right edge; each reports its width
-        // for `titleWidth`.
+        // Separate items, laid out flush with the window's right edge. The first marks where the title's gap ends.
         ToolbarItemGroup(placement: .primaryAction) {
             Group {
                 if let doc = model.document {
@@ -214,7 +182,7 @@ public struct MainWindow: View {
                     ProjectionPickerDisabled()
                 }
             }
-            .measuringWidth { trailingWidths["view"] = $0 }
+            .background(ToolbarMarker(role: .trailingStart))
             Group {
                 if let doc = model.document {
                     ClippingToggle(document: doc)
@@ -222,16 +190,12 @@ public struct MainWindow: View {
                     ClippingToggleDisabled()
                 }
             }
-            .measuringWidth { trailingWidths["clipping"] = $0 }
             Button { model.showMetadata() } label: { Image(systemName: "info.circle") }
                 .help(AppCommands.help(CommandID.showMetadata, l10n))
                 .accessibilityLabel(AppCommands.title(CommandID.showMetadata, l10n))
                 .disabled(model.document == nil)
-                .measuringWidth { trailingWidths["info"] = $0 }
             ShareToolbarButton(model: model)
-                .measuringWidth { trailingWidths["share"] = $0 }
             ExportProgressControl(window: model, center: model.jobs)
-                .measuringWidth { trailingWidths["progress"] = $0 }
             Button { model.startExport() } label: {
                 Label(model.isMultiSelect ? l10n.format("Export %lld Series…", model.selection.count) : l10n["Export"],
                       systemImage: "tray.and.arrow.down")
@@ -243,19 +207,138 @@ public struct MainWindow: View {
                                 AppCommands.command(CommandID.export)?.shortcut?.display ?? "⇧⌘E")
                   : AppCommands.help(CommandID.export, l10n))
             .disabled(model.document == nil)
-            .measuringWidth { trailingWidths["export"] = $0 }
         }
     }
 }
 
-extension View {
-    /// Reports the view's width now and whenever it changes.
-    func measuringWidth(_ report: @escaping (CGFloat) -> Void) -> some View {
-        background(GeometryReader { geometry in
-            Color.clear
-                .onAppear { report(geometry.size.width) }
-                .onChange(of: geometry.size.width) { _, width in report(width) }
-        })
+/// Marks a toolbar item's edge for `ToolbarTitleSlot`: the end of back/forward, the start of the trailing controls.
+struct ToolbarMarker: NSViewRepresentable {
+    enum Role { case navigationEnd, trailingStart }
+    /// Posted (object: the window) when a marker joins a window or changes size.
+    static let moved = Notification.Name("odak.toolbarMarkerMoved")
+    let role: Role
+
+    func makeNSView(context: Context) -> MarkerView {
+        let view = MarkerView()
+        view.role = role
+        return view
+    }
+
+    func updateNSView(_ nsView: MarkerView, context: Context) {
+        nsView.role = role
+    }
+
+    final class MarkerView: NSView {
+        var role: Role = .navigationEnd
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            NotificationCenter.default.post(name: ToolbarMarker.moved, object: window)
+        }
+
+        override func resizeSubviews(withOldSize oldSize: NSSize) {
+            super.resizeSubviews(withOldSize: oldSize)
+            NotificationCenter.default.post(name: ToolbarMarker.moved, object: window)
+        }
+    }
+}
+
+/// The toolbar title, as wide as the gap between back/forward and the trailing controls in its window (minus a
+/// margin), measured from the two `ToolbarMarker`s in window coordinates whenever the window resizes or a toolbar
+/// item moves. Holds its own width, so a resize re-evaluates only this view. Without both markers on screen (a
+/// control in the overflow menu, the first pass) the title takes its own width.
+struct ToolbarTitleSlot<Content: View>: View {
+    /// Space kept free on each side of the title inside the gap: the toolbar's item spacing plus a little, so the
+    /// title never pushes a control into the overflow menu (13 points per side was measured as the minimum).
+    static var margin: CGFloat { 16 }
+
+    let content: () -> Content
+    @State private var width: CGFloat?
+
+    init(@ViewBuilder content: @escaping () -> Content) {
+        self.content = content
+    }
+
+    var body: some View {
+        content()
+            .frame(width: width)
+            .background(GapReader { gap in
+                let target = gap.map { max(120, ($0 - 2 * Self.margin).rounded(.down)) }
+                if target != width { width = target }
+            })
+    }
+}
+
+/// Measures the gap between the `ToolbarMarker`s of its window.
+private struct GapReader: NSViewRepresentable {
+    let onGap: (CGFloat?) -> Void
+
+    func makeNSView(context: Context) -> ReaderView {
+        let view = ReaderView()
+        view.onGap = onGap
+        return view
+    }
+
+    func updateNSView(_ nsView: ReaderView, context: Context) {
+        nsView.onGap = onGap
+        nsView.scheduleMeasure()
+    }
+
+    final class ReaderView: NSView {
+        var onGap: (CGFloat?) -> Void = { _ in }
+        private var scheduled = false
+        private weak var observedWindow: NSWindow?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self)
+            observedWindow = window
+            guard let window else { return }
+            for name in [NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification,
+                         ToolbarMarker.moved] {
+                center.addObserver(self, selector: #selector(changed(_:)), name: name, object: window)
+            }
+            scheduleMeasure()
+        }
+
+        @objc private func changed(_ notification: Notification) {
+            scheduleMeasure()
+        }
+
+        /// Measures on the next turn of the run loop, after the toolbar has laid its items out.
+        func scheduleMeasure() {
+            guard !scheduled else { return }
+            scheduled = true
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.scheduled = false
+                self.onGap(self.measure())
+            }
+        }
+
+        private func measure() -> CGFloat? {
+            guard let root = window?.contentView?.superview ?? window?.contentView else { return nil }
+            var leading: CGFloat?
+            var trailing: CGFloat?
+            func visit(_ view: NSView) {
+                if let marker = view as? ToolbarMarker.MarkerView, !marker.isHiddenOrHasHiddenAncestor {
+                    let frame = marker.convert(marker.bounds, to: nil)
+                    switch marker.role {
+                    case .navigationEnd: leading = max(leading ?? frame.maxX, frame.maxX)
+                    case .trailingStart: trailing = min(trailing ?? frame.minX, frame.minX)
+                    }
+                }
+                for sub in view.subviews { visit(sub) }
+            }
+            visit(root)
+            guard let leading, let trailing, trailing > leading else { return nil }
+            return trailing - leading
+        }
     }
 }
 
@@ -263,10 +346,19 @@ extension View {
 /// padding, 6-point corners. Toolbars do not honour `.borderedProminent`, so it is drawn here. Pressed: darker;
 /// disabled or in an inactive window: the neutral fill of a toolbar button.
 struct AccentToolbarButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        AccentToolbarButton(configuration: configuration)
+    }
+}
+
+/// The body of `AccentToolbarButtonStyle` (a view, so it can read the focus and window state).
+private struct AccentToolbarButton: View {
+    let configuration: ButtonStyleConfiguration
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.isFocused) private var isFocused
     @Environment(\.controlActiveState) private var activeState
 
-    func makeBody(configuration: Configuration) -> some View {
+    var body: some View {
         let prominent = isEnabled && activeState != .inactive
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         configuration.label
@@ -277,6 +369,9 @@ struct AccentToolbarButtonStyle: ButtonStyle {
             .background(prominent ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.primary.opacity(0.08)),
                         in: shape)
             .overlay(shape.fill(Color.black.opacity(configuration.isPressed && prominent ? 0.18 : 0)))
+            // Keyboard focus (Full Keyboard Access): the system focus ring colour around the button.
+            .overlay(shape.inset(by: -2).strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor),
+                                                      lineWidth: isFocused ? 3 : 0))
             .contentShape(shape)
     }
 }
@@ -375,8 +470,12 @@ private struct InspectorResizeHandle: View {
                 Color.clear
                     .frame(width: 8)
                     .contentShape(Rectangle())
-                    .onHover { inside in
-                        if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                    // `set`, never push/pop: a push would stay unbalanced if the inspector hid under the pointer.
+                    .onContinuousHover { phase in
+                        switch phase {
+                        case .active: NSCursor.resizeLeftRight.set()
+                        case .ended: NSCursor.arrow.set()
+                        }
                     }
                     .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                         .onChanged { onDrag($0.translation.width) }
@@ -584,19 +683,23 @@ struct ViewportView: View {
 /// title for the Window menu, Mission Control and tabs, and reports when the NSWindow really closes
 /// (`willCloseNotification`). Hiding a native tab or other view-tree changes do not close the window.
 private struct WindowConfigurator: NSViewRepresentable {
+    var onWindow: (NSWindow) -> Void
     var onWillClose: () -> Void
 
     func makeNSView(context: Context) -> ConfiguratorView {
         let view = ConfiguratorView()
+        view.onWindow = onWindow
         view.onWillClose = onWillClose
         return view
     }
 
     func updateNSView(_ nsView: ConfiguratorView, context: Context) {
+        nsView.onWindow = onWindow
         nsView.onWillClose = onWillClose
     }
 
     final class ConfiguratorView: NSView {
+        var onWindow: (NSWindow) -> Void = { _ in }
         var onWillClose: () -> Void = {}
         private weak var observedWindow: NSWindow?
 
@@ -612,6 +715,7 @@ private struct WindowConfigurator: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard let window, window !== observedWindow else { return }
+            onWindow(window)
             window.titleVisibility = .hidden
             observedWindow = window
             NotificationCenter.default.addObserver(self, selector: #selector(windowWillClose(_:)),

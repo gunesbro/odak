@@ -115,8 +115,8 @@ struct SliceField: View {
 /// The Z slider (Main board, "Z bar"): a 4-point track filled in the accent colour from the start to the thumb,
 /// 1-point tick marks at the slices (every tenth of the range for deep stacks), a round white 16-point thumb.
 /// Click or drag anywhere to jump; the value snaps to slices. With keyboard focus ←/→ (↓/↑) step one slice,
-/// ⇧ or ⌥ with an arrow a tenth of the stack, Home/End go to the first/last slice. VoiceOver sees an adjustable
-/// slider whose value is "Slice N of M". Only `onChange` reaches the model, so rendering stays latest-wins.
+/// ⇧ or ⌥ with an arrow a tenth of the stack, Home/End go to the first/last slice. VoiceOver sees a slider (an
+/// accessibility representation) whose value is "Slice N of M". Only `onChange` reaches the model, so rendering stays latest-wins.
 struct ZSlider: View {
     let value: Int
     let depth: Int
@@ -191,16 +191,12 @@ struct ZSlider: View {
         .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .home, .end]) { press in
             step(press) ? .handled : .ignored
         }
-        .accessibilityElement()
-        .accessibilityAddTraits(.allowsDirectInteraction)
-        .accessibilityLabel(label)
-        .accessibilityValue(l10n.format("Slice %lld of %lld", value + 1, depth))
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: move(to: value + 1)
-            case .decrement: move(to: value - 1)
-            @unknown default: break
-            }
+        // VoiceOver sees a real slider (role, increment/decrement), named and valued as the UI says.
+        .accessibilityRepresentation {
+            Slider(value: Binding(get: { Double(value) }, set: { move(to: Int($0.rounded())) }),
+                   in: 0...Double(top), step: 1)
+                .accessibilityLabel(label)
+                .accessibilityValue(l10n.format("Slice %lld of %lld", value + 1, depth))
         }
     }
 

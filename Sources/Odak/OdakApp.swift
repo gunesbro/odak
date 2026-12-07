@@ -70,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Closes the MCP listener and its connections before the process exits.
     func applicationWillTerminate(_ notification: Notification) {
         MCPController.shared.stop()
+        WindowModel.removeAllShareFolders()
     }
 
     /// Files dropped on the Dock icon or opened from Finder (once the bundle declares the type, Task 13).

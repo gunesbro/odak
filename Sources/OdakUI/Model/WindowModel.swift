@@ -494,9 +494,13 @@ public final class WindowModel: ObservableObject {
     weak var shareAnchor: NSView?
     /// The picker on screen (kept until it closes).
     private var sharePicker: NSSharingServicePicker?
+    /// This window's share folders (removed when the window closes).
+    private var shareFolders: [URL] = []
+    /// The window showing this model (set by the window itself), for the share picker's fallback anchor.
+    weak var hostWindow: NSWindow?
 
-    /// Whether File ▸ Share… can run: one series on screen and no share being prepared.
-    public var canShare: Bool { document != nil && !isMultiSelect && !isPreparingShare }
+    /// Whether File ▸ Share… can run: one series on screen, no share being prepared, no palette or export sheet up.
+    public var canShare: Bool { document != nil && !isMultiSelect && !isPreparingShare && !exportModalIsUp }
 
     /// File ▸ Share… and the toolbar's Share button: the current view as a PNG at 1× (with the scale bar when the
     /// viewer shows it, `scaleBar` nil: the View ▸ Show Scale Bar setting), rendered off the main actor through the
@@ -533,21 +537,48 @@ public final class WindowModel: ObservableObject {
                                          date: date, fileExtension: "png").first ?? "Odak"
         let options = ExportOptions(format: .png, scaleBar: showsScaleBar, scale: 1, channels: .composite)
         let folder = try await Task.detached(priority: .userInitiated) { try WindowModel.makeShareFolder() }.value
+        shareFolders.append(folder)
         let base = folder.appendingPathComponent(name).appendingPathExtension("png")
         return try await doc.export(snapshot, to: base, options: options)
     }
 
-    /// A new folder for one share under the temporary folder's "Odak Share"; the folders of earlier shares are
-    /// removed (their pickers have long closed).
-    nonisolated static func makeShareFolder() throws -> URL {
+    /// Where shares are written: one folder per share under the temporary folder's "Odak Share".
+    nonisolated static var shareRoot: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("Odak Share", isDirectory: true)
+    }
+
+    /// Share folders older than this are removed when the next share starts (any window's): their pickers and
+    /// transfers have long finished. Younger ones may still be read by a picker, AirDrop or Mail.
+    nonisolated static let shareFolderLifetime: TimeInterval = 3600
+
+    /// A new folder for one share; share folders older than `shareFolderLifetime` are removed first.
+    nonisolated static func makeShareFolder(now: Date = Date()) throws -> URL {
         let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("Odak Share", isDirectory: true)
-        if let old = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
-            for url in old { try? fm.removeItem(at: url) }
+        let root = shareRoot
+        if let old = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.creationDateKey]) {
+            for url in old {
+                let created = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
+                if now.timeIntervalSince(created) > shareFolderLifetime { try? fm.removeItem(at: url) }
+            }
         }
         let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder
+    }
+
+    /// Removes every share folder (the app is quitting).
+    nonisolated public static func removeAllShareFolders() {
+        try? FileManager.default.removeItem(at: shareRoot)
+    }
+
+    /// Removes this window's share folders (the window is closing), off the main actor.
+    func removeOwnShareFolders() {
+        let folders = shareFolders
+        shareFolders = []
+        guard !folders.isEmpty else { return }
+        Task.detached(priority: .utility) {
+            for folder in folders { try? FileManager.default.removeItem(at: folder) }
+        }
     }
 
     private func presentSharePicker(_ urls: [URL]) {
@@ -555,7 +586,7 @@ public final class WindowModel: ObservableObject {
         sharePicker = picker
         if let anchor = shareAnchor, anchor.window != nil, !anchor.isHiddenOrHasHiddenAncestor {
             picker.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
-        } else if let content = NSApp.keyWindow?.contentView {
+        } else if let content = (shareAnchor?.window ?? hostWindow)?.contentView {
             // From the palette or the menu with no toolbar button on screen: under the window's top right corner.
             let corner = NSRect(x: content.bounds.maxX - 60, y: content.isFlipped ? 0 : content.bounds.maxY - 1,
                                 width: 1, height: 1)

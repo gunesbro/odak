@@ -109,7 +109,7 @@ struct ExportMenuItems: View {
             .keyboardShortcut(AppCommands.shortcut(CommandID.exportAgain))
             .disabled(!hasDocument)
         Button(AppCommands.title(CommandID.share, l10n)) { window?.share(l10n: l10n) }
-            .disabled(!(window?.canShare ?? false) || (window?.exportModalIsUp ?? true))
+            .disabled(!(window?.canShare ?? false))
     }
 }
 

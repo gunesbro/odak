@@ -69,7 +69,8 @@ public struct SeriesList: View {
         .listStyle(.sidebar)
         // The selection is drawn by the rows (accent whenever the window is key, Main board), not by the table,
         // which would grey it out whenever the canvas has keyboard focus.
-        .background(TableSelectionStyle())
+        .background(TableSelectionStyle(token: SelectionStyleToken(selection: model.selection,
+                                                                   search: model.searchText, collapsed: collapsed)))
         .overlay {
             if groups.isEmpty {
                 Text(l10n["No Matches"])
@@ -94,7 +95,7 @@ public struct SeriesList: View {
         let series = file.series[index]
         let error = file.unreadable[series.id]
         let selected = model.selection.contains(index)
-        let emphasized = activeState != .inactive
+        let emphasized = activeState == .key
         SeriesRow(series: series, index: index, error: error, thumbnails: thumbnails,
                   settings: document.channelSettings[index], highlight: selected ? (emphasized ? .accent : .inactive) : nil)
             .tag(index)
@@ -275,13 +276,25 @@ struct SelectionBackground: View {
     }
 }
 
+/// What changes the list's rows (and may make SwiftUI reconfigure its table): the style is re-applied then.
+struct SelectionStyleToken: Equatable {
+    let selection: Set<Int>
+    let search: String
+    let collapsed: Set<String>
+}
+
 /// Turns off the table's own selection drawing for the list it is placed behind (the rows draw it). Selection,
-/// keyboard navigation and VoiceOver's selected trait are the table's as before.
+/// keyboard navigation and VoiceOver's selected trait are the table's as before. Re-applied whenever `token`
+/// changes; only the table of the list this view backs is touched (the scroll view whose frame it shares).
 private struct TableSelectionStyle: NSViewRepresentable {
+    let token: SelectionStyleToken
+
     func makeNSView(context: Context) -> Finder { Finder() }
     func updateNSView(_ nsView: Finder, context: Context) { nsView.apply() }
 
     final class Finder: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             apply()
@@ -290,25 +303,36 @@ private struct TableSelectionStyle: NSViewRepresentable {
         }
 
         func apply() {
+            guard let table = listTable() else { return }
+            if table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
+        }
+
+        /// The table in the nearest ancestor that has one, whose scroll view covers this view the most.
+        private func listTable() -> NSTableView? {
+            guard window != nil else { return nil }
+            let mine = convert(bounds, to: nil)
             var ancestor = superview
-            while let view = ancestor {
-                if let table = view.firstTable() {
-                    if table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
-                    return
+            for _ in 0..<6 {
+                guard let view = ancestor else { return nil }
+                let tables = view.scrollViews().compactMap { scroll -> (NSTableView, CGFloat)? in
+                    guard let table = scroll.documentView as? NSTableView else { return nil }
+                    let overlap = scroll.convert(scroll.bounds, to: nil).intersection(mine)
+                    return overlap.isNull ? nil : (table, overlap.width * overlap.height)
                 }
+                if let best = tables.max(by: { $0.1 < $1.1 }) { return best.0 }
                 ancestor = view.superview
             }
+            return nil
         }
     }
 }
 
 private extension NSView {
-    func firstTable() -> NSTableView? {
-        if let table = self as? NSTableView { return table }
-        for sub in subviews {
-            if let table = sub.firstTable() { return table }
-        }
-        return nil
+    func scrollViews() -> [NSScrollView] {
+        var out: [NSScrollView] = []
+        if let scroll = self as? NSScrollView { out.append(scroll) }
+        for sub in subviews { out += sub.scrollViews() }
+        return out
     }
 }
 

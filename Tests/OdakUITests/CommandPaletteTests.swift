@@ -227,6 +227,18 @@ final class CommandPaletteTests: XCTestCase {
         XCTAssertEqual(image.height, 32)
         XCTAssertEqual(CGImageSourceGetType(source) as String?, "public.png")
 
+        // Another share's folder (another window's picker may still read it) survives a new share; one older
+        // than an hour is removed.
+        let young = try WindowModel.makeShareFolder()
+        var old = try WindowModel.makeShareFolder()
+        var values = URLResourceValues()
+        values.creationDate = Date().addingTimeInterval(-2 * 3600)
+        try old.setResourceValues(values)
+        _ = try WindowModel.makeShareFolder()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: young.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "the share just made is kept")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.path), "a share folder over an hour old is removed")
+
         // Multi-select: nothing to share (the batch sheet is for several series).
         window.setSelection([0, 1])
         XCTAssertFalse(window.canShare)
