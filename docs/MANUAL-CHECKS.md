@@ -92,3 +92,10 @@ from Task 13.
 22. **Idle and memory with the real file.** Open the 1.5 GB+ file, step through a few series, then leave Odak
     alone for a minute with Activity Monitor open.
     *Expected:* CPU near 0 % while idle; Memory under 400 MB; the file opened in under a second.
+
+## Quitting during an export
+
+23. **Quit while a batch runs.** Start a batch export of many series into an empty folder, then press ⌘Q.
+    *Expected:* an "Export in progress" alert (Turkish: "Dışa aktarma sürüyor"). Cancel keeps Odak and the job
+    running. Quit Anyway closes Odak within about 2 seconds; in Terminal, `ls -a` in the folder shows only
+    finished images and no `.odak-export-…` folder.
