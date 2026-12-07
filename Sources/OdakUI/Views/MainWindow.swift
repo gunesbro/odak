@@ -151,8 +151,9 @@ public struct MainWindow: View {
 
     // MARK: Toolbar
 
-    /// Toolbar insets and item spacing the measurements below do not see (both ends, between the item groups).
-    static let toolbarChrome: CGFloat = 52
+    /// Toolbar insets and item spacing the measurements below do not see (both ends, between the items), with
+    /// room to spare: a toolbar item wider than the space moves to the overflow menu.
+    static let toolbarChrome: CGFloat = 110
     /// The traffic lights and the sidebar button, in the detail's toolbar when the sidebar is hidden (or there is
     /// no sidebar: the empty state).
     static let windowControlsWidth: CGFloat = 124
@@ -191,7 +192,7 @@ public struct MainWindow: View {
                         ToolbarTitle(title: "Odak", subtitle: l10n["No file open"])
                     }
                 }
-                .frame(width: titleWidth)
+                .frame(minWidth: 120, idealWidth: titleWidth, maxWidth: titleWidth)
                 trailingControls
                     .measuringWidth { trailingWidth = $0 }
             }
