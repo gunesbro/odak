@@ -113,13 +113,13 @@ final class SplitViewTests: XCTestCase {
     func testSplitRendersOneTilePerVisibleChannelFromCachedPlanes() async throws {
         try requireMetal()
         let (viewer, doc) = try await open()
-        let composite = try XCTUnwrap(await doc.requestRender())
+        let composite = try await render(doc)
         XCTAssertTrue(composite.tiles.isEmpty)
         let keys = await viewer.renderService.cachedTextureKeys()
         XCTAssertEqual(keys.count, 3)
 
         doc.viewMode = .split
-        let split = try XCTUnwrap(await doc.requestRender())
+        let split = try await render(doc)
         XCTAssertEqual(split.tiles.map(\.tile), [.channel(0), .channel(1), .channel(2), .merge])
         XCTAssertTrue(split.tiles.allSatisfy { $0.image.width == 40 && $0.image.height == 30 })
         let after = await viewer.renderService.cachedTextureKeys()
@@ -127,32 +127,39 @@ final class SplitViewTests: XCTestCase {
 
         // Another Z: the tiles of the newest revision.
         try doc.setZ(2)
-        let moved = try XCTUnwrap(await doc.requestRender())
+        let moved = try await render(doc)
         XCTAssertEqual(moved.revision, doc.revision)
         XCTAssertEqual(moved.tiles.count, 4)
 
         // Grayscale: a channel tile's colour is grey (R = G = B), the merge keeps colour.
         doc.splitGrayscale = true
-        let grey = try XCTUnwrap(await doc.requestRender())
+        let grey = try await render(doc)
         let red = try XCTUnwrap(grey.tiles.first { $0.tile == .channel(2) })
         let px = try pixel(red.image, x: 20, y: 15)
         XCTAssertEqual(px.0, px.1)
         XCTAssertEqual(px.1, px.2)
         doc.splitGrayscale = false
-        let coloured = try XCTUnwrap(await doc.requestRender()?.tiles.first { $0.tile == .channel(2) })
+        let colouredTiles = try await render(doc).tiles
+        let coloured = try XCTUnwrap(colouredTiles.first { $0.tile == .channel(2) })
         let pc = try pixel(coloured.image, x: 20, y: 15)
         XCTAssertGreaterThan(pc.0, pc.1, "Red LUT: red only")
 
         // Clipping overlay per tile.
         doc.clippingOverlay = true
-        let clipped = try XCTUnwrap(await doc.requestRender())
+        let clipped = try await render(doc)
         XCTAssertTrue(clipped.tiles.allSatisfy { $0.clipping != nil })
         XCTAssertNotNil(clipped.clipping)
 
         // All hidden: a black composite and no tiles.
         for c in 0..<3 { try doc.setChannel(c, visible: false) }
-        let empty = try XCTUnwrap(await doc.requestRender())
+        let empty = try await render(doc)
         XCTAssertTrue(empty.tiles.isEmpty)
+    }
+
+    @MainActor
+    private func render(_ doc: OpenDocument) async throws -> RenderResult {
+        let result = await doc.requestRender()
+        return try XCTUnwrap(result)
     }
 
     private func pixel(_ image: CGImage, x: Int, y: Int) throws -> (Int, Int, Int) {
