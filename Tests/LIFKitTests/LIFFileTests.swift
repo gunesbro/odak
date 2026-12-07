@@ -146,7 +146,8 @@ final class LIFFileTests: XCTestCase {
                     XCTAssertEqual(packed.sample(x: x, y: y), base + 100 * c + 10 * y + x, "\(bits)-bit c\(c) (\(x),\(y))")
                 } }
                 // Packed bytes are little-endian samples in row order, as the GPU upload expects.
-                let first = packed.data.withUnsafeBytes { Int($0[0]) | (bits > 8 ? Int($0[1]) << 8 : 0) }
+                let bytes = [UInt8](packed.data)
+                let first = Int(bytes[0]) | (bits > 8 ? Int(bytes[1]) << 8 : 0)
                 XCTAssertEqual(first, base + 100 * c)
             }
             let h = try f.histogram(series: 0, channel: 1, z: 0)
