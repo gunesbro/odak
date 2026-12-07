@@ -112,103 +112,123 @@ struct SliceField: View {
     }
 }
 
-/// `NSSlider` with tick marks at every slice (or every tenth of the range for deep stacks). Native control:
-/// keyboard, VoiceOver and the system look come for free. AppKit draws no filled track on a slider with tick
-/// marks, so `ZSliderCell` adds the accent fill up to the knob (Main board: the Z track is filled in the accent
-/// colour).
-struct ZSlider: NSViewRepresentable {
+/// The Z slider (Main board, "Z bar"): a 4-point track filled in the accent colour from the start to the thumb,
+/// 1-point tick marks at the slices (every tenth of the range for deep stacks), a round white 16-point thumb.
+/// Click or drag anywhere to jump; the value snaps to slices. With keyboard focus ←/→ (↓/↑) step one slice,
+/// ⇧ or ⌥ with an arrow a tenth of the stack, Home/End go to the first/last slice. VoiceOver sees an adjustable
+/// slider whose value is "Slice N of M". Only `onChange` reaches the model, so rendering stays latest-wins.
+struct ZSlider: View {
     let value: Int
     let depth: Int
     let label: String
     var onChange: (Int) -> Void
+    @Environment(\.l10n) private var l10n
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.controlActiveState) private var activeState
+    @Environment(\.colorScheme) private var colorScheme
 
     /// Up to this many slices get one tick each; deeper stacks get 11 evenly spaced ticks.
     static let maxTicksPerSlice = 40
+    static let thumbSize: CGFloat = 16
+    static let trackHeight: CGFloat = 4
+    static let tickHeight: CGFloat = 8
 
-    func makeCoordinator() -> Coordinator { Coordinator(onChange: onChange) }
+    /// The highest slice index (at least 1, so a range always exists).
+    private var top: Int { max(depth - 1, 1) }
 
-    func makeNSView(context: Context) -> NSSlider {
-        let slider = ZSliderControl(value: Double(value), minValue: 0, maxValue: Double(max(depth - 1, 1)),
-                                    target: context.coordinator, action: #selector(Coordinator.changed(_:)))
-        slider.isContinuous = true
-        slider.tickMarkPosition = .below
-        configure(slider)
-        return slider
+    /// Tick positions as fractions of the track (0…1).
+    static func tickFractions(depth: Int) -> [Double] {
+        let top = max(depth - 1, 1)
+        if depth <= maxTicksPerSlice { return (0..<max(depth, 2)).map { Double($0) / Double(top) } }
+        return (0...10).map { Double($0) / 10 }
     }
 
-    func updateNSView(_ slider: NSSlider, context: Context) {
-        context.coordinator.onChange = onChange
-        configure(slider)
+    /// The slice under `x` on a slider `width` points wide (the thumb's centre travels between the two ends).
+    static func slice(at x: CGFloat, width: CGFloat, depth: Int) -> Int {
+        let top = max(depth - 1, 1)
+        let usable = max(width - thumbSize, 1)
+        let fraction = min(max((x - thumbSize / 2) / usable, 0), 1)
+        return min(Int((fraction * CGFloat(top)).rounded()), max(depth - 1, 0))
     }
 
-    private func configure(_ slider: NSSlider) {
-        let top = Double(max(depth - 1, 1))
-        if slider.maxValue != top { slider.maxValue = top }
-        let perSlice = depth <= Self.maxTicksPerSlice
-        let ticks = perSlice ? depth : 11
-        if slider.numberOfTickMarks != ticks { slider.numberOfTickMarks = ticks }
-        slider.allowsTickMarkValuesOnly = perSlice
-        if Int(slider.doubleValue.rounded()) != value { slider.doubleValue = Double(value) }
-        slider.setAccessibilityLabel(label)
-        slider.setAccessibilityValueDescription("\(value + 1) / \(depth)")
-    }
-
-    @MainActor
-    final class Coordinator: NSObject {
-        var onChange: (Int) -> Void
-
-        init(onChange: @escaping (Int) -> Void) {
-            self.onChange = onChange
+    var body: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let usable = max(width - Self.thumbSize, 1)
+            let fraction = CGFloat(min(max(value, 0), top)) / CGFloat(top)
+            let thumbX = Self.thumbSize / 2 + usable * fraction
+            let midY = geometry.size.height / 2
+            ZStack(alignment: .topLeading) {
+                Capsule()
+                    .fill(trackColour)
+                    .frame(width: usable, height: Self.trackHeight)
+                    .position(x: width / 2, y: midY)
+                Capsule()
+                    .fill(fillColour)
+                    .frame(width: max(thumbX - Self.thumbSize / 2, 0), height: Self.trackHeight)
+                    .position(x: Self.thumbSize / 2 + (thumbX - Self.thumbSize / 2) / 2, y: midY)
+                ForEach(Array(Self.tickFractions(depth: depth).enumerated()), id: \.offset) { _, f in
+                    Rectangle()
+                        .fill(Color.secondary.opacity(0.8))
+                        .frame(width: 1, height: Self.tickHeight)
+                        .position(x: Self.thumbSize / 2 + usable * CGFloat(f), y: midY)
+                }
+                Circle()
+                    .fill(Color.white)
+                    .overlay(Circle().strokeBorder(Color.black.opacity(0.12), lineWidth: 0.5))
+                    .shadow(color: .black.opacity(0.3), radius: 1.5, y: 0.5)
+                    .frame(width: Self.thumbSize, height: Self.thumbSize)
+                    .position(x: thumbX, y: midY)
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+                let slice = Self.slice(at: drag.location.x, width: width, depth: depth)
+                if slice != value { onChange(slice) }
+            })
         }
-
-        @objc func changed(_ sender: NSSlider) {
-            onChange(Int(sender.doubleValue.rounded()))
+        .frame(height: 28)
+        .focusable()
+        .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .home, .end]) { press in
+            step(press) ? .handled : .ignored
         }
-    }
-}
-
-/// The Z slider's control: `ZSliderCell`, redrawn when its window or the app gains or loses focus (the fill is
-/// accent-coloured only in the active window, as AppKit's own filled tracks are).
-final class ZSliderControl: NSSlider {
-    override class var cellClass: AnyClass? {
-        get { ZSliderCell.self }
-        set {}
-    }
-
-    private static let focusNotifications: [(Notification.Name, Bool)] = [
-        (NSWindow.didBecomeKeyNotification, true), (NSWindow.didResignKeyNotification, true),
-        (NSApplication.didBecomeActiveNotification, false), (NSApplication.didResignActiveNotification, false),
-    ]
-
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
-        super.viewWillMove(toWindow: newWindow)
-        NotificationCenter.default.removeObserver(self)
-        for (name, fromWindow) in Self.focusNotifications {
-            if fromWindow, newWindow == nil { continue }
-            NotificationCenter.default.addObserver(self, selector: #selector(focusChanged(_:)), name: name,
-                                                   object: fromWindow ? newWindow : NSApp)
+        .accessibilityElement()
+        .accessibilityAddTraits(.allowsDirectInteraction)
+        .accessibilityLabel(label)
+        .accessibilityValue(l10n.format("Slice %lld of %lld", value + 1, depth))
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: move(to: value + 1)
+            case .decrement: move(to: value - 1)
+            @unknown default: break
+            }
         }
     }
 
-    @objc private func focusChanged(_ notification: Notification) {
-        needsDisplay = true
+    private var active: Bool { isEnabled && activeState != .inactive }
+
+    private var trackColour: Color {
+        colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.1)
     }
-}
 
-/// Draws the native bar and tick marks, then the filled part of the track (accent colour in the active window,
-/// a neutral fill otherwise) from the start to the knob.
-final class ZSliderCell: NSSliderCell {
-    static let fillThickness: CGFloat = 4
+    private var fillColour: Color {
+        active ? Color.accentColor : Color.secondary.opacity(0.5)
+    }
 
-    override func drawBar(inside rect: NSRect, flipped: Bool) {
-        super.drawBar(inside: rect, flipped: flipped)
-        guard maxValue > minValue else { return }
-        let knob = knobRect(flipped: flipped)
-        let t = Self.fillThickness
-        let fill = NSRect(x: rect.minX, y: rect.midY - t / 2, width: max(0, knob.midX - rect.minX), height: t)
-        guard fill.width > 0 else { return }
-        let active = isEnabled && NSApp.isActive && (controlView?.window?.isKeyWindow ?? false)
-        (active ? NSColor.controlAccentColor : NSColor.tertiaryLabelColor).setFill()
-        NSBezierPath(roundedRect: fill, xRadius: t / 2, yRadius: t / 2).fill()
+    private func move(to target: Int) {
+        let clamped = min(max(target, 0), max(depth - 1, 0))
+        if clamped != value { onChange(clamped) }
+    }
+
+    private func step(_ press: KeyPress) -> Bool {
+        let big = press.modifiers.contains(.shift) || press.modifiers.contains(.option)
+        let stride = big ? max(1, depth / 10) : 1
+        switch press.key {
+        case .leftArrow, .downArrow: move(to: value - stride)
+        case .rightArrow, .upArrow: move(to: value + stride)
+        case .home: move(to: 0)
+        case .end: move(to: depth - 1)
+        default: return false
+        }
+        return true
     }
 }

@@ -230,32 +230,52 @@ final class ReadmeSnapshotTests: XCTestCase {
         return try XCTUnwrap(ctx.makeImage())
     }
 
-    /// The canvas of `window`'s viewer as a layer: the rendered image where the canvas layer shows it.
+    /// Captures `window` with the canvas image drawn in place: `cacheDisplay` cannot draw the canvas's Core
+    /// Animation layer, so for the capture a plain view drawing the same image at the layer's frame is put inside
+    /// the canvas view, under the SwiftUI overlays (chips, zoom pill, scale bar) exactly as on screen.
     @MainActor
-    private func canvasLayer(in window: NSWindow, model: WindowModel) throws -> Layer {
+    private func captureWithCanvas(_ window: NSWindow, model: WindowModel) throws -> CGImage {
         let canvas = try XCTUnwrap(Self.find(CanvasNSView.self, in: window.contentView), "no canvas in the window")
         let image = try XCTUnwrap(model.canvas.image, "nothing rendered")
-        let rect = canvas.convert(canvas.bounds, to: nil)
         let shown = canvas.layer?.sublayers?.first(where: { $0.contents != nil })?.frame
-        let fit = shown ?? ViewportTransform().imageFrame(image: CGSize(width: image.width, height: image.height),
-                                                          view: canvas.bounds.size)
-        // Clip to the canvas: draw the image inside it, offset into window coordinates.
-        let frame = fit.offsetBy(dx: rect.minX, dy: rect.minY)
-        return try Layer(image: clipped(image, frame: frame, to: rect), frame: rect, lighten: true)
+        let frame = shown ?? ViewportTransform().imageFrame(image: CGSize(width: image.width, height: image.height),
+                                                           view: canvas.bounds.size)
+        let stand = CanvasStandIn(image: image, imageFrame: frame)
+        stand.frame = canvas.bounds
+        canvas.addSubview(stand)
+        defer { stand.removeFromSuperview() }
+        window.contentView?.layoutSubtreeIfNeeded()
+        let rect = canvas.convert(canvas.bounds, to: nil)
+        print("README: canvas \(rect.integral) pt, image at \(frame.integral) in the canvas")
+        return try capture(window)
     }
 
-    /// `image` drawn at `frame` and cut to `rect` (all window points), as an image covering `rect` at `scale`.
-    private func clipped(_ image: CGImage, frame: CGRect, to rect: CGRect) throws -> CGImage {
-        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
-        let ctx = try XCTUnwrap(CGContext(data: nil, width: Int(rect.width * Self.scale),
-                                          height: Int(rect.height * Self.scale), bitsPerComponent: 8, bytesPerRow: 0,
-                                          space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        ctx.setFillColor(CGColor(gray: 0, alpha: 1))
-        ctx.fill(CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))
-        ctx.scaleBy(x: Self.scale, y: Self.scale)
-        ctx.interpolationQuality = .none
-        ctx.draw(image, in: frame.offsetBy(dx: -rect.minX, dy: -rect.minY))
-        return try XCTUnwrap(ctx.makeImage())
+    /// Draws the canvas image (black around it) for a capture, as the canvas layer shows it.
+    private final class CanvasStandIn: NSView {
+        let image: CGImage
+        let imageFrame: CGRect
+
+        init(image: CGImage, imageFrame: CGRect) {
+            self.image = image
+            self.imageFrame = imageFrame
+            super.init(frame: .zero)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        override var isFlipped: Bool { false }
+
+        override func draw(_ dirtyRect: NSRect) {
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+            ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+            ctx.fill(bounds)
+            ctx.saveGState()
+            ctx.clip(to: bounds)
+            ctx.interpolationQuality = .none
+            ctx.draw(image, in: imageFrame)
+            ctx.restoreGState()
+        }
     }
 
     @MainActor
@@ -359,16 +379,18 @@ final class ReadmeSnapshotTests: XCTestCase {
             .filter { $0.state == .on && $0.convert($0.bounds, to: nil).minX > canvasEdge }
         for (i, button) in checked.prefix(4).enumerated() {
             let frame = button.convert(button.bounds, to: nil)
-            probe("checked checkbox \(i + 1) (\(type(of: button)))",
+            probe("checked checkbox \(i + 1) (\(Swift.type(of: button)))",
                   CGRect(x: frame.minX, y: frame.minY, width: min(frame.width, 22), height: frame.height),
                   in: image, window: window)
         }
         if checked.isEmpty { print("README-PIXEL checked checkbox: no NSButton in the on state in the inspector") }
-        if let slider = Self.find(ZSliderControl.self, in: content) {
-            probe("Z slider track", slider.convert(slider.bounds, to: nil), in: image, window: window)
-        } else {
-            print("README-PIXEL Z slider: not found")
-        }
+        // The Z bar is the bottom 48 points; its only accent is the track's fill left of the thumb.
+        probe("Z slider track fill (Z bar strip)", CGRect(x: 0, y: 0, width: window.frame.width, height: 48),
+              in: image, window: window)
+        // The toolbar's trailing 150 points hold the Export button.
+        let toolbarHeight = window.frame.height - window.contentLayoutRect.height
+        probe("Export button fill", CGRect(x: window.frame.width - 150, y: window.frame.height - toolbarHeight,
+                                           width: 150, height: toolbarHeight), in: image, window: window)
         print("README-PIXEL app active \(NSApp.isActive), window key \(window.isKeyWindow)")
     }
 
@@ -387,7 +409,7 @@ final class ReadmeSnapshotTests: XCTestCase {
                                        coordinator: OpenCoordinator()),
                             size: Self.windowSize, dark: true, titled: true)
         settle(sample, window: window)
-        let image = try compose(capture(window), [canvasLayer(in: window, model: sample.model)])
+        let image = try captureWithCanvas(window, model: sample.model)
         probeAccents(image, window: window)
         try save(image, "readme-main-dark.png")
         dispose(window)
@@ -411,7 +433,7 @@ final class ReadmeSnapshotTests: XCTestCase {
             // No `.inspector` column: the inspector sits inside the detail column, under the one toolbar.
             let canvas = try XCTUnwrap(Self.find(CanvasNSView.self, in: window.contentView))
             XCTAssertLessThanOrEqual(canvas.convert(canvas.bounds, to: nil).maxX, Self.windowSize.width - 280)
-            let full = try capture(window)
+            let full = try captureWithCanvas(window, model: sample.model)
             let toolbarHeight = window.frame.height - window.contentLayoutRect.height
             XCTAssertGreaterThan(toolbarHeight, 30)
             let strip = try XCTUnwrap(full.cropping(to: CGRect(x: 0, y: 0, width: full.width,
@@ -440,7 +462,7 @@ final class ReadmeSnapshotTests: XCTestCase {
                             size: Self.windowSize, dark: true, titled: true)
         settle(sample, window: window)
         XCTAssertEqual(doc.soloedChannel, 1)
-        let image = try compose(capture(window), [canvasLayer(in: window, model: sample.model)])
+        let image = try captureWithCanvas(window, model: sample.model)
         try save(image, "readme-clipping-solo-dark.png")
         dispose(window)
         close(sample)
@@ -463,7 +485,7 @@ final class ReadmeSnapshotTests: XCTestCase {
         spin(3) { window.attachedSheet != nil }
         spin(1.0)
 
-        var layers = try [canvasLayer(in: window, model: sample.model)]
+        var layers: [Layer] = []
         var standalone: NSWindow?
         if let sheet = window.attachedSheet {
             try type("max", in: sheet.contentView)
@@ -483,7 +505,7 @@ final class ReadmeSnapshotTests: XCTestCase {
                                width: size.width, height: size.height)
             try layers.append(Layer(image: capture(palette), frame: frame, shadow: true, cornerRadius: 10))
         }
-        let image = try compose(capture(window), layers)
+        let image = try compose(captureWithCanvas(window, model: sample.model), layers)
         try save(image, "readme-palette-dark.png")
         if let standalone { dispose(standalone) }
         sample.model.showCommandPalette = false

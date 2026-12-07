@@ -181,13 +181,35 @@ public struct MainWindow: View {
                       systemImage: "tray.and.arrow.down")
                     .labelStyle(.titleAndIcon)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(AccentToolbarButtonStyle())
             .help(model.isMultiSelect
                   ? l10n.format("%@ (%@)", l10n.format("Export %lld Series…", model.selection.count),
                                 AppCommands.command(CommandID.export)?.shortcut?.display ?? "⇧⌘E")
                   : AppCommands.help(CommandID.export, l10n))
             .disabled(model.document == nil)
         }
+    }
+}
+
+/// The toolbar's Export button (Main board): accent-filled, white icon and title, 28 points high, 12-point
+/// padding, 6-point corners. Toolbars do not honour `.borderedProminent`, so it is drawn here. Pressed: darker;
+/// disabled or in an inactive window: the neutral fill of a toolbar button.
+struct AccentToolbarButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.controlActiveState) private var activeState
+
+    func makeBody(configuration: Configuration) -> some View {
+        let prominent = isEnabled && activeState != .inactive
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        configuration.label
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(prominent ? Color.white : Color.primary.opacity(isEnabled ? 0.85 : 0.35))
+            .padding(.horizontal, 12)
+            .frame(height: 28)
+            .background(prominent ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.primary.opacity(0.08)),
+                        in: shape)
+            .overlay(shape.fill(Color.black.opacity(configuration.isPressed && prominent ? 0.18 : 0)))
+            .contentShape(shape)
     }
 }
 
