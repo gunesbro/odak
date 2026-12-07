@@ -315,12 +315,13 @@ final class ReadmeSnapshotTests: XCTestCase {
         }
         guard let png = NSBitmapImageRep(cgImage: shown).representation(using: .png, properties: [:]) else { return }
         let text = png.base64EncodedString()
-        let chunk = 4000
+        let chunk = 2000
         let count = (text.count + chunk - 1) / chunk
         var index = text.startIndex
         for i in 0..<count {
             let end = text.index(index, offsetBy: chunk, limitedBy: text.endIndex) ?? text.endIndex
-            print("README-PREVIEW \(name) \(i + 1)/\(count) \(text[index..<end])")
+            // One write per line on stderr (unbuffered), so XCTest's own output never lands inside a chunk.
+            FileHandle.standardError.write(Data("README-PREVIEW \(name) \(i + 1)/\(count) \(text[index..<end])\n".utf8))
             index = end
         }
     }

@@ -15,6 +15,11 @@ public struct MainWindow: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.controlActiveState) private var activeState
     @State private var dropTargeted = false
+    @State private var columns: NavigationSplitViewVisibility = .all
+    /// Widths for centring the toolbar title (see `titleWidth`).
+    @State private var detailWidth: CGFloat = 0
+    @State private var navigationWidth: CGFloat = 0
+    @State private var trailingWidth: CGFloat = 0
 
     public init(fileURL: Binding<URL?>, model: WindowModel? = nil, recents: RecentFiles = .shared,
                 coordinator: OpenCoordinator = .shared) {
@@ -95,7 +100,7 @@ public struct MainWindow: View {
             // own with its own toolbar section): the toolbar is one continuous bar over the image and the
             // inspector, with Export at the window's right edge (Main board, "Unified toolbar").
             VStack(spacing: 0) {
-                NavigationSplitView {
+                NavigationSplitView(columnVisibility: $columns) {
                     SeriesList(model: model, document: doc, thumbnails: thumbnails)
                         .navigationSplitViewColumnWidth(min: 220, ideal: 272, max: 420)
                 } detail: {
@@ -104,6 +109,7 @@ public struct MainWindow: View {
                     } inspector: {
                         InspectorView(model: model, document: doc)
                     }
+                    .measuringWidth { detailWidth = $0 }
                 }
                 WindowZBar(model: model, document: doc)
             }
@@ -112,6 +118,7 @@ public struct MainWindow: View {
                 Color.black
                 StatusPill(text: l10n.format("Opening “%@”…", url.lastPathComponent))
             }
+            .measuringWidth { detailWidth = $0 }
         } else {
             EmptyStateView(recents: recents, isDropTargeted: dropTargeted, failure: failure,
                            onOpen: { coordinator.showOpenPanel() },
@@ -120,6 +127,7 @@ public struct MainWindow: View {
                                model.dismissFailure()
                                fileURL = nil
                            })
+                .measuringWidth { detailWidth = $0 }
         }
     }
 
@@ -143,26 +151,55 @@ public struct MainWindow: View {
 
     // MARK: Toolbar
 
+    /// Toolbar insets and item spacing the measurements below do not see (both ends, between the item groups).
+    static let toolbarChrome: CGFloat = 52
+    /// The traffic lights and the sidebar button, in the detail's toolbar when the sidebar is hidden (or there is
+    /// no sidebar: the empty state).
+    static let windowControlsWidth: CGFloat = 124
+
+    /// The title's width: the free space between back/forward and the trailing controls, so the title is centred
+    /// in it as in the Main board (`flex:1; align-items:center`). `.principal` centres it on the column and lets
+    /// the trailing controls push it aside.
+    private var titleWidth: CGFloat {
+        let windowControls = model.document == nil || columns == .detailOnly ? Self.windowControlsWidth : 0
+        return max(120, detailWidth - navigationWidth - trailingWidth - windowControls - Self.toolbarChrome)
+    }
+
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .navigation) {
-            Button { model.goBack() } label: { Image(systemName: "chevron.left") }
-                .help(AppCommands.help(CommandID.back, l10n))
-                .accessibilityLabel(AppCommands.title(CommandID.back, l10n))
-                .disabled(!model.canGoBack)
-            Button { model.goForward() } label: { Image(systemName: "chevron.right") }
-                .help(AppCommands.help(CommandID.forward, l10n))
-                .accessibilityLabel(AppCommands.title(CommandID.forward, l10n))
-                .disabled(!model.canGoForward)
+        ToolbarItem(placement: .navigation) {
+            HStack(spacing: 2) {
+                Button { model.goBack() } label: { Image(systemName: "chevron.left") }
+                    .help(AppCommands.help(CommandID.back, l10n))
+                    .accessibilityLabel(AppCommands.title(CommandID.back, l10n))
+                    .disabled(!model.canGoBack)
+                Button { model.goForward() } label: { Image(systemName: "chevron.right") }
+                    .help(AppCommands.help(CommandID.forward, l10n))
+                    .accessibilityLabel(AppCommands.title(CommandID.forward, l10n))
+                    .disabled(!model.canGoForward)
+            }
+            .measuringWidth { navigationWidth = $0 }
         }
-        ToolbarItem(placement: .principal) {
-            if let doc = model.document {
-                DocumentTitle(model: model, document: doc)
-            } else {
-                ToolbarTitle(title: "Odak", subtitle: l10n["No file open"])
+        // One item: the title (filling the free space, centred in it), then the trailing controls with Export last,
+        // at the window's right edge.
+        ToolbarItem(placement: .primaryAction) {
+            HStack(spacing: 10) {
+                Group {
+                    if let doc = model.document {
+                        DocumentTitle(model: model, document: doc)
+                    } else {
+                        ToolbarTitle(title: "Odak", subtitle: l10n["No file open"])
+                    }
+                }
+                .frame(width: titleWidth)
+                trailingControls
+                    .measuringWidth { trailingWidth = $0 }
             }
         }
-        ToolbarItemGroup(placement: .primaryAction) {
+    }
+
+    private var trailingControls: some View {
+        HStack(spacing: 6) {
             if let doc = model.document {
                 ProjectionPicker(document: doc, disabled: model.isMultiSelect)
                 ClippingToggle(document: doc)
@@ -170,12 +207,14 @@ public struct MainWindow: View {
                 ProjectionPickerDisabled()
                 ClippingToggleDisabled()
             }
-            Button { model.showMetadata() } label: { Image(systemName: "info.circle") }
-                .help(AppCommands.help(CommandID.showMetadata, l10n))
-                .accessibilityLabel(AppCommands.title(CommandID.showMetadata, l10n))
-                .disabled(model.document == nil)
-            ShareToolbarButton(model: model)
-            ExportProgressControl(window: model, center: model.jobs)
+            HStack(spacing: 2) {
+                Button { model.showMetadata() } label: { Image(systemName: "info.circle") }
+                    .help(AppCommands.help(CommandID.showMetadata, l10n))
+                    .accessibilityLabel(AppCommands.title(CommandID.showMetadata, l10n))
+                    .disabled(model.document == nil)
+                ShareToolbarButton(model: model)
+                ExportProgressControl(window: model, center: model.jobs)
+            }
             Button { model.startExport() } label: {
                 Label(model.isMultiSelect ? l10n.format("Export %lld Series…", model.selection.count) : l10n["Export"],
                       systemImage: "tray.and.arrow.down")
@@ -187,7 +226,19 @@ public struct MainWindow: View {
                                 AppCommands.command(CommandID.export)?.shortcut?.display ?? "⇧⌘E")
                   : AppCommands.help(CommandID.export, l10n))
             .disabled(model.document == nil)
+            .padding(.leading, 4)
         }
+    }
+}
+
+extension View {
+    /// Reports the view's width now and whenever it changes.
+    func measuringWidth(_ report: @escaping (CGFloat) -> Void) -> some View {
+        background(GeometryReader { geometry in
+            Color.clear
+                .onAppear { report(geometry.size.width) }
+                .onChange(of: geometry.size.width) { _, width in report(width) }
+        })
     }
 }
 

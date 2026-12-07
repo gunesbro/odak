@@ -23,9 +23,8 @@ public struct ToolbarTitle: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        // Flexible: the toolbar gives the centred item the free space between the navigation and the trailing
-        // controls, and the title is centred in it (Main board, `flex:1; align-items:center`).
-        .frame(minWidth: 160, maxWidth: .infinity)
+        // The window gives it the toolbar's free space (`MainWindow.titleWidth`); centred in it.
+        .frame(minWidth: 120, maxWidth: .infinity)
         .accessibilityElement(children: .combine)
     }
 }
