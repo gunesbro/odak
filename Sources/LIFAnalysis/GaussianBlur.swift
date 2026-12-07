@@ -12,7 +12,7 @@
 /// - `makeGaussianKernel` (l. 536): kRadius = ⌈σ·√(−2 ln accuracy)⌉ + 1, capped at max(maxRadius, 50); the tail is
 ///   replaced by a parabola with a smooth 1st derivative ("edge correction"); normalised by the kernel sum (or
 ///   σ√(2π) when capped); `kernel[1]` holds the running sum of the remaining tail.
-/// - `convolveLine` (l. 480): out-of-line pixels are the edge pixels — added via the running tail sums.
+/// - `convolveLine` (l. 466): out-of-line pixels are the edge pixels — added via the running tail sums.
 public enum GaussianBlur {
     /// ImageJ's accuracy for float and 16-bit images (`GaussianBlur.run`).
     public static let floatAccuracy = 0.0002

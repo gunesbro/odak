@@ -10,17 +10,17 @@
 ///   prominence (`analyzeAndMarkMaxima`, l. 645) runs over the whole image. Only the final point is tested with
 ///   `roi.contains(x, y)` (l. 764) — for a mask ROI, the mask bit. So a maximum just outside the cell can still
 ///   suppress one inside it, and the result is not simply "whole-image maxima ∩ cell".
-/// - Local maximum: no 8-neighbour strictly higher, and value ≠ the rectangle's minimum (l. 586–600).
-/// - Sorting (l. 617–626): key = (Int32((v − min)·Float(2e9 / (max − min))) << 32) | offset, ascending; processed
+/// - Local maximum: no 8-neighbour strictly higher, and value ≠ the rectangle's minimum (l. 582–608).
+/// - Sorting (l. 614–626): key = (Int32((v − min)·Float(2e9 / (max − min))) << 32) | offset, ascending; processed
 ///   from the highest key down, so equal values are visited in decreasing pixel offset.
-/// - Flood fill (l. 661–735): neighbours in the order N, NE, E, SE, S, SW, W, NW; a neighbour already PROCESSED,
+/// - Flood fill (l. 666–735): neighbours in the order N, NE, E, SE, S, SW, W, NW; a neighbour already PROCESSED,
 ///   or higher than v0 + maxSortingError (= 1.1·(max − min)/2e9 in float, l. 523), disqualifies the maximum; a
 ///   neighbour with v ≥ v0 − Float(prominence) joins the area; a higher one within the sorting error restarts from it.
 /// - The single output point is the EQUAL (same height) pixel nearest to the centroid of the equal pixels; ties go
-///   to the earliest-listed pixel (l. 743–753). Output order = processing order (`xyCoordinates.addPoint`),
+///   to the earliest-listed pixel (l. 739–760). Output order = processing order (`xyCoordinates.addPoint`),
 ///   which `getSelectionCoordinates` returns unchanged.
 /// - Not strict: the highest maximum is accepted even if nothing is `prominence` below it; `maximumPossible` needs
-///   max > min within the rectangle (l. 507).
+///   max > min within the rectangle (l. 506).
 public enum MaximumFinder {
     public struct Point: Sendable, Hashable, Codable {
         public let x: Int
@@ -133,7 +133,10 @@ public enum MaximumFinder {
         var result: [Point] = []
         let dirOffset = [-width, -width + 1, 1, width + 1, width, width - 1, -1, -width - 1]
         let fTolerance = Float(tolerance)
-        let ok: Bool = workspace.pList.withUnsafeMutableBufferPointer { pList -> Bool in
+        let dirX = Self.dirX, dirY = Self.dirY
+        let ok: Bool = image.pixels.withUnsafeBufferPointer { px -> Bool in
+          types.withUnsafeMutableBufferPointer { types -> Bool in
+           workspace.pList.withUnsafeMutableBufferPointer { pList -> Bool in
             var iMax = maxPoints.count - 1
             while iMax >= 0 {
                 if iMax % 100 == 0 && isCancelled() { return false }
@@ -235,6 +238,8 @@ public enum MaximumFinder {
                 } while sortingError
             }
             return true
+           }
+          }
         }
         return ok ? result : nil
     }
