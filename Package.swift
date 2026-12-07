@@ -5,18 +5,22 @@ import Foundation
 var products: [Product] = [
     .library(name: "LIFKit", targets: ["LIFKit"]),
     .library(name: "LIFMCP", targets: ["LIFMCP"]),
+    .library(name: "LIFAnalysis", targets: ["LIFAnalysis"]),
     .executable(name: "odak-mcp", targets: ["odak-mcp"]),
 ]
 
 var targets: [Target] = [
     .target(name: "LIFKit"),
     .target(name: "LIFMCP"),
+    // Quantification (puncta, cells): pure Swift, no Accelerate, so Linux and macOS give identical numbers.
+    .target(name: "LIFAnalysis", dependencies: ["LIFKit"]),
     // The `odak-mcp` stdio bridge: portable logic (headers, forwarding, launch policy) in a library so it is
     // tested on Linux too; `odak-mcp` itself is a two-line `main.swift`.
     .target(name: "OdakBridgeCore", dependencies: ["LIFMCP"]),
     .executableTarget(name: "odak-mcp", dependencies: ["OdakBridgeCore"]),
     .testTarget(name: "LIFKitTests", dependencies: ["LIFKit"], exclude: ["Fixtures"]),
     .testTarget(name: "LIFMCPTests", dependencies: ["LIFMCP", "OdakBridgeCore"]),
+    .testTarget(name: "LIFAnalysisTests", dependencies: ["LIFAnalysis", "LIFKit"]),
 ]
 
 #if os(macOS)
