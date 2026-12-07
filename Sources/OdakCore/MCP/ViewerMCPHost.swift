@@ -35,19 +35,21 @@ public protocol ExportSettingsProviding: Sendable {
 
 // MARK: - Tool table
 
-/// One registrable tool: its spec and its handler. The handler runs on the cooperative pool; it hops to the
-/// main actor only to read or change state.
+/// One extra tool: its spec and its handler, registered as an MCP-only command (tests, later tasks). The
+/// viewer's own tools are commands in `CommandRegistry` (`ViewerMCPHost.standardCommands`).
 public struct ViewerTool: Sendable {
     public typealias Handler = @Sendable (ViewerMCPHost, ToolArguments) async throws -> ToolResult
 
     public let spec: ToolSpec
-    let argumentNames: Set<String>
     let handler: Handler
 
     public init(_ spec: ToolSpec, handler: @escaping Handler) {
         self.spec = spec
-        self.argumentNames = ToolCatalog.argumentNames(spec)
         self.handler = handler
+    }
+
+    var command: Command {
+        Command(tool: spec, title: spec.name, summary: spec.description, handler: handler)
     }
 }
 
@@ -55,6 +57,10 @@ public struct ViewerTool: Sendable {
 
 /// The viewer's MCP surface: every tool acts on `ViewerState` (the same documents the windows show), so the
 /// UI follows each change at once.
+///
+/// The tools are the registry's `.mcp` commands (`CommandRegistry`): `tools/list` is derived from it, so the
+/// palette, the menus and agents share one list of names and schemas. The host takes a snapshot of them when
+/// it is created.
 ///
 /// Errors: malformed arguments throw `MCPError.invalidParams` (-32602); every operational failure is a
 /// `ToolResult` with `isError: true` and an English sentence (`ToolErrorText`). Rendering, histograms, PNG
@@ -65,56 +71,36 @@ public final class ViewerMCPHost: LIFMCPHost {
     public let bridge: (any ViewerUIBridge)?
     public let exportSettings: (any ExportSettingsProviding)?
     public let tools: [ToolSpec]
-    private let registry: [String: ViewerTool]
+    private let registry: [String: Command]
 
-    /// `extraTools` are appended to `standardTools` (a tool of the same name replaces the standard one).
+    /// The tools are `registry`'s `.mcp` commands, then `extraTools` (a tool of the same name replaces the
+    /// registry's one).
     public init(viewer: ViewerState, bridge: (any ViewerUIBridge)? = nil,
-                exportSettings: (any ExportSettingsProviding)? = nil, extraTools: [ViewerTool] = []) {
+                exportSettings: (any ExportSettingsProviding)? = nil, registry: CommandRegistry = .shared,
+                extraTools: [ViewerTool] = []) {
         self.viewer = viewer
         self.bridge = bridge
         self.exportSettings = exportSettings
-        var ordered: [ViewerTool] = []
-        for tool in Self.standardTools + extraTools {
-            if let i = ordered.firstIndex(where: { $0.spec.name == tool.spec.name }) {
-                ordered[i] = tool
+        var ordered: [Command] = []
+        for command in registry.mcpCommands + extraTools.map(\.command) {
+            if let i = ordered.firstIndex(where: { $0.id == command.id }) {
+                ordered[i] = command
             } else {
-                ordered.append(tool)
+                ordered.append(command)
             }
         }
-        self.tools = ordered.map(\.spec)
-        self.registry = Dictionary(uniqueKeysWithValues: ordered.map { ($0.spec.name, $0) })
+        self.tools = ordered.compactMap(\.tool)
+        self.registry = Dictionary(uniqueKeysWithValues: ordered.map { ($0.id, $0) })
     }
-
-    /// The tools (`ToolCatalog.all`), each paired with its handler.
-    public static let standardTools: [ViewerTool] = [
-        ViewerTool(ToolCatalog.listDocuments) { host, args in try await host.listDocuments(args) },
-        ViewerTool(ToolCatalog.openFile) { host, args in try await host.openFile(args) },
-        ViewerTool(ToolCatalog.listSeries) { host, args in try await host.listSeries(args) },
-        ViewerTool(ToolCatalog.selectSeries) { host, args in try await host.selectSeries(args) },
-        ViewerTool(ToolCatalog.getState) { host, args in try await host.getState(args) },
-        ViewerTool(ToolCatalog.setChannel) { host, args in try await host.setChannel(args) },
-        ViewerTool(ToolCatalog.autoContrast) { host, args in try await host.autoContrast(args) },
-        ViewerTool(ToolCatalog.setZ) { host, args in try await host.setZ(args) },
-        ViewerTool(ToolCatalog.setProjection) { host, args in try await host.setProjection(args) },
-        ViewerTool(ToolCatalog.getHistogram) { host, args in try await host.getHistogram(args) },
-        ViewerTool(ToolCatalog.getSnapshot) { host, args in try await host.getSnapshot(args) },
-        ViewerTool(ToolCatalog.exportImage) { host, args in try await host.exportImage(args) },
-        ViewerTool(ToolCatalog.getMetadata) { host, args in try await host.getMetadata(args) },
-        ViewerTool(ToolCatalog.soloChannel) { host, args in try await host.soloChannel(args) },
-        ViewerTool(ToolCatalog.setOverlay) { host, args in try await host.setOverlay(args) },
-        ViewerTool(ToolCatalog.applyPalette) { host, args in try await host.applyPalette(args) },
-        ViewerTool(ToolCatalog.undo) { host, args in try await host.undo(args) },
-        ViewerTool(ToolCatalog.redo) { host, args in try await host.redo(args) },
-    ]
 
     // MARK: LIFMCPHost
 
     public func call(tool: String, arguments: JSONValue) async throws -> ToolResult {
-        guard let entry = registry[tool] else { throw MCPError.unknownTool(tool) }
-        let args = try ToolArguments(tool: tool, arguments: arguments, allowed: entry.argumentNames)
+        guard let command = registry[tool] else { throw MCPError.unknownTool(tool) }
+        let args = try ToolArguments(tool: tool, arguments: arguments, allowed: command.argumentNames)
         do {
             try Task.checkCancellation()
-            return try await entry.handler(self, args)
+            return try await command.run(CommandContext(host: self), args)
         } catch let error as MCPError {
             throw error
         } catch {

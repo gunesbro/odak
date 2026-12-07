@@ -55,7 +55,11 @@ Odak needs macOS 14 (Sonoma) or later on an Apple silicon Mac.
 - **Export:** ⇧⌘E opens the export sheet, ⌥⇧⌘E exports the max projection, and ⌘E repeats the last
   export with the same settings. Defaults are set in Settings ▸ Export.
 - **Metadata:** ⌘I shows objective, pixel size, Z step, lasers and other acquisition details.
-- **Command palette (⌘K):** coming soon.
+- **Command palette (⌘K):** type part of any command's name (or its MCP name, e.g. `set_z`) and press ⏎; ↑↓
+  move, Esc closes. Values can follow the name: `set_z 3` or "Go to Slice 3" shows slice 3 as numbered in the
+  Z bar (1-based), `solo_channel 2` solos Ch2. Commands that need a value ask for it; ⇥ fills in the name. The
+  palette also lists the file's other series and your recent files, and shows each command's shortcut.
+- **Auto contrast:** ⇧⌘A (View ▸ Auto Contrast) stretches every channel to the 0.1–99.9 % percentiles.
 
 ## Connect an AI agent
 
@@ -180,8 +184,7 @@ Actions `macos-15` runner (Apple silicon VM, Apple Paravirtual GPU), CI run 4773
 - `.lof` files (single-image LAS X exports) are planned for v1.1.
 - Built and tested for Apple silicon only; Intel Macs are untested.
 - Ad-hoc signed and not notarized: the first launch needs the steps under [Install](#install).
-- The command palette (⌘K), channel solo, colour-blind-safe palettes and batch export are still being
-  built.
+- Batch export (several series at once) is still being built.
 
 ## Licence
 

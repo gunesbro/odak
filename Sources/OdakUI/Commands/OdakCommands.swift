@@ -4,7 +4,9 @@ import LIFKit
 import OdakCore
 
 /// The menu bar (MenuBar design board). Every viewer command lives here with its shortcut, so Help ▸ Search
-/// finds it. Commands act on the key window's `WindowModel` (published with `focusedSceneObject`).
+/// finds it. Commands act on the key window's `WindowModel` (published with `focusedSceneObject`). Titles and
+/// shortcuts come from the command registry (`AppCommands`), the same names the ⌘K palette and the toolbar
+/// tooltips show, so they never drift apart.
 ///
 /// Shortcut notes:
 /// - ⌘1…⌘9 toggle channels, so Actual Size uses ⌥⌘0 instead of ⌘1.
@@ -40,18 +42,18 @@ public struct OdakCommands: Commands {
 
         // File
         CommandGroup(replacing: .newItem) {
-            Button(l10n["Open…"]) { OpenCoordinator.shared.showOpenPanel() }
-                .keyboardShortcut("o")
+            Button(AppCommands.title(CommandID.open, l10n)) { OpenCoordinator.shared.showOpenPanel() }
+                .keyboardShortcut(AppCommands.shortcut(CommandID.open))
             RecentFilesMenu(l10n: l10n, recents: RecentFiles.shared)
         }
         CommandGroup(replacing: .importExport) {
             // Multi-select (batch) export is Task 17: these act on the shown series only.
             ExportMenuItems(l10n: l10n, window: window)
             Divider()
-            Button(l10n["Show .lif in Finder"]) {
+            Button(AppCommands.title(CommandID.showInFinder, l10n)) {
                 if let url = window?.document?.file.url { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             }
-            .keyboardShortcut("r", modifiers: [.command, .shift])
+            .keyboardShortcut(AppCommands.shortcut(CommandID.showInFinder))
             .disabled(window?.document == nil)
         }
 
@@ -67,11 +69,11 @@ public struct OdakCommands: Commands {
 
         // Series
         CommandMenu(l10n["Series"]) {
-            Button(l10n["Back"]) { window?.goBack() }
-                .keyboardShortcut("[")
+            Button(AppCommands.title(CommandID.back, l10n)) { window?.goBack() }
+                .keyboardShortcut(AppCommands.shortcut(CommandID.back))
                 .disabled(!(window?.canGoBack ?? false))
-            Button(l10n["Forward"]) { window?.goForward() }
-                .keyboardShortcut("]")
+            Button(AppCommands.title(CommandID.forward, l10n)) { window?.goForward() }
+                .keyboardShortcut(AppCommands.shortcut(CommandID.forward))
                 .disabled(!(window?.canGoForward ?? false))
         }
     }
@@ -84,19 +86,19 @@ struct ExportMenuItems: View {
 
     var body: some View {
         let canExport = window?.document != nil && !(window?.isMultiSelect ?? true)
-        Button(l10n["Export…"]) { window?.showExportSheet = true }
-            .keyboardShortcut("e", modifiers: [.command, .shift])
+        Button(AppCommands.title(CommandID.export, l10n)) { window?.showExportSheet = true }
+            .keyboardShortcut(AppCommands.shortcut(CommandID.export))
             .disabled(!canExport)
-        Button(l10n["Export Max Projection…"]) {
+        Button(AppCommands.title(CommandID.exportMaxProjection, l10n)) {
             guard let window, let doc = window.document else { return }
             doc.setProjection(.max)
             window.showExportSheet = true
         }
-        .keyboardShortcut("e", modifiers: [.command, .option, .shift])
+        .keyboardShortcut(AppCommands.shortcut(CommandID.exportMaxProjection))
         .disabled(!canExport || (window?.document?.seriesInfo.depth ?? 1) <= 1)
         // Before the first export there is nothing to repeat: ⌘E then opens the sheet.
-        Button(l10n["Export Again"]) { window?.exportAgain(l10n: l10n) }
-            .keyboardShortcut("e")
+        Button(AppCommands.title(CommandID.exportAgain, l10n)) { window?.exportAgain(l10n: l10n) }
+            .keyboardShortcut(AppCommands.shortcut(CommandID.exportAgain))
             .disabled(!canExport)
     }
 }
@@ -126,37 +128,45 @@ struct ViewMenuItems: View {
     @AppStorage("showScaleBar") private var showScaleBar = true
 
     var body: some View {
+        // ⌘K: the palette (not while another sheet is up).
+        Button(AppCommands.title(CommandID.commandPalette, l10n)) { window?.showCommandPalette = true }
+            .keyboardShortcut(AppCommands.shortcut(CommandID.commandPalette))
+            .disabled(window == nil || (window?.showExportSheet ?? false))
+        Divider()
         if let window, let document = window.document {
             DocumentViewItems(l10n: l10n, window: window, document: document, canvasHasFocus: canvasHasFocus)
         } else {
             Menu(l10n["Channels"]) {}.disabled(true)
             Divider()
-            Button(l10n["Previous Slice"]) {}.disabled(true)
-            Button(l10n["Next Slice"]) {}.disabled(true)
-            Button(l10n["Max Projection"]) {}.disabled(true)
+            Button(AppCommands.title(CommandID.previousSlice, l10n)) {}.disabled(true)
+            Button(AppCommands.title(CommandID.nextSlice, l10n)) {}.disabled(true)
+            Button(AppCommands.title(CommandID.maxProjection, l10n)) {}.disabled(true)
             Divider()
-            Button(l10n["Show Clipping"]) {}.disabled(true)
+            Button(AppCommands.title(CommandID.showClipping, l10n)) {}.disabled(true)
+            Button(AppCommands.title(CommandID.autoContrast, l10n)) {}
+                .keyboardShortcut(AppCommands.shortcut(CommandID.autoContrast))
+                .disabled(true)
             Menu(l10n["Palette"]) {}.disabled(true)
         }
         Divider()
-        Toggle(l10n["Show Scale Bar"], isOn: $showScaleBar)
-            .keyboardShortcut("b", modifiers: [.command, .shift])
+        Toggle(AppCommands.title(CommandID.showScaleBar, l10n), isOn: $showScaleBar)
+            .keyboardShortcut(AppCommands.shortcut(CommandID.showScaleBar))
         Divider()
-        Button(l10n["Zoom In"]) { window?.viewport.zoomIn() }
-            .keyboardShortcut("+")
+        Button(AppCommands.title(CommandID.zoomIn, l10n)) { window?.viewport.zoomIn() }
+            .keyboardShortcut(AppCommands.shortcut(CommandID.zoomIn))
             .disabled(window?.document == nil)
-        Button(l10n["Zoom Out"]) { window?.viewport.zoomOut() }
-            .keyboardShortcut("-")
+        Button(AppCommands.title(CommandID.zoomOut, l10n)) { window?.viewport.zoomOut() }
+            .keyboardShortcut(AppCommands.shortcut(CommandID.zoomOut))
             .disabled(window?.document == nil)
-        Button(l10n["Zoom to Fit"]) { window?.viewport.zoomToFit() }
-            .keyboardShortcut("0")
+        Button(AppCommands.title(CommandID.zoomToFit, l10n)) { window?.viewport.zoomToFit() }
+            .keyboardShortcut(AppCommands.shortcut(CommandID.zoomToFit))
             .disabled(window?.document == nil)
-        Button(l10n["Actual Size"]) { window?.viewport.actualSize() }
-            .keyboardShortcut("0", modifiers: [.command, .option])
+        Button(AppCommands.title(CommandID.actualSize, l10n)) { window?.viewport.actualSize() }
+            .keyboardShortcut(AppCommands.shortcut(CommandID.actualSize))
             .disabled(window?.document == nil)
         Divider()
-        Button(l10n["Show Metadata"]) { window?.showMetadata() }
-            .keyboardShortcut("i")
+        Button(AppCommands.title(CommandID.showMetadata, l10n)) { window?.showMetadata() }
+            .keyboardShortcut(AppCommands.shortcut(CommandID.showMetadata))
             .disabled(window?.document == nil)
         Divider()
     }
@@ -178,36 +188,41 @@ struct DocumentViewItems: View {
                 Toggle(channelTitle(c, channel.lut), isOn: Binding(
                     get: { channel.visible },
                     set: { try? document.setChannel(c, visible: $0) }))
-                    .keyboardShortcut(KeyEquivalent(Character(String(c + 1))), modifiers: .command)
+                    .keyboardShortcut(AppCommands.shortcut(CommandID.toggleChannel(c + 1)))
             }
             Divider()
             ForEach(Array(settings.prefix(9).indices), id: \.self) { c in
-                Toggle(l10n.format("Solo Ch%lld", c + 1), isOn: Binding(
+                Toggle(AppCommands.title(CommandID.solo(c + 1), l10n), isOn: Binding(
                     get: { document.soloedChannel == c },
                     set: { _ in window.soloChannel(c) }))
-                    .keyboardShortcut(KeyEquivalent(Character(String(c + 1))), modifiers: [.command, .option])
+                    .keyboardShortcut(AppCommands.shortcut(CommandID.solo(c + 1)))
                     .disabled(window.isMultiSelect)
             }
-            Button(l10n["Exit Solo"]) { window.exitSolo() }
+            Button(AppCommands.title(CommandID.exitSolo, l10n)) { window.exitSolo() }
                 .disabled(document.soloedChannel == nil)
         }
         Divider()
-        Button(l10n["Previous Slice"]) { window.stepZ(by: -1) }
-            .keyboardShortcut(canvas ? KeyboardShortcut(.leftArrow, modifiers: []) : nil)
+        Button(AppCommands.title(CommandID.previousSlice, l10n)) { window.stepZ(by: -1) }
+            .keyboardShortcut(canvas ? AppCommands.shortcut(CommandID.previousSlice) : nil)
             .disabled(!hasZ || document.projection == .max || document.z == 0)
-        Button(l10n["Next Slice"]) { window.stepZ(by: 1) }
-            .keyboardShortcut(canvas ? KeyboardShortcut(.rightArrow, modifiers: []) : nil)
+        Button(AppCommands.title(CommandID.nextSlice, l10n)) { window.stepZ(by: 1) }
+            .keyboardShortcut(canvas ? AppCommands.shortcut(CommandID.nextSlice) : nil)
             .disabled(!hasZ || document.projection == .max || document.z >= document.seriesInfo.depth - 1)
-        Toggle(l10n["Max Projection"], isOn: Binding(
+        Toggle(AppCommands.title(CommandID.maxProjection, l10n), isOn: Binding(
             get: { document.projection == .max },
             set: { document.setProjection($0 ? .max : .none) }))
-            .keyboardShortcut(canvas ? KeyboardShortcut("m", modifiers: []) : nil)
+            .keyboardShortcut(canvas ? AppCommands.shortcut(CommandID.maxProjection) : nil)
             .disabled(!hasZ)
         Divider()
-        Toggle(l10n["Show Clipping"], isOn: Binding(
+        Toggle(AppCommands.title(CommandID.showClipping, l10n), isOn: Binding(
             get: { document.clippingOverlay },
             set: { document.clippingOverlay = $0 }))
-            .keyboardShortcut(canvas ? KeyboardShortcut("s", modifiers: []) : nil)
+            .keyboardShortcut(canvas ? AppCommands.shortcut(CommandID.showClipping) : nil)
+        Button(AppCommands.title(CommandID.autoContrast, l10n)) {
+            Task { try? await document.autoContrast() }   // histograms off the main actor
+        }
+        .keyboardShortcut(AppCommands.shortcut(CommandID.autoContrast))
+        .disabled(window.isMultiSelect)
         Menu(l10n["Palette"]) {
             PaletteButtons(document: document, l10n: l10n)
         }
@@ -268,12 +283,12 @@ private struct UndoButtons: View {
         Button(menu.undoTitle) {
             if menu.routesToText { TextEditingUndo.send(redo: false) } else { undoDocument() }
         }
-        .keyboardShortcut("z")
+        .keyboardShortcut(AppCommands.shortcut(CommandID.undo))
         .disabled(!menu.undoEnabled)
         Button(menu.redoTitle) {
             if menu.routesToText { TextEditingUndo.send(redo: true) } else { redoDocument() }
         }
-        .keyboardShortcut("z", modifiers: [.command, .shift])
+        .keyboardShortcut(AppCommands.shortcut(CommandID.redo))
         .disabled(!menu.redoEnabled)
     }
 }

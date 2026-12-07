@@ -3,7 +3,8 @@ import LIFKit
 import LIFMCP
 
 /// The MCP tool specs (names, descriptions and JSON Schemas of the arguments) of the viewer. Handlers are
-/// paired with these in `ViewerMCPHost.standardTools`; later tasks add entries the same way.
+/// paired with these in `ViewerMCPHost.standardCommands` (the command registry); later tasks add entries the
+/// same way.
 public enum ToolCatalog {
     // MARK: Schema building
 

@@ -26,6 +26,11 @@ public struct MainWindow: View {
 
     public var body: some View {
         content
+            // The palette's sheet hangs off the content, the export sheet off the window's root: one sheet
+            // modifier per view.
+            .sheet(isPresented: $model.showCommandPalette, onDismiss: { model.runPendingPaletteCommand() }) {
+                CommandPalette(window: model, l10n: l10n).localized(l10n)
+            }
             .frame(minWidth: 760, minHeight: 480)
             .navigationTitle(windowTitle)
             .navigationSubtitle(windowSubtitle)
@@ -130,12 +135,12 @@ public struct MainWindow: View {
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
             Button { model.goBack() } label: { Image(systemName: "chevron.left") }
-                .help(l10n["Back (⌘[)"])
-                .accessibilityLabel(l10n["Back"])
+                .help(AppCommands.help(CommandID.back, l10n))
+                .accessibilityLabel(AppCommands.title(CommandID.back, l10n))
                 .disabled(!model.canGoBack)
             Button { model.goForward() } label: { Image(systemName: "chevron.right") }
-                .help(l10n["Forward (⌘])"])
-                .accessibilityLabel(l10n["Forward"])
+                .help(AppCommands.help(CommandID.forward, l10n))
+                .accessibilityLabel(AppCommands.title(CommandID.forward, l10n))
                 .disabled(!model.canGoForward)
         }
         ToolbarItem(placement: .principal) {
@@ -154,8 +159,8 @@ public struct MainWindow: View {
                 ClippingToggleDisabled()
             }
             Button { model.showMetadata() } label: { Image(systemName: "info.circle") }
-                .help(l10n["Metadata (⌘I)"])
-                .accessibilityLabel(l10n["Metadata"])
+                .help(AppCommands.help(CommandID.showMetadata, l10n))
+                .accessibilityLabel(AppCommands.title(CommandID.showMetadata, l10n))
                 .disabled(model.document == nil)
             Button { model.showExportSheet = true } label: {
                 Label(model.isMultiSelect ? l10n.format("Export %lld Series…", model.selection.count) : l10n["Export"],
@@ -163,7 +168,8 @@ public struct MainWindow: View {
                     .labelStyle(.titleAndIcon)
             }
             .buttonStyle(.borderedProminent)
-            .help(model.isMultiSelect ? l10n["Batch export arrives in a later update."] : l10n["Export… (⇧⌘E)"])
+            .help(model.isMultiSelect ? l10n["Batch export arrives in a later update."]
+                                      : AppCommands.help(CommandID.export, l10n))
             // Batch export is Task 17.
             .disabled(model.document == nil || model.isMultiSelect)
         }
@@ -205,7 +211,8 @@ struct ProjectionPicker: View {
         .labelsHidden()
         .fixedSize()
         .disabled(disabled || document.seriesInfo.depth <= 1)
-        .help(l10n["Slice or maximum-intensity projection (M)"])
+        .help(l10n.format("%@ (%@)", l10n["Slice or maximum-intensity projection"],
+                          AppCommands.command(CommandID.maxProjection)?.shortcut?.display ?? "M"))
     }
 }
 
@@ -216,12 +223,12 @@ struct ClippingToggle: View {
 
     var body: some View {
         Toggle(isOn: $document.clippingOverlay) {
-            Label(l10n["Show Clipping"], systemImage: "square.split.diagonal")
+            Label(AppCommands.title(CommandID.showClipping, l10n), systemImage: "square.split.diagonal")
         }
         .toggleStyle(.button)
         .labelStyle(.iconOnly)
-        .help(l10n["Show Clipping (S)"])
-        .accessibilityLabel(l10n["Show Clipping"])
+        .help(AppCommands.help(CommandID.showClipping, l10n))
+        .accessibilityLabel(AppCommands.title(CommandID.showClipping, l10n))
     }
 }
 
@@ -230,11 +237,11 @@ struct ClippingToggleDisabled: View {
 
     var body: some View {
         Toggle(isOn: .constant(false)) {
-            Label(l10n["Show Clipping"], systemImage: "square.split.diagonal")
+            Label(AppCommands.title(CommandID.showClipping, l10n), systemImage: "square.split.diagonal")
         }
         .toggleStyle(.button)
         .labelStyle(.iconOnly)
-        .help(l10n["Show Clipping (S)"])
+        .help(AppCommands.help(CommandID.showClipping, l10n))
         .disabled(true)
     }
 }

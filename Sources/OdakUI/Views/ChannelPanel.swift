@@ -395,10 +395,10 @@ struct PaletteButtons: View {
     let l10n: L10n
 
     var body: some View {
-        Button(l10n["Publication-Safe Palette"]) { document.applyPalette(.publicationSafe) }
+        Button(AppCommands.title(CommandID.publicationSafePalette, l10n)) { document.applyPalette(.publicationSafe) }
             .help(l10n["Colour-blind safe: magenta, green, cyan, yellow"])
-        Button(l10n["RGB Palette"]) { document.applyPalette(.rgb) }
-        Button(l10n["Greyscale Palette"]) { document.applyPalette(.grey) }
+        Button(AppCommands.title(CommandID.rgbPalette, l10n)) { document.applyPalette(.rgb) }
+        Button(AppCommands.title(CommandID.greyPalette, l10n)) { document.applyPalette(.grey) }
     }
 }
 

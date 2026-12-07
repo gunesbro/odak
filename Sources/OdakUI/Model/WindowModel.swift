@@ -37,6 +37,11 @@ public final class WindowModel: ObservableObject {
     @Published public var showInspector = false
     @Published public var inspectorTab: InspectorTab = .channels
     @Published public var showExportSheet = false
+    /// The ⌘K command palette sheet.
+    @Published public var showCommandPalette = false
+    /// The command the palette chose, run once its sheet has closed (so a command that opens a sheet or a
+    /// panel of its own finds the window free).
+    var pendingPaletteRun: (@MainActor () async -> Void)?
     /// Set by ⌘E when the last used choices are blocked: the sheet then opens with them (not with the
     /// defaults), so it shows why. The sheet clears it.
     public var exportSheetStartsFromLastUsed = false
@@ -361,6 +366,13 @@ public final class WindowModel: ObservableObject {
         var text = n == 1 ? l10n["Exported 1 file"] : l10n.format("Exported %lld files", n)
         if outcome.skipped > 0 { text += " · " + l10n.format("%lld skipped", outcome.skipped) }
         return text
+    }
+
+    /// Runs the command the palette chose (its sheet's `onDismiss`).
+    func runPendingPaletteCommand() {
+        guard let run = pendingPaletteRun else { return }
+        pendingPaletteRun = nil
+        Task { await run() }
     }
 
     public func showMetadata() {

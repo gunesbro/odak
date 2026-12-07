@@ -1,6 +1,26 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "%@ (%@)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ (%@)"
+          }
+        }
+      }
+    },
+    "%@ (%lld–%lld)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ (%lld–%lld)"
+          }
+        }
+      }
+    },
     "%@ (default)": {
       "localizations": {
         "tr": {
@@ -27,6 +47,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ gaması"
+          }
+        }
+      }
+    },
+    "%@ has no value named “%@”.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ komutunun “%@” adlı bir değeri yok."
           }
         }
       }
@@ -77,6 +107,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ minimumu"
+          }
+        }
+      }
+    },
+    "%@ must be from %lld to %lld.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ %lld ile %lld arasında olmalı."
           }
         }
       }
@@ -221,12 +261,42 @@
         }
       }
     },
+    "0.1–99.9 percentile stretch of every channel (auto_contrast)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Her kanalda %0,1–99,9 yüzdelik germe (auto_contrast)"
+          }
+        }
+      }
+    },
+    "A PNG of the viewport as shown (get_snapshot)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Görüntü alanının göründüğü gibi PNG’si (get_snapshot)"
+          }
+        }
+      }
+    },
     "Acquisition": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
             "value": "Görüntüleme"
+          }
+        }
+      }
+    },
+    "Acquisition metadata of a series (get_metadata)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bir serinin çekim metadata’sı (get_metadata)"
           }
         }
       }
@@ -281,6 +351,16 @@
         }
       }
     },
+    "All channels": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tüm kanallar"
+          }
+        }
+      }
+    },
     "Allow AI agents to control Odak on this Mac": {
       "localizations": {
         "tr": {
@@ -307,6 +387,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Görünüm"
+          }
+        }
+      }
+    },
+    "Apply Palette": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Palet Uygula"
           }
         }
       }
@@ -451,12 +541,32 @@
         }
       }
     },
+    "Change a channel’s visibility, colour, min, max or gamma (set_channel)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bir kanalın görünürlüğünü, rengini, min, maks veya gama değerini değiştir (set_channel)"
+          }
+        }
+      }
+    },
     "Changes apply immediately — no restart needed.": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
             "value": "Değişiklik hemen uygulanır — yeniden başlatma gerekmez."
+          }
+        }
+      }
+    },
+    "Channel": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kanal"
           }
         }
       }
@@ -477,6 +587,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Kanallar"
+          }
+        }
+      }
+    },
+    "Channels, info and export on the right": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sağda kanallar, bilgi ve dışa aktarma"
           }
         }
       }
@@ -587,6 +707,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Yakında"
+          }
+        }
+      }
+    },
+    "Command": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Komut"
+          }
+        }
+      }
+    },
+    "Command Palette…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Komut Paleti…"
           }
         }
       }
@@ -1018,6 +1158,16 @@
         }
       }
     },
+    "Export Image to Path": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Görüntüyü Yola Dışa Aktar"
+          }
+        }
+      }
+    },
     "Export Max Projection…": {
       "localizations": {
         "tr": {
@@ -1034,6 +1184,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dışa aktarma seçenekleri sonraki bir güncellemede gelecek."
+          }
+        }
+      }
+    },
+    "Export the current view to a path (export_image)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geçerli görünümü bir yola dışa aktar (export_image)"
+          }
+        }
+      }
+    },
+    "Export the current view: format, channels, scale bar": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geçerli görünümü dışa aktar: biçim, kanallar, ölçek çubuğu"
           }
         }
       }
@@ -1158,12 +1328,32 @@
         }
       }
     },
+    "Find any command by name": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Herhangi bir komutu adıyla bul"
+          }
+        }
+      }
+    },
     "Fit": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
             "value": "Sığdır"
+          }
+        }
+      }
+    },
+    "Fit the whole image in the window": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Görüntünün tamamını pencereye sığdır"
           }
         }
       }
@@ -1248,12 +1438,62 @@
         }
       }
     },
+    "Get Histogram": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Histogramı Al"
+          }
+        }
+      }
+    },
+    "Get Metadata": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Metadata’yı Al"
+          }
+        }
+      }
+    },
+    "Get Snapshot": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anlık Görüntü Al"
+          }
+        }
+      }
+    },
+    "Get View State": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Görünüm Durumunu Al"
+          }
+        }
+      }
+    },
     "Glycerol": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
             "value": "Gliserol"
+          }
+        }
+      }
+    },
+    "Go to Slice…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kesite Git…"
           }
         }
       }
@@ -1274,6 +1514,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gri"
+          }
+        }
+      }
+    },
+    "Grey for the visible channels": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Görünür kanallar için gri"
           }
         }
       }
@@ -1314,6 +1564,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "İpuçlarını gizle"
+          }
+        }
+      }
+    },
+    "High percentile": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Üst yüzdelik"
+          }
+        }
+      }
+    },
+    "Highlight pixels below min (blue) and at or above max (red) (set_overlay)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Min altındaki (mavi) ve maks ya da üstündeki (kırmızı) pikselleri vurgula (set_overlay)"
           }
         }
       }
@@ -1468,6 +1738,26 @@
         }
       }
     },
+    "List Open Documents": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Açık Belgeleri Listele"
+          }
+        }
+      }
+    },
+    "List Series": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serileri Listele"
+          }
+        }
+      }
+    },
     "Loading thumbnails…": {
       "localizations": {
         "tr": {
@@ -1494,6 +1784,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Kayıpsız, %lld px, hemen aktarır"
+          }
+        }
+      }
+    },
+    "Low percentile": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alt yüzdelik"
           }
         }
       }
@@ -1604,6 +1904,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Büyütme"
+          }
+        }
+      }
+    },
+    "Magnify the image": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Görüntüyü büyüt"
           }
         }
       }
@@ -1768,6 +2078,16 @@
         }
       }
     },
+    "No matching command": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eşleşen komut yok"
+          }
+        }
+      }
+    },
     "Not running": {
       "localizations": {
         "tr": {
@@ -1798,6 +2118,16 @@
         }
       }
     },
+    "Objective, pixel size, lasers and more in the inspector": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "İnceleyicide objektif, piksel boyutu, lazerler ve fazlası"
+          }
+        }
+      }
+    },
     "Odak can’t save to this folder. Choose another destination.": {
       "localizations": {
         "tr": {
@@ -1814,6 +2144,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Odak’ın bu dosyayı okuma izni yok."
+          }
+        }
+      }
+    },
+    "Off": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kapalı"
           }
         }
       }
@@ -1838,12 +2178,32 @@
         }
       }
     },
+    "On": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Açık"
+          }
+        }
+      }
+    },
     "On open": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
             "value": "Açılışta"
+          }
+        }
+      }
+    },
+    "One image pixel per screen point": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ekran noktası başına bir görüntü pikseli"
           }
         }
       }
@@ -1858,12 +2218,52 @@
         }
       }
     },
+    "Open File at Path": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yoldaki Dosyayı Aç"
+          }
+        }
+      }
+    },
     "Open Recent": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
             "value": "Son Kullanılanı Aç"
+          }
+        }
+      }
+    },
+    "Open a .lif file": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bir .lif dosyası aç"
+          }
+        }
+      }
+    },
+    "Open a .lif file by its path (open_file)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bir .lif dosyasını yoluyla aç (open_file)"
+          }
+        }
+      }
+    },
+    "Open “%@”": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” Dosyasını Aç"
           }
         }
       }
@@ -2128,12 +2528,32 @@
         }
       }
     },
+    "Recolour the visible channels: RGB, publication-safe or grey (apply_palette)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Görünür kanalları yeniden renklendir: RGB, yayına uygun veya gri (apply_palette)"
+          }
+        }
+      }
+    },
     "Red": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
             "value": "Kırmızı"
+          }
+        }
+      }
+    },
+    "Red, green and blue for the visible channels": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Görünür kanallar için kırmızı, yeşil ve mavi"
           }
         }
       }
@@ -2248,6 +2668,16 @@
         }
       }
     },
+    "Redo the change undo reverted (redo)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geri alınan değişikliği yinele (redo)"
+          }
+        }
+      }
+    },
     "Remember display settings next to each .lif (.odak.json)": {
       "localizations": {
         "tr": {
@@ -2278,6 +2708,16 @@
         }
       }
     },
+    "Repeat the last export on the current view": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Son dışa aktarmayı geçerli görünümde yinele"
+          }
+        }
+      }
+    },
     "Replace": {
       "localizations": {
         "tr": {
@@ -2294,6 +2734,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sıfırla"
+          }
+        }
+      }
+    },
+    "Reveal the open file in the Finder": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Açık dosyayı Finder’da göster"
           }
         }
       }
@@ -2324,6 +2774,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Çalışıyor · bağlantı yok"
+          }
+        }
+      }
+    },
+    "Same commands available to AI agents via MCP": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aynı komutlar MCP ile yapay zekâ ajanlarına da açık"
           }
         }
       }
@@ -2388,6 +2848,16 @@
         }
       }
     },
+    "Select Series": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seri Seç"
+          }
+        }
+      }
+    },
     "Series": {
       "localizations": {
         "tr": {
@@ -2404,6 +2874,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Kayıtlı ayarı olan seriler ayarlarını korur."
+          }
+        }
+      }
+    },
+    "Series, Z slice, projection and channel settings (get_state)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seri, Z kesiti, projeksiyon ve kanal ayarları (get_state)"
+          }
+        }
+      }
+    },
+    "Set Channel…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kanalı Ayarla…"
           }
         }
       }
@@ -2488,12 +2978,92 @@
         }
       }
     },
+    "Show Series “%@”": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” Serisini Göster"
+          }
+        }
+      }
+    },
+    "Show another Z slice, numbered as in the Z bar (set_z)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Başka bir Z kesitini Z çubuğundaki numarasıyla göster (set_z)"
+          }
+        }
+      }
+    },
+    "Show another series of the document (select_series)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Belgenin başka bir serisini göster (select_series)"
+          }
+        }
+      }
+    },
     "Show in Finder": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
             "value": "Finder’da Göster"
+          }
+        }
+      }
+    },
+    "Show only one channel; again restores the others (solo_channel)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yalnızca bir kanalı göster; tekrarı diğerlerini geri getirir (solo_channel)"
+          }
+        }
+      }
+    },
+    "Show only this channel; again restores the others": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yalnızca bu kanalı göster; tekrarı diğerlerini geri getirir"
+          }
+        }
+      }
+    },
+    "Show or Hide Ch%lld": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kn%lld’i Göster veya Gizle"
+          }
+        }
+      }
+    },
+    "Show or Hide Inspector": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "İnceleyiciyi Göster veya Gizle"
+          }
+        }
+      }
+    },
+    "Show or Hide Sidebar": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kenar Çubuğunu Göster veya Gizle"
           }
         }
       }
@@ -2514,6 +3084,66 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ göster/gizle (⌘%lld); solo için ⌥-tıklayın"
+          }
+        }
+      }
+    },
+    "Show or hide one channel": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bir kanalı göster veya gizle"
+          }
+        }
+      }
+    },
+    "Show or hide the scale bar over the image": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Görüntünün üzerindeki ölçek çubuğunu göster veya gizle"
+          }
+        }
+      }
+    },
+    "Show the Z slice above": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Üstteki Z kesitini göster"
+          }
+        }
+      }
+    },
+    "Show the Z slice below": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alttaki Z kesitini göster"
+          }
+        }
+      }
+    },
+    "Show the channels that were visible before the solo": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solodan önce görünür olan kanalları göster"
+          }
+        }
+      }
+    },
+    "Shrink the image": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Görüntüyü küçült"
           }
         }
       }
@@ -2578,6 +3208,16 @@
         }
       }
     },
+    "Slice or maximum-intensity projection": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kesit veya maksimum yoğunluk projeksiyonu"
+          }
+        }
+      }
+    },
     "Slice or maximum-intensity projection (M)": {
       "localizations": {
         "tr": {
@@ -2634,6 +3274,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Kanalı Solo Göster (⌥⌘%lld)"
+          }
+        }
+      }
+    },
+    "Solo Channel…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kanalı Solo Göster…"
           }
         }
       }
@@ -2698,6 +3348,26 @@
         }
       }
     },
+    "Switch between the Z slice and the max projection (set_projection)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Z kesiti ile maks. projeksiyon arasında geçiş yap (set_projection)"
+          }
+        }
+      }
+    },
+    "Switch to the max projection and open the export sheet": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Maks. projeksiyona geç ve dışa aktarma sayfasını aç"
+          }
+        }
+      }
+    },
     "System": {
       "localizations": {
         "tr": {
@@ -2724,6 +3394,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "GPU doku bütçesi. Daha fazlası, kaydırırken daha çok Z kesitini hazır tutar."
+          }
+        }
+      }
+    },
+    "The 256-bin histogram of one channel (get_histogram)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bir kanalın 256 aralıklı histogramı (get_histogram)"
           }
         }
       }
@@ -2798,12 +3478,62 @@
         }
       }
     },
+    "The open .lif files and which one is frontmost (list_documents)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Açık .lif dosyaları ve hangisinin önde olduğu (list_documents)"
+          }
+        }
+      }
+    },
     "The requested image isn’t in this file.": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
             "value": "İstenen görüntü bu dosyada yok."
+          }
+        }
+      }
+    },
+    "The series list on the left": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Soldaki seri listesi"
+          }
+        }
+      }
+    },
+    "The series of the document with sizes and channels (list_series)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Belgenin serileri, boyutları ve kanallarıyla (list_series)"
+          }
+        }
+      }
+    },
+    "The series shown after": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Daha sonra gösterilen seri"
+          }
+        }
+      }
+    },
+    "The series shown before": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Daha önce gösterilen seri"
           }
         }
       }
@@ -2878,6 +3608,16 @@
         }
       }
     },
+    "Too many values: “%@”.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çok fazla değer: “%@”."
+          }
+        }
+      }
+    },
     "Try": {
       "localizations": {
         "tr": {
@@ -2894,6 +3634,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dışa aktarmak için en az bir kanalı açın."
+          }
+        }
+      }
+    },
+    "Type a command or its MCP name": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bir komut ya da MCP adını yazın"
           }
         }
       }
@@ -3008,6 +3758,16 @@
         }
       }
     },
+    "Undo the last display-settings change (undo)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Son görüntü ayarı değişikliğini geri al (undo)"
+          }
+        }
+      }
+    },
     "Use %@": {
       "localizations": {
         "tr": {
@@ -3034,6 +3794,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Görünüm"
+          }
+        }
+      }
+    },
+    "Visible": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Görünür"
           }
         }
       }
@@ -3218,12 +3988,52 @@
         }
       }
     },
+    "fill argument": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "değeri doldur"
+          }
+        }
+      }
+    },
+    "navigate": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "gezin"
+          }
+        }
+      }
+    },
     "objective, pixel size, channel names": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
             "value": "objektif, piksel boyutu, kanal adları"
+          }
+        }
+      }
+    },
+    "run": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "çalıştır"
+          }
+        }
+      }
+    },
+    "“%@” is not a valid value for %@.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@”, %@ için geçerli bir değer değil."
           }
         }
       }
