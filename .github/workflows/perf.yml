@@ -1,0 +1,64 @@
+name: Perf
+
+# Manual: generates a ~2 GB synthetic .lif on the runner and measures open time, memory, Z-step latency,
+# max projection and idle CPU with odak-bench, then the packaged app's idle CPU and memory.
+on:
+  workflow_dispatch:
+
+jobs:
+  perf:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: |
+          X=$(ls -d /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+      - name: Runner
+        run: |
+          sw_vers; sysctl -n machdep.cpu.brand_string hw.memsize hw.ncpu; swift --version
+          system_profiler SPDisplaysDataType | grep -E 'Chipset|Metal' || true
+      - name: Build odak-bench (release)
+        run: swift build -c release --product odak-bench
+      - name: Generate the synthetic .lif
+        run: |
+          swiftc -O Scripts/gen-large-lif.swift -o "$RUNNER_TEMP/gen-large-lif"
+          /usr/bin/time -p "$RUNNER_TEMP/gen-large-lif" "$RUNNER_TEMP/perf.lif" --gb 2
+          ls -l "$RUNNER_TEMP/perf.lif"
+      - name: odak-bench
+        run: |
+          sync; sudo purge || true
+          .build/release/odak-bench "$RUNNER_TEMP/perf.lif" | tee "$RUNNER_TEMP/bench.md"
+          {
+            echo "## odak-bench ($(date -u +%Y-%m-%d), $(sysctl -n machdep.cpu.brand_string), macOS $(sw_vers -productVersion))"
+            echo
+            cat "$RUNNER_TEMP/bench.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Packaged app, idle CPU and memory with the file open
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          Scripts/make-app.sh
+          open -g -a "$PWD/build/Odak.app" "$RUNNER_TEMP/perf.lif"
+          PID=""
+          for _ in $(seq 1 30); do PID=$(pgrep -x Odak || true); [ -n "$PID" ] && break; sleep 1; done
+          test -n "$PID"
+          sleep 15
+          secs() { ps -o time= -p "$1" | awk -F: '{ s = 0; for (i = 1; i <= NF; i++) s = s * 60 + $i; print s }'; }
+          C1=$(secs "$PID"); sleep 10; C2=$(secs "$PID")
+          RSS=$(ps -o rss= -p "$PID")
+          CPU=$(echo "$C1 $C2" | awk '{ printf "%.2f", ($2 - $1) / 10 * 100 }')
+          FOOT=$(footprint "$PID" 2>/dev/null | grep -E 'phys_footprint:' | head -1 | sed 's/.*phys_footprint: *//' || true)
+          echo "app: pid $PID, idle CPU over 10 s: $CPU %, RSS $((RSS / 1024)) MB, footprint ${FOOT:-n/a}"
+          {
+            echo
+            echo "### Odak.app with the file open (15 s after launch)"
+            echo
+            echo "| Metric | Value | Target |"
+            echo "|---|---|---|"
+            echo "| App idle CPU (10 s) | $CPU % | ≈ 0 % |"
+            echo "| App RSS | $((RSS / 1024)) MB | < 400 MB |"
+            echo "| App footprint | ${FOOT:-n/a} | |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          kill "$PID" || true

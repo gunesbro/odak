@@ -25,6 +25,8 @@
 - Scale bar: length from 1-2-5 sequence ≈ 1/8 of image width, white with black outline, bottom-right, label in µm.
 - Rendered per-channel export defaults to greyscale with a "tinted with LUT" option. Raw TIFF export: native bit depth, no contrast, no scale bar, pixel size in TIFF resolution tags + ImageJ description.
 - Performance targets: open 2 GB file < 1 s; Z slider 60 fps at 1024² × 3 ch.
+- UI strings via String Catalog `Localizable.xcstrings`, English default + Turkish; Settings ▸ Language picker (System / English / Türkçe). MCP names and error messages stay English.
+- Performance & resource discipline (owner request): no work on the main thread that can block > 16 ms — file parsing, histogram, projection, export and MCP handling run on background executors (`Task.detached` / actors) and publish results to `MainActor`; GPU memory bounded (per-chunk uploads, LRU texture caches with a byte cost cap, default 512 MB); CPU caches sized by cost not count; no busy polling, no timers faster than needed; release builds `-O` with whole-module optimisation and `-Osize` evaluated for the app target; no third-party dependencies (binary size); app bundle target < 15 MB; Task 13 measures with Instruments (Time Profiler, Allocations) and records idle CPU ≈ 0 %, RSS after opening a 2 GB file < 400 MB, Z scrub ≥ 55 fps.
 - Commit after every task; conventional commit messages.
 
 ## Review Focus
@@ -366,6 +368,7 @@ README.md
 **Interfaces:**
 - Consumes: `ViewerState`, `OpenDocument`, `CompositeRenderer`, `ProjectionCache`.
 - UI contract (from spec): `NavigationSplitView` — sidebar `SeriesList` (name, `W×H×Z` badge, lazily rendered 64 px thumbnail of middle Z); detail `ImageCanvas` (`MTKView` via `NSViewRepresentable`, scroll-to-zoom, drag-to-pan, ⌘0 fit, scale bar overlay, bottom-left readout `x, y: ch0 v0 | ch1 v1 …`), trailing inspector `ChannelPanel` (per channel: checkbox, colour menu of `LUTPreset` + custom `ColorPicker`, range slider over live histogram, gamma slider 0.1–5, "Auto" button), bottom `ZBar` (slider 0…depth−1 with `z+1/depth` and µm, hidden when depth == 1; "Max projection" toggle; T slider only if frames > 1, disabled), toolbar buttons Metadata (toggles `MetadataInspector` popover) and Export (`ExportSheet` with `ExportOptions` controls and `NSSavePanel`). Menus: File ▸ Open ⌘O, Export… ⌘E; View ▸ Channel 1…9 ⌘1–⌘9, Previous/Next slice ←/→, Max projection M, Metadata ⌘I.
+- Slider UX (owner request): min/max handles drawn ON the histogram (excluded range dimmed), editable numeric fields for min, max, gamma and Z index; gamma slider log-scaled 0.1–5 with a detent at 1.0; arrow keys ±1, ⇧+arrow ±10, ⌥-drag fine control, double-click resets to default; live value bubble while dragging. Reference mockup: Design canvas https://claude.ai/artifact/GD7KEVUnwfT3G5TTyg8srJ (English default, `lang` tweak).
 - Canvas draws the full plane via `CompositeRenderer.composite` into the drawable each frame change only (`enableSetNeedsDisplay = true`), applying zoom/pan as a vertex transform; cache uploaded textures per (series, z) in an LRU of 32 to hit 60 fps.
 
 - [ ] **Step 1: Build the shell** with real data wiring; no new unit tests (UI), but `swift build` must stay green and `ViewerStateTests` must still pass.
@@ -482,6 +485,102 @@ README.md
 
 ## Self-review notes
 
+- Tasks 14–16 added 2026-12-06 after owner approval of the power-UX list and the format question (see spec amendments).
 - Spec coverage: goals 1–6 → Tasks 2–4 (open/list), 5 + 8 + 9 (channels), 6 + 9 (Z/projection), 7 + 8 (export), 10–12 (MCP incl. snapshot/state), 9 + 13 (native app). Non-goals untouched. Sidecar → Task 8. Scale bar rules → Task 7. Host/Origin validation → Task 10. Stdio bridge → Task 12. Performance targets → Task 4 (open time) and Task 13.
 - Review Focus items 1–5 each have named tests in Tasks 2, 3, 4, 11.
 - Names used consistently: `LIFFile.plane(series:channel:z:t:)`, `ChannelSettings`, `OpenDocument.setChannel`, `ExportOptions`, `LIFMCPHost`, `MCPController`.
+
+---
+
+### Task 14: Power UX — clipping overlay, palettes, solo, undo, zero-friction open
+
+**Files:**
+- Modify: `Sources/LIFRender/Shaders.metal`, `Sources/LIFRender/CompositeRenderer.swift`, `Sources/LIFRender/ChannelSettings.swift`
+- Modify: `Sources/OdakCore/ViewerState.swift`; Create: `Sources/OdakCore/UndoStack.swift`, `Sources/OdakCore/Palettes.swift`
+- Modify: `Sources/Odak/Views/ChannelPanel.swift`, `ImageCanvas.swift`, `LIFViewerApp.swift` (menu items + shortcuts)
+- Test: `Tests/LIFRenderTests/ClippingOverlayTests.swift`, `Tests/OdakCoreTests/PowerUXTests.swift`
+
+**Interfaces:**
+- Consumes: Task 5/6/8 APIs.
+- Produces:
+  ```swift
+  public struct RenderOptions: Equatable, Codable { public var clippingOverlay = false }  // passed to composite/render
+  // CompositeRenderer.composite/render gain `options: RenderOptions = .init()`
+  public enum Palette: String, CaseIterable, Codable { case rgb, publicationSafe /* magenta, green, cyan, yellow */, grey }
+  extension OpenDocument {
+      public var clippingOverlay: Bool { get set }
+      public func applyPalette(_ p: Palette)                  // sets lut per visible channel index
+      public func soloChannel(_ c: Int)                       // toggles solo; restores previous visibility set
+      public func undo(); public func redo(); public var canUndo: Bool { get }; public var canRedo: Bool { get }
+  }
+  ```
+- Overlay shader rule: for visible channel i, if `s < min` → pixel = (0,0,1); if `s >= max` → pixel = (1,0,0); overlay wins over composite; applies only when `options.clippingOverlay`.
+- Undo: `UndoStack<DocumentState>` (bounded to 200), pushed on every settings mutation via one choke point (`mutateSettings(_:)`); slider drags coalesce (push once on drag end: UI calls `beginBatch()/endBatch()`).
+- Zero-friction open: in `ViewerState.open`, after `selectSeries(0)`, if no sidecar → `autoContrast(channel: nil, 0.1, 99.9)` once and record `autoApplied = true` in the sidecar so it is not reapplied.
+
+- [ ] **Step 1: Write failing tests** — `testClippingOverlayColours` (8-bit plane values 0, 128, 255 with min 10, max 200 → (0,0,255), composite colour, (255,0,0)); `testOverlayOffIsPlainComposite`; `testPublicationSafePaletteMapsMagentaGreenCyan` (3 channels → [.magenta,.green,.cyan]); `testSoloThenRestore` (hide ch0, solo ch2 → only ch2 visible; solo ch2 again → visibility back to [false,true,true]); `testUndoRedoSettings` (gamma 1→2→undo→1→redo→2); `testUndoCoalescesBatch`; `testOpenAppliesAutoContrastOnce` (synthetic ramp → min/max changed from defaults; reopen with sidecar → not reapplied).
+- [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** **Step 4: Run** → PASS.
+- [ ] **Step 5: Commit** `feat: clipping overlay, palettes, channel solo, undo, auto-contrast on open`.
+
+---
+
+### Task 15: Command registry + ⌘K command palette (shared with MCP)
+
+**Files:**
+- Create: `Sources/OdakCore/CommandRegistry.swift`, `Sources/Odak/Views/CommandPalette.swift`
+- Modify: `Sources/OdakCore/MCPBridge.swift` (tools are built from the registry), `Sources/Odak/LIFViewerApp.swift` (⌘K, menus from registry)
+- Test: `Tests/OdakCoreTests/CommandRegistryTests.swift`
+
+**Interfaces:**
+  ```swift
+  public struct Command: Identifiable { public let id: String /* e.g. "channel.toggle" */; public let title: String /* localized */; public let keywords: [String]; public let shortcut: KeyboardShortcut?; public let arguments: [CommandArgument]; public let run: (CommandContext, [String: JSONValue]) async throws -> JSONValue }
+  public struct CommandArgument { public let name: String; public let type: ArgType; public let required: Bool; public let description: String }
+  public final class CommandRegistry { public static let shared: CommandRegistry; public func register(_ c: Command); public func search(_ query: String, limit: Int = 12) -> [Command] /* fuzzy: subsequence match on title+keywords, ranked */; public var all: [Command] }
+  ```
+- Every MCP tool from Task 11 becomes a `Command` (same name, same argument schema); `ViewerMCPHost.tools` is derived from the registry (one source of truth). Palette entries with required arguments prompt inline (e.g. "set_z" → number field) and also accept inline syntax `set_z 3`.
+- Palette UI: sheet over the window, search field autofocused, ↑↓ + ⏎, shows shortcut and a one-line description; Esc closes; results in < 16 ms for 200 commands.
+
+- [ ] **Step 1: Write failing tests** — `testRegistryContainsAllMCPTools` (names match Task 11's 13 tools + new `solo_channel`, `set_overlay`, `apply_palette`, `undo`, `redo`), `testFuzzySearchRanksPrefixFirst` ("max" → `set_projection` first), `testInlineArgumentParsing` ("set_z 3" → tool set_z, z=3), `testToolsListDerivedFromRegistry` (MCP `tools/list` equals registry count).
+- [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** **Step 4: Run** → PASS. **Step 5: Commit** `feat: command registry and ⌘K palette shared with MCP`.
+
+---
+
+### Task 16: `.lof` reader extension — DEFERRED to v1.1 (owner has no sample file; 2026-12-06)
+
+- `LIFFile.init(url:)` accepts `.lof`: detect by extension or magic; a `.lof` is one memory block + XML describing a single image. Reuse `LIFContainer`/`LIFXMLParser`; add `LIFFileTests.testOpensLOF` against a synthetic `.lof` built to match the sample's layout (document the layout in `docs/formats/lof.md` after inspecting the sample with a hex dump). Register the UTI in `Info.plist` (Task 13). If no sample arrives before Task 13, ship v1 without it and leave this task open.
+
+---
+
+### Task 17: Export destination, naming templates, batch export
+
+**Files:**
+- Create: `Sources/OdakCore/ExportDestination.swift` (destination model, recent folders in `UserDefaults`, template expansion, conflict policy), `Sources/OdakCore/BatchExportJob.swift` (actor-based job queue), `Sources/Odak/Views/BatchExportSheet.swift`, `Sources/Odak/Views/ExportProgressPanel.swift`
+- Modify: `Sources/Odak/Views/ExportSheet.swift`, `SeriesList.swift` (multi-select), `Sources/OdakCore/MCPBridge.swift` / command registry (`export_batch`, `get_job`, `cancel_job`)
+- Test: `Tests/OdakCoreTests/ExportDestinationTests.swift`, `Tests/OdakCoreTests/BatchExportJobTests.swift`
+
+**Interfaces:**
+  ```swift
+  public enum ConflictPolicy: String, Codable { case addNumber, replace, skip }
+  public struct NamingTemplate: Codable, Equatable { public var pattern: String /* default "{series}_{mode}" */
+      public func expand(series: String, channel: String?, mode: String, date: Date) -> String /* sanitised: / : and control chars → "-" */ }
+  public func resolveConflict(_ url: URL, policy: ConflictPolicy, fileManager: FileManager = .default) -> URL? // nil = skip
+  public struct BatchItem: Identifiable, Codable { public let id: UUID; public let file: URL; public let series: Int; public var status: Status /* queued, running, done([URL]), failed(String), skipped */ }
+  public actor BatchExportJob { public init(items: [BatchItem], options: ExportOptions, settingsSource: SettingsSource /* .perSeries | .applyCurrent([ChannelSettings]) */, destination: URL, template: NamingTemplate, conflict: ConflictPolicy, maxConcurrent: Int = 2)
+      public func start(); public func pause(); public func resume(); public func cancel()
+      public var progress: (done: Int, total: Int, failed: Int) { get }; public nonisolated var updates: AsyncStream<BatchItem> { get } }
+  ```
+- Rules: renderer shared; at most `maxConcurrent` series in flight; each item opens its file lazily and releases planes after writing; cancellation stops after the current plane; failures never abort the batch; job state survives the sheet closing (panel reopens from toolbar).
+
+- [ ] **Step 1: Write failing tests** — `testTemplateExpansionAndSanitising` (`{series}_{channel}` with series "rfp gfp lc3 " and channel "Ch1/DAPI" → "rfp gfp lc3_Ch1-DAPI"), `testConflictAddNumber` (existing a.jpg → a 2.jpg), `testConflictSkipReturnsNil`, `testBatchExportsAllAndReportsFailures` (3 synthetic series, one truncated → 2 done, 1 failed with reason, files exist), `testBatchCancelStopsQueue`, `testBatchRespectsConcurrency` (instrumented counter never > 2), `testApplyCurrentSettingsChannelMismatchFallsBack`.
+- [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** **Step 4: Run** → PASS.
+- [ ] **Step 5: Commit** `feat: export destinations, naming templates and background batch export`.
+
+---
+
+### Task 9c: Owner-requested export refinements (after 9b)
+
+- `LIFRender.ExportOptions.embedMetadata: Bool = true` honoured by `ImageExporter` (rendered and raw; raw keeps the ImageJ calibration description because it is functional, but drops the JSON/EXIF description) + tests.
+- Export sheet "Embed metadata" checkbox enabled and persisted.
+- Settings ▸ Export tab (defaults for format, quality, size, channels, scale bar, embed metadata, naming template, conflict policy, default folder); export sheet initialises from these defaults; last-used sheet options remain separate for ⌘E.
+- Default folder vs recents split: `export.defaultFolder` (Settings only) and `export.recentFolders` (max 3, updated on export); Destination menu: Default folder, Same folder as the .lif, recents, Choose…; tests for the menu model.
+- Snapshots for Settings ▸ Export (en/tr × light/dark).

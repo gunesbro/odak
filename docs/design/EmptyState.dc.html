@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Odak — no file open</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:{{accentText}}}a:hover{color:{{fg}}}
+.row{display:flex;align-items:center}
+.tb{height:28px;min-width:28px;padding:0 9px;border-radius:6px;border:1px solid transparent;background:transparent;color:inherit;font:500 12px/1 -apple-system,system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}
+.tb:hover{background:rgba(127,127,127,.18)}
+.tb:focus-visible,.btn:focus-visible,.pop:focus-visible,.mi:focus-visible{outline:2px solid {{accentText}};outline-offset:1px}
+.tb:disabled{cursor:default;color:{{fgSec}}}
+.seg{display:inline-flex;padding:2px;border-radius:7px;gap:2px}
+.seg button{height:24px;padding:0 10px;border:0;border-radius:5px;background:transparent;color:inherit;font:500 12px/1 -apple-system,system-ui,sans-serif;cursor:pointer}
+input[type=checkbox],input[type=radio]{accent-color:{{accent}};width:14px;height:14px;margin:0}
+.kbd{font:10px ui-monospace,"SF Mono",Menlo,monospace;padding:1px 5px;border-radius:4px;border:1px solid rgba(127,127,127,.45)}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,monospace}
+.btn{height:28px;padding:0 14px;border-radius:6px;border:1px solid transparent;font:500 13px/1 -apple-system,system-ui,sans-serif;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+.field{height:24px;box-sizing:border-box;border-radius:5px;padding:0 8px;font:12px -apple-system,system-ui,sans-serif;border:1px solid {{ctl}};background:{{bgInset}};color:{{fg}}}
+.lbl{font-size:12px;width:92px;flex:0 0 92px;text-align:right;color:{{fgSec}}}
+.pop{height:24px;box-sizing:border-box;border-radius:6px;padding:0 6px 0 8px;display:inline-flex;align-items:center;gap:6px;font:12px/1 -apple-system,system-ui,sans-serif;cursor:pointer;border:1px solid {{ctl}};background:{{bgRaised}};color:{{fg}};white-space:nowrap}
+.menu{border-radius:8px;padding:5px;display:flex;flex-direction:column;gap:1px;background:{{menu}};box-shadow:0 0 0 .5px {{ctl}},0 12px 32px rgba(0,0,0,.35);backdrop-filter:blur(20px)}
+.mi{all:unset;box-sizing:border-box;height:24px;padding:0 10px 0 6px;border-radius:4px;display:flex;align-items:center;gap:7px;font:13px -apple-system,system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+.mi:hover{background:{{accentFill}} !important;color:#fff !important}
+.msep{height:1px;margin:4px 8px;background:{{sep}}}
+.mhd{font:600 11px -apple-system,system-ui,sans-serif;color:{{fgSec}};padding:4px 10px 2px 29px}
+.sk{background:linear-gradient(90deg,rgba(127,127,127,.14),rgba(127,127,127,.30),rgba(127,127,127,.14));background-size:200% 100%;animation:sk 1.4s linear infinite;border-radius:4px}
+@keyframes sk{from{background-position:200% 0}to{background-position:0 0}}
+.spin{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.sk,.spin{animation:none}}
+.sr{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+
+</style>
+</helmet>
+<div style="width:1440px;height:900px;box-sizing:border-box;position:relative;background:{{bgWindow}};color:{{fg}};font:13px/1.35 -apple-system,system-ui,sans-serif;border-radius:12px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.45)">
+  <div class="row" style="height:52px;flex:0 0 52px;background:{{bgBar}};border-bottom:1px solid {{line}};padding:0 16px;gap:10px">
+    <div class="row" style="gap:8px;margin-right:8px" aria-hidden="true"><span style="width:12px;height:12px;border-radius:50%;background:#ff5f57"></span><span style="width:12px;height:12px;border-radius:50%;background:#febc2e"></span><span style="width:12px;height:12px;border-radius:50%;background:#28c840"></span></div>
+    <button class="tb" aria-label="{{t.sidebar}}" title="{{t.sidebar}}"><svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2.5"/><path d="M5.5 2.5v11"/></svg></button>
+    <div class="row" style="gap:2px">
+      <button class="tb" aria-label="{{t.back}}" title="{{t.back}}"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg></button>
+      <button class="tb" aria-label="{{t.forward}}" title="{{t.forward}}"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>
+    </div>
+    <div style="flex:1;display:flex;flex-direction:column;align-items:center;line-height:1.2;min-width:0">
+      <span style="font-weight:600;font-size:13px">{{t.app}}</span>
+      <span style="font-size:11px;color:{{fgSec}}">{{t.noFile}}</span>
+    </div>
+    <div class="seg" role="group" aria-label="{{t.view}}" style="background:{{bgInset}}">
+      <button disabled style="background:{{bgRaised}};color:{{fg}};box-shadow:0 1px 2px rgba(0,0,0,.25)">{{t.slice}}</button>
+      <button disabled style="color:{{fgSec}}">{{t.mip}}</button>
+    </div>
+    <div class="row" style="gap:2px;margin-left:6px">
+      <button class="tb" disabled style="background:{{bgInset}};color:{{fgSec}};padding:0 12px;margin-left:4px"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 2v8M4.5 6.5 8 10l3.5-3.5M2.5 11.5V14h11v-2.5"/></svg>{{t.export}}</button>
+    </div>
+  </div>
+  <div style="flex:1;display:flex;min-height:0">
+    <main style="flex:1;display:flex;flex-direction:column;align-items:center;padding:44px 0 0;gap:22px;min-width:0">
+      <section aria-label="{{t.dropZone}}" style="width:760px;height:240px;box-sizing:border-box;border-radius:14px;border:2px dashed {{ctl}};background:{{bgSide}};display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px">
+        <span style="color:{{accentText}};display:flex"><svg width="44" height="44" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 6h14l10 10v24a2 2 0 0 1-2 2H14a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"/><path d="M28 6v10h10M25 22v12M19 28l6 6 6-6"/></svg></span>
+        <h1 style="margin:0;font-size:17px;font-weight:600">{{t.drop}}</h1>
+        <p style="margin:0;font-size:12px;color:{{fgSec}}">{{t.dropSub}}</p>
+        <button class="btn" style="margin-top:6px;background:{{accentFill}};color:#fff">{{t.openBtn}}<span class="kbd" style="border-color:rgba(255,255,255,.6)">⌘O</span></button>
+      </section>
+
+      <section aria-labelledby="tipsh" style="width:760px;display:flex;flex-direction:column;gap:8px">
+        <div class="row" style="gap:8px"><h2 id="tipsh" style="margin:0;font-size:11px;font-weight:600;color:{{fgSec}}">{{t.tips}}</h2>
+          <button class="tb" style="margin-left:auto;height:22px;min-width:22px;padding:0 6px;font-size:11px;color:{{fgSec}}"><svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m2 2 6 6M8 2 2 8"/></svg>{{t.hideTips}}</button></div>
+        <div style="display:grid;grid-template-columns:repeat(3, minmax(0, 1fr));gap:10px">
+          <sc-for list="{{tips}}" as="k" hint-placeholder-count="3">
+            <div class="row" style="gap:10px;align-items:flex-start;padding:12px;border-radius:9px;background:{{bgRaised}};box-shadow:0 0 0 .5px {{line}};font-size:12px;line-height:1.4">
+              <span class="kbd" style="flex:0 0 auto;color:{{fg}}">{{k.key}}</span><span>{{k.text}}</span>
+            </div>
+          </sc-for>
+        </div>
+      </section>
+
+      <section aria-labelledby="rech" style="width:760px;display:flex;flex-direction:column;gap:4px">
+        <div class="row" style="gap:8px"><h2 id="rech" style="margin:0;font-size:11px;font-weight:600;color:{{fgSec}}">{{t.recent}}</h2>
+          <button class="tb" style="margin-left:auto;height:22px;font-size:11px;color:{{fgSec}}">{{t.clear}}</button></div>
+        <ul style="list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px">
+          <sc-for list="{{recent}}" as="r" hint-placeholder-count="4">
+            <li><button style="all:unset;box-sizing:border-box;width:100%;cursor:pointer;display:flex;align-items:center;gap:12px;height:56px;padding:0 10px;border-radius:8px;background:{{r.bg}}">
+              <span aria-hidden="true" style="width:40px;height:40px;border-radius:6px;background:{{r.img}};flex:0 0 40px"></span>
+              <span style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0"><span style="font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{r.name}}</span><span style="font-size:11px;color:{{fgSec}}">{{r.meta}}</span></span>
+              <span style="font-size:11px;color:{{fgSec}}">{{r.date}}</span>
+            </button></li>
+          </sc-for>
+        </ul>
+      </section>
+
+      <p class="row" style="margin:0;gap:8px;font-size:12px;color:{{fgSec}}"><span aria-hidden="true" style="width:7px;height:7px;border-radius:50%;background:{{ok}}"></span>{{t.agent}} <a href="Settings.dc.html">{{t.agentLink}}</a></p>
+    </main>
+  </div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"accent":{"editor":"color","default":"#0a84ff","options":["#0a84ff","#5e5ce6","#30d158","#ff9f0a"]},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+
+  renderVals() {
+    const accent = this.props.accent ?? '#0a84ff';
+    const dark = (this.props.theme ?? 'dark') !== 'light';
+    const lang = this.props.lang ?? 'en';
+    const L = { en: {"sidebar": "Show Sidebar (⌃⌘S)", "back": "Back (⌘[)", "forward": "Forward (⌘])", "view": "View", "slice": "Slice", "mip": "Max projection", "metadata": "Metadata (⌘I)", "share": "Share…", "export": "Export", "series": "Series", "search": "Search", "footer": "29 series · 192 MB", "mcpOn": "MCP on", "zoom": "Zoom", "zoomOut": "Zoom Out (⌘−)", "zoomIn": "Zoom In (⌘+)", "fit": "Fit", "inspector": "Inspector", "channels": "Channels", "info": "Info", "min": "Min", "max": "Max", "gamma": "Gamma", "auto": "Auto", "reset": "Reset", "composite": "Merge channels (composite)", "scaleBar": "Scale bar", "zSlice": "Z slice", "prev": "Previous slice (←)", "next": "Next slice (→)", "zInfo": "Step 3.65 µm · 1024 × 1024 · 8 bit", "dimsZ": "1024 × 1024 · 5 slices · 3 ch", "dims": "1024 × 1024 · 3 ch", "dims512": "512 × 512 · 3 ch", "blue": "Blue", "green": "Green", "red": "Red", "color": "colour", "solo": "Solo", "soloTip": "Solo Channel (⌥⌘1…9)", "clipping": "Show Clipping (S)", "unreadable": "Can’t read this series", "truncTitle": "Data block truncated", "truncBody": "the file may be incomplete.", "fileSub": "20261201_hatali deneyler.lif · TCS SP8 · 40x/1.30 Oil", "app": "Odak", "noFile": "No file open", "drop": "Drop a .lif file here or press ⌘O", "dropSub": "Leica LAS X projects open in place — nothing is copied or converted.", "openBtn": "Open…", "tips": "Try", "hideTips": "Hide tips", "tip1": "Drag a .lif onto this window or the Dock icon", "tip2": "Press ⌘K to find any command by name", "tip3": "Ask an agent: “open the newest .lif and export max projections”", "recent": "Recent", "clear": "Clear Menu", "ser": "series", "today": "Today", "d2": "24 Nov 2026", "d3": "18 Nov 2026", "d4": "3 Nov 2026", "agent": "Agents can open files and export for you — MCP is on at 127.0.0.1:7421.", "agentLink": "Agent settings…", "dropZone": "Drop zone"},
+      tr: {"sidebar": "Kenar Çubuğunu Göster (⌃⌘S)", "back": "Geri (⌘[)", "forward": "İleri (⌘])", "view": "Görünüm", "slice": "Kesit", "mip": "Maks. projeksiyon", "metadata": "Metadata (⌘I)", "share": "Paylaş", "export": "Dışa aktar", "series": "Seriler", "search": "Ara", "footer": "29 seri · 192 MB", "mcpOn": "MCP açık", "zoom": "Yakınlaştırma", "zoomOut": "Uzaklaştır (⌘−)", "zoomIn": "Yakınlaştır (⌘+)", "fit": "Sığdır", "inspector": "Denetçi", "channels": "Kanallar", "info": "Bilgi", "min": "Min", "max": "Maks", "gamma": "Gama", "auto": "Otomatik", "reset": "Sıfırla", "composite": "Kanalları birleştir (composite)", "scaleBar": "Ölçek çubuğu", "zSlice": "Z kesiti", "prev": "Önceki kesit (←)", "next": "Sonraki kesit (→)", "zInfo": "Adım 3.65 µm · 1024 × 1024 · 8 bit", "dimsZ": "1024 × 1024 · 5 kesit · 3 kn", "dims": "1024 × 1024 · 3 kn", "dims512": "512 × 512 · 3 kn", "blue": "Mavi", "green": "Yeşil", "red": "Kırmızı", "color": "rengi", "solo": "Solo", "soloTip": "Kanalı Solo Göster (⌥⌘1…9)", "clipping": "Kırpılmayı Göster (S)", "unreadable": "Bu seri okunamıyor", "truncTitle": "Veri bloğu eksik", "truncBody": "dosya tamamlanmamış olabilir.", "fileSub": "20261201_hatali deneyler.lif · TCS SP8 · 40x/1.30 Yağ", "app": "Odak", "noFile": "Açık dosya yok", "drop": "Bir .lif dosyasını buraya bırakın ya da ⌘O’ya basın", "dropSub": "Leica LAS X projeleri yerinde açılır — hiçbir şey kopyalanmaz ya da dönüştürülmez.", "openBtn": "Aç…", "tips": "Deneyin", "hideTips": "İpuçlarını gizle", "tip1": "Bir .lif’i bu pencereye ya da Dock simgesine sürükleyin", "tip2": "Herhangi bir komutu adıyla bulmak için ⌘K’ye basın", "tip3": "Bir ajana sorun: “en yeni .lif’i aç ve maks. projeksiyonları dışa aktar”", "recent": "Son açılanlar", "clear": "Menüyü Temizle", "ser": "seri", "today": "Bugün", "d2": "24 Kas 2026", "d3": "18 Kas 2026", "d4": "3 Kas 2026", "agent": "Ajanlar dosya açıp sizin için dışa aktarabilir — MCP 127.0.0.1:7421 adresinde açık.", "agentLink": "Ajan ayarları…", "dropZone": "Bırakma alanı"} };
+    const t = L[lang] ?? L.en;
+
+    const rgb = h => { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+    const hx = a => '#' + a.map(c => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, '0')).join('');
+    const lin = c => { c = c / 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+    const lum = h => { const v = rgb(h).map(lin); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+    const cr = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    const fit = (h, bg, target) => { if (!/^#[0-9a-f]{6}$/i.test(h)) return h; const goal = lum(bg) > 0.18 ? [0, 0, 0] : [255, 255, 255]; const a = rgb(h); let c = h; for (let k = 0.05; cr(c, bg) < target && k <= 1.001; k += 0.05) c = hx(a.map((v, i) => v + (goal[i] - v) * k)); return c; };
+    const pal = dark
+      ? { bgWindow:'#1e1e20', bgBar:'#2b2b2d', bgSide:'#242426', bgInset:'#1a1a1c', bgRaised:'#303032', line:'#121214', fg:'#ededf0', fgSec:'#a1a1a6', ctl:'#7c7c80', menu:'rgba(44,44,46,.97)', sep:'rgba(255,255,255,.12)', ok:'#30d158', warn:'#ffb340', err:'#ff6961' }
+      : { bgWindow:'#ececee', bgBar:'#f6f6f7', bgSide:'#f0f0f2', bgInset:'#e2e2e5', bgRaised:'#ffffff', line:'#d6d6da', fg:'#1d1d1f', fgSec:'#5f5f66', ctl:'#85858b', menu:'rgba(246,246,247,.98)', sep:'rgba(0,0,0,.12)', ok:'#157032', warn:'#a35200', err:'#c4291c' };
+    const accentFill = fit(accent, '#ffffff', 4.5);
+    const accentText = fit(accent, dark ? pal.bgRaised : pal.bgInset, 4.5);
+
+
+    const img = (a, x) => `radial-gradient(circle at ${x}% 50%,#4a7bff 0 5px,${a} 11px,#000 19px)`;
+    const recent = [
+      { name:'20261201_hatali deneyler.lif', meta:'29 ' + t.ser + ' · 192 MB', date:t.today, img: img('#1e9a3a', 45) },
+      { name:'20261124_lc3 flux.lif', meta:'18 ' + t.ser + ' · 141 MB', date:t.d2, img: img('#ff4040', 50) },
+      { name:'20261118_ki67 timecourse.lif', meta:'12 ' + t.ser + ' · 96 MB', date:t.d3, img: img('#1e9a3a', 55) },
+      { name:'20261103_nbr1 ko.lif', meta:'8 ' + t.ser + ' · 64 MB', date:t.d4, img: img('#ff4040', 42) }
+    ].map((r, i) => Object.assign(r, { bg: i === 0 ? 'rgba(127,127,127,.14)' : 'transparent' }));
+    const tips = [ { key:'⇣', text:t.tip1 }, { key:'⌘K', text:t.tip2 }, { key:'MCP', text:t.tip3 } ];
+    const vals = { recent, tips };
+
+    return Object.assign({ accent, accentFill, accentText, t, lang }, pal, vals);
+  }
+}
+</script>
+</body>
+</html>

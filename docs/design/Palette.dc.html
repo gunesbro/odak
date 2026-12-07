@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Odak command palette</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#9fc4ff}a:hover{color:#cfe2ff}
+.row{display:flex;align-items:center}
+.kbd{font:10px ui-monospace,"SF Mono",Menlo,monospace;padding:2px 5px;border-radius:4px;border:1px solid rgba(127,127,127,.35);min-width:12px;text-align:center}
+</style>
+</helmet>
+<div style="width:560px;height:420px;box-sizing:border-box;background:{{bgWindow}};color:{{fg}};font:13px/1.35 -apple-system,system-ui,sans-serif;border-radius:12px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 24px 70px rgba(0,0,0,.5);border:1px solid {{line}}">
+  <div class="row" style="height:48px;padding:0 16px;gap:10px;border-bottom:1px solid {{line}}">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true" style="color:{{fgSec}}"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
+    <label for="cmd" style="position:absolute;left:-9999px">Command</label>
+    <input id="cmd" value="max" style="all:unset;flex:1;font-size:15px;color:{{fg}}">
+    <span class="kbd">esc</span>
+  </div>
+  <div style="padding:6px;display:flex;flex-direction:column;gap:1px">
+    <sc-for list="{{items}}" as="it" hint-placeholder-count="6">
+      <button style="all:unset;cursor:pointer;display:flex;align-items:center;gap:12px;height:44px;padding:0 10px;border-radius:7px;background:{{it.bg}};color:{{it.fg}}">
+        <span aria-hidden="true" style="width:26px;height:26px;border-radius:6px;background:{{it.iconBg}};display:flex;align-items:center;justify-content:center;font:600 11px -apple-system,system-ui,sans-serif">{{it.glyph}}</span>
+        <span style="display:flex;flex-direction:column;gap:2px;min-width:0;flex:1">
+          <span style="font-weight:500"><b style="font-weight:700">{{it.hit}}</b>{{it.rest}}</span>
+          <span style="font-size:11px;color:{{it.fgSec}}">{{it.desc}}</span>
+        </span>
+        <span style="font:11px ui-monospace,'SF Mono',Menlo,monospace;color:{{it.fgSec}}">{{it.key}}</span>
+      </button>
+    </sc-for>
+  </div>
+  <div class="row" style="margin-top:auto;height:34px;padding:0 14px;gap:14px;border-top:1px solid {{line}};font-size:11px;color:{{fgSec}}">
+    <span class="row" style="gap:5px"><span class="kbd">↑</span><span class="kbd">↓</span> navigate</span>
+    <span class="row" style="gap:5px"><span class="kbd">⏎</span> run</span>
+    <span class="row" style="gap:5px"><span class="kbd">⇥</span> fill argument</span>
+    <span style="margin-left:auto">Same commands available to AI agents via MCP</span>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"accent":{"editor":"color","default":"#0a84ff"},"$preview":{"width":560,"height":420}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const accent = this.props.accent ?? '#0a84ff';
+    const dark = (this.props.theme ?? 'dark') !== 'light';
+    const pal = dark
+      ? { bgWindow:'#242426', bgInset:'#1c1c1e', line:'#121214', fg:'#ededf0', fgSec:'#a1a1a6', ctl:'#7c7c80', ok:'#30d158', warn:'#ffb340', err:'#ff6961' }
+      : { bgWindow:'#f6f6f7', bgInset:'#e4e4e7', line:'#d4d4d8', fg:'#1d1d1f', fgSec:'#5f5f66', ctl:'#85858b', ok:'#157032', warn:'#a35200', err:'#c4291c' };
+    const rgb = h => { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+    const hx = a => '#' + a.map(c => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, '0')).join('');
+    const lin = c => { c = c / 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+    const lum = h => { const v = rgb(h).map(lin); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+    const cr = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    const fit = (h, bg, target) => { if (!/^#[0-9a-f]{6}$/i.test(h)) return h; const goal = lum(bg) > 0.18 ? [0, 0, 0] : [255, 255, 255]; const a = rgb(h); let c = h; for (let k = 0.05; cr(c, bg) < target && k <= 1.001; k += 0.05) c = hx(a.map((v, i) => v + (goal[i] - v) * k)); return c; };
+    const accentFill = fit(accent, '#ffffff', 4.5);
+    const accentText = fit(accent, dark ? '#2c2c2e' : pal.bgInset, 4.5);
+    const raw = [
+      { hit:'Max', rest:' projection', desc:'Project all 5 slices (set_projection max)', key:'M', glyph:'Z↑', sel:true },
+      { hit:'Max', rest:'imum of channel 2 only', desc:'Solo GFP, then project', key:'⌥⌘2 M', glyph:'2' },
+      { hit:'Max', rest:' → export PNG 2×', desc:'Projection, publication-safe palette, scale bar', key:'', glyph:'↓' },
+      { hit:'', rest:'Auto contrast all channels', desc:'0.1–99.9 percentile stretch (auto_contrast)', key:'⇧⌘A', glyph:'◐' },
+      { hit:'', rest:'Show clipping', desc:'Highlight pixels below min (blue) and at max (red)', key:'S', glyph:'!' },
+      { hit:'', rest:'Open series “rfp gfp lc3 3”', desc:'Z 5 · 3 channels', key:'', glyph:'▦' }
+    ];
+    const items = raw.map(r => ({ ...r, bg: r.sel ? accentFill : 'transparent', fg: r.sel ? '#fff' : pal.fg, fgSec: r.sel ? '#fff' : pal.fgSec, iconBg: r.sel ? 'rgba(255,255,255,.22)' : pal.bgInset }));
+    return Object.assign({ accent, accentFill, accentText, items }, pal);
+  }
+}
+</script>
+</body>
+</html>

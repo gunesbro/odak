@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Odak export — destination menu</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:{{accentText}}}a:hover{color:{{fg}}}
+.row{display:flex;align-items:center}
+.tb{height:28px;min-width:28px;padding:0 9px;border-radius:6px;border:1px solid transparent;background:transparent;color:inherit;font:500 12px/1 -apple-system,system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}
+.tb:hover{background:rgba(127,127,127,.18)}
+.tb:focus-visible,.btn:focus-visible,.pop:focus-visible,.mi:focus-visible{outline:2px solid {{accentText}};outline-offset:1px}
+.tb:disabled{cursor:default;color:{{fgSec}}}
+.seg{display:inline-flex;padding:2px;border-radius:7px;gap:2px}
+.seg button{height:24px;padding:0 10px;border:0;border-radius:5px;background:transparent;color:inherit;font:500 12px/1 -apple-system,system-ui,sans-serif;cursor:pointer}
+input[type=checkbox],input[type=radio]{accent-color:{{accent}};width:14px;height:14px;margin:0}
+.kbd{font:10px ui-monospace,"SF Mono",Menlo,monospace;padding:1px 5px;border-radius:4px;border:1px solid rgba(127,127,127,.45)}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,monospace}
+.btn{height:28px;padding:0 14px;border-radius:6px;border:1px solid transparent;font:500 13px/1 -apple-system,system-ui,sans-serif;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+.field{height:24px;box-sizing:border-box;border-radius:5px;padding:0 8px;font:12px -apple-system,system-ui,sans-serif;border:1px solid {{ctl}};background:{{bgInset}};color:{{fg}}}
+.lbl{font-size:12px;width:92px;flex:0 0 92px;text-align:right;color:{{fgSec}}}
+.pop{height:24px;box-sizing:border-box;border-radius:6px;padding:0 6px 0 8px;display:inline-flex;align-items:center;gap:6px;font:12px/1 -apple-system,system-ui,sans-serif;cursor:pointer;border:1px solid {{ctl}};background:{{bgRaised}};color:{{fg}};white-space:nowrap}
+.menu{border-radius:8px;padding:5px;display:flex;flex-direction:column;gap:1px;background:{{menu}};box-shadow:0 0 0 .5px {{ctl}},0 12px 32px rgba(0,0,0,.35);backdrop-filter:blur(20px)}
+.mi{all:unset;box-sizing:border-box;height:24px;padding:0 10px 0 6px;border-radius:4px;display:flex;align-items:center;gap:7px;font:13px -apple-system,system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+.mi:hover{background:{{accentFill}} !important;color:#fff !important}
+.msep{height:1px;margin:4px 8px;background:{{sep}}}
+.mhd{font:600 11px -apple-system,system-ui,sans-serif;color:{{fgSec}};padding:4px 10px 2px 29px}
+.sk{background:linear-gradient(90deg,rgba(127,127,127,.14),rgba(127,127,127,.30),rgba(127,127,127,.14));background-size:200% 100%;animation:sk 1.4s linear infinite;border-radius:4px}
+@keyframes sk{from{background-position:200% 0}to{background-position:0 0}}
+.spin{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.sk,.spin{animation:none}}
+.sr{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+
+</style>
+</helmet>
+<div style="width:620px;height:900px;position:relative">
+  <dc-import name="Export" menu-open="{{ true }}" theme="{{theme}}" accent="{{accent}}" lang="{{lang}}" hint-size="620px,720px"></dc-import>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"accent":{"editor":"color","default":"#0a84ff","options":["#0a84ff","#5e5ce6","#30d158","#ff9f0a"]},"$preview":{"width":620,"height":900}}'>
+class Component extends DCLogic {
+
+  renderVals() {
+    const accent = this.props.accent ?? '#0a84ff';
+    const dark = (this.props.theme ?? 'dark') !== 'light';
+    const lang = this.props.lang ?? 'en';
+    const L = { en: {"x": "x"},
+      tr: {"x": "x"} };
+    const t = L[lang] ?? L.en;
+
+    const rgb = h => { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+    const hx = a => '#' + a.map(c => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, '0')).join('');
+    const lin = c => { c = c / 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+    const lum = h => { const v = rgb(h).map(lin); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+    const cr = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    const fit = (h, bg, target) => { if (!/^#[0-9a-f]{6}$/i.test(h)) return h; const goal = lum(bg) > 0.18 ? [0, 0, 0] : [255, 255, 255]; const a = rgb(h); let c = h; for (let k = 0.05; cr(c, bg) < target && k <= 1.001; k += 0.05) c = hx(a.map((v, i) => v + (goal[i] - v) * k)); return c; };
+    const pal = dark
+      ? { bgWindow:'#28282a', bgBar:'#2b2b2d', bgSide:'#28282a', bgInset:'#1c1c1e', bgRaised:'#3a3a3c', line:'#151517', fg:'#ededf0', fgSec:'#ababb0', ctl:'#7c7c80', menu:'rgba(44,44,46,.97)', sep:'rgba(255,255,255,.12)', ok:'#30d158', warn:'#ffb340', err:'#ff6961' }
+      : { bgWindow:'#f3f3f5', bgBar:'#f6f6f7', bgSide:'#f3f3f5', bgInset:'#e4e4e7', bgRaised:'#ffffff', line:'#d4d4d8', fg:'#1d1d1f', fgSec:'#5f5f66', ctl:'#85858b', menu:'rgba(246,246,247,.98)', sep:'rgba(0,0,0,.12)', ok:'#157032', warn:'#a35200', err:'#c4291c' };
+    const accentFill = fit(accent, '#ffffff', 4.5);
+    const accentText = fit(accent, dark ? pal.bgRaised : pal.bgInset, 4.5);
+
+    const vals = { theme: this.props.theme ?? 'dark' };
+    return Object.assign({ accent, accentFill, accentText, t, lang }, pal, vals);
+  }
+}
+</script>
+</body>
+</html>
