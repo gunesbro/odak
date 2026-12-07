@@ -276,7 +276,14 @@ struct AgentsSettings: View {
     /// The last commit was out of range and was reverted.
     @State private var portRejected = false
     @ObservedObject var controller: MCPController = .shared
+    /// The `odak-mcp` path in the Claude Desktop snippet. Settable for the README screenshot, which runs in the
+    /// test runner and would otherwise show the runner's own folder.
+    let bridgePath: String
     @Environment(\.l10n) private var l10n
+
+    init(bridgePath: String = AppSettings.bridgePath) {
+        self.bridgePath = bridgePath
+    }
 
     var body: some View {
         Form {
@@ -326,7 +333,7 @@ struct AgentsSettings: View {
             Divider().padding(.vertical, 6)
             VStack(alignment: .leading, spacing: 8) {
                 Text(l10n["CONNECT A CLIENT"]).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                ForEach(AppSettings.snippets(port: AppSettings.mcpPort(port))) { snippet in
+                ForEach(AppSettings.snippets(port: AppSettings.mcpPort(port), bridgePath: bridgePath)) { snippet in
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text(verbatim: snippet.client).font(.system(size: 12, weight: .semibold))

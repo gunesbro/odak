@@ -19,6 +19,10 @@ enum SyntheticLIFFile {
         var zLength = 1.0e-5
         /// When true the series' memory block is left out, so LIFKit marks it unreadable.
         var missingBlock = false
+        /// Metres, first to last pixel in X and in Y.
+        var lengthXY = 1.0e-5
+        /// The memory block as laid out by `write` (x, y, channel, z); nil fills it with `value(c:z:x:y:bits:)`.
+        var pixels: Data? = nil
     }
 
     /// Sample value at (c, z, x, y), masked to the series' bit depth.
@@ -39,13 +43,18 @@ enum SyntheticLIFFile {
                 let lut = c < s.luts.count ? s.luts[c] : ""
                 return "<ChannelDescription ChannelTag=\"0\" Resolution=\"\(s.bits)\" LUTName=\"\(lut)\" BytesInc=\"\(c * planeBytes)\"/>"
             }.joined()
-            var dims = "<DimensionDescription DimID=\"1\" NumberOfElements=\"\(s.width)\" Length=\"1.0e-005\" BytesInc=\"\(bps)\"/>"
-            dims += "<DimensionDescription DimID=\"2\" NumberOfElements=\"\(s.height)\" Length=\"1.0e-005\" BytesInc=\"\(s.width * bps)\"/>"
+            var dims = "<DimensionDescription DimID=\"1\" NumberOfElements=\"\(s.width)\" Length=\"\(s.lengthXY)\" BytesInc=\"\(bps)\"/>"
+            dims += "<DimensionDescription DimID=\"2\" NumberOfElements=\"\(s.height)\" Length=\"\(s.lengthXY)\" BytesInc=\"\(s.width * bps)\"/>"
             if s.depth > 1 {
                 dims += "<DimensionDescription DimID=\"3\" NumberOfElements=\"\(s.depth)\" Length=\"\(s.zLength)\" BytesInc=\"\(planeBytes * s.channels)\"/>"
             }
             elements += "<Element Name=\"\(s.name)\"><Data><Image><ImageDescription><Channels>\(channels)</Channels><Dimensions>\(dims)</Dimensions></ImageDescription></Image></Data><Memory Size=\"\(size)\" MemoryBlockID=\"\(memory)\"/></Element>"
             guard !s.missingBlock else { continue }
+            if let pixels = s.pixels {
+                precondition(pixels.count == size, "\(s.name): \(pixels.count) bytes of pixels, expected \(size)")
+                blocks.append((memory, pixels))
+                continue
+            }
 
             var block = Data(count: size)
             block.withUnsafeMutableBytes { raw in
