@@ -1,1 +1,1 @@
-public enum LIFKit { public static let version = "1.0.0" }
+public enum LIFKit { public static let version = "1.0.1" }

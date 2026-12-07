@@ -159,21 +159,16 @@ public struct MainWindow: View {
                     .accessibilityLabel(AppCommands.title(CommandID.forward, l10n))
                     .disabled(!model.canGoForward)
             }
-            .background(ToolbarMarker(role: .navigationEnd))
         }
-        // The centred item fills the gap between back/forward and the trailing controls (measured on screen), so the
-        // title is centred in the free space (Main board, `flex:1; align-items:center`); a title of its own width
-        // would be centred on the column and pushed aside by the trailing controls.
+        // The title: the toolbar's centred item, flexible and truncated in the middle.
         ToolbarItem(placement: .principal) {
-            ToolbarTitleSlot {
-                if let doc = model.document {
-                    DocumentTitle(model: model, document: doc)
-                } else {
-                    ToolbarTitle(title: "Odak", subtitle: l10n["No file open"])
-                }
+            if let doc = model.document {
+                DocumentTitle(model: model, document: doc)
+            } else {
+                ToolbarTitle(title: "Odak", subtitle: l10n["No file open"])
             }
         }
-        // Separate items, laid out flush with the window's right edge. The first marks where the title's gap ends.
+        // Separate items, laid out flush with the window's right edge.
         ToolbarItemGroup(placement: .primaryAction) {
             Group {
                 if let doc = model.document {
@@ -182,7 +177,6 @@ public struct MainWindow: View {
                     ProjectionPickerDisabled()
                 }
             }
-            .background(ToolbarMarker(role: .trailingStart))
             Group {
                 if let doc = model.document {
                     ClippingToggle(document: doc)
@@ -207,137 +201,6 @@ public struct MainWindow: View {
                                 AppCommands.command(CommandID.export)?.shortcut?.display ?? "⇧⌘E")
                   : AppCommands.help(CommandID.export, l10n))
             .disabled(model.document == nil)
-        }
-    }
-}
-
-/// Marks a toolbar item's edge for `ToolbarTitleSlot`: the end of back/forward, the start of the trailing controls.
-struct ToolbarMarker: NSViewRepresentable {
-    enum Role { case navigationEnd, trailingStart }
-    /// Posted (object: the window) when a marker joins a window or changes size.
-    static let moved = Notification.Name("odak.toolbarMarkerMoved")
-    let role: Role
-
-    func makeNSView(context: Context) -> MarkerView {
-        let view = MarkerView()
-        view.role = role
-        return view
-    }
-
-    func updateNSView(_ nsView: MarkerView, context: Context) {
-        nsView.role = role
-    }
-
-    final class MarkerView: NSView {
-        var role: Role = .navigationEnd
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            NotificationCenter.default.post(name: ToolbarMarker.moved, object: window)
-        }
-
-        override func resizeSubviews(withOldSize oldSize: NSSize) {
-            super.resizeSubviews(withOldSize: oldSize)
-            NotificationCenter.default.post(name: ToolbarMarker.moved, object: window)
-        }
-    }
-}
-
-/// The toolbar title, as wide as the gap between back/forward and the trailing controls in its window (minus a
-/// margin), measured from the two `ToolbarMarker`s in window coordinates whenever the window resizes or a toolbar
-/// item moves. Holds its own width, so a resize re-evaluates only this view. Without both markers on screen (a
-/// control in the overflow menu, the first pass) the title takes its own width.
-struct ToolbarTitleSlot<Content: View>: View {
-    /// Space kept free on each side of the title inside the gap: the toolbar's item spacing plus a little, so the
-    /// title never pushes a control into the overflow menu (13 points per side was measured as the minimum).
-    static var margin: CGFloat { 16 }
-
-    let content: () -> Content
-    @State private var width: CGFloat?
-
-    init(@ViewBuilder content: @escaping () -> Content) {
-        self.content = content
-    }
-
-    var body: some View {
-        content()
-            .frame(width: width)
-            .background(GapReader { gap in
-                let target = gap.map { max(120, ($0 - 2 * Self.margin).rounded(.down)) }
-                if target != width { width = target }
-            })
-    }
-}
-
-/// Measures the gap between the `ToolbarMarker`s of its window.
-private struct GapReader: NSViewRepresentable {
-    let onGap: (CGFloat?) -> Void
-
-    func makeNSView(context: Context) -> ReaderView {
-        let view = ReaderView()
-        view.onGap = onGap
-        return view
-    }
-
-    func updateNSView(_ nsView: ReaderView, context: Context) {
-        nsView.onGap = onGap
-        nsView.scheduleMeasure()
-    }
-
-    final class ReaderView: NSView {
-        var onGap: (CGFloat?) -> Void = { _ in }
-        private var scheduled = false
-        private weak var observedWindow: NSWindow?
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            let center = NotificationCenter.default
-            center.removeObserver(self)
-            observedWindow = window
-            guard let window else { return }
-            for name in [NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification,
-                         ToolbarMarker.moved] {
-                center.addObserver(self, selector: #selector(changed(_:)), name: name, object: window)
-            }
-            scheduleMeasure()
-        }
-
-        @objc private func changed(_ notification: Notification) {
-            scheduleMeasure()
-        }
-
-        /// Measures on the next turn of the run loop, after the toolbar has laid its items out.
-        func scheduleMeasure() {
-            guard !scheduled else { return }
-            scheduled = true
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.scheduled = false
-                self.onGap(self.measure())
-            }
-        }
-
-        private func measure() -> CGFloat? {
-            guard let root = window?.contentView?.superview ?? window?.contentView else { return nil }
-            var leading: CGFloat?
-            var trailing: CGFloat?
-            func visit(_ view: NSView) {
-                if let marker = view as? ToolbarMarker.MarkerView, !marker.isHiddenOrHasHiddenAncestor {
-                    let frame = marker.convert(marker.bounds, to: nil)
-                    switch marker.role {
-                    case .navigationEnd: leading = max(leading ?? frame.maxX, frame.maxX)
-                    case .trailingStart: trailing = min(trailing ?? frame.minX, frame.minX)
-                    }
-                }
-                for sub in view.subviews { visit(sub) }
-            }
-            visit(root)
-            guard let leading, let trailing, trailing > leading else { return nil }
-            return trailing - leading
         }
     }
 }

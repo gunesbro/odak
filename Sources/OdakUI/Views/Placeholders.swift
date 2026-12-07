@@ -23,7 +23,7 @@ public struct ToolbarTitle: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        // The window gives it the toolbar's free space (`MainWindow.titleWidth`); centred in it.
+        // Flexible: as wide as the toolbar lets the centred item be; the text is centred in it.
         .frame(minWidth: 120, maxWidth: .infinity)
         .accessibilityElement(children: .combine)
     }
