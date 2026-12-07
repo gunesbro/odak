@@ -191,28 +191,9 @@ public final class BatchExportModel: ObservableObject {
     }
 
     nonisolated static func scan(_ urls: [URL], skipping known: Set<URL>) -> (sources: [BatchSourceFile], unreadable: [String]) {
-        let fm = FileManager.default
-        var lifs: [URL] = []
-        for url in urls {
-            var isDirectory: ObjCBool = false
-            guard fm.fileExists(atPath: url.path, isDirectory: &isDirectory) else { continue }
-            if isDirectory.boolValue {
-                let found = fm.enumerator(at: url, includingPropertiesForKeys: nil,
-                                          options: [.skipsHiddenFiles, .skipsPackageDescendants])
-                while let next = found?.nextObject() as? URL, lifs.count < 500 {
-                    if OpenCoordinator.isLIF(next) { lifs.append(next) }
-                }
-            } else if OpenCoordinator.isLIF(url) {
-                lifs.append(url)
-            }
-        }
         var sources: [BatchSourceFile] = []
         var unreadable: [String] = []
-        var seen = known
-        let sorted = lifs.map(\.standardizedFileURL)
-            .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
-        for url in sorted {
-            guard seen.insert(url).inserted else { continue }
+        for url in LIFFileScan.find(urls).files where !known.contains(url) {
             if let file = try? LIFFile(url: url), !file.series.isEmpty {
                 sources.append(BatchSourceFile(url: url, rows: rows(file)))
             } else {

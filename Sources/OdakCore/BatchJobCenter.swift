@@ -223,3 +223,42 @@ extension ViewerState {
         return startBatch(spec)
     }
 }
+
+/// Finds .lif files for a batch: the given files, and the .lif files inside given folders (hidden files and packages
+/// skipped). File system only; call it off the main actor.
+public enum LIFFileScan {
+    public struct Result: Sendable {
+        /// Standardised, sorted by path, without duplicates.
+        public var files: [URL] = []
+        /// Paths where nothing exists.
+        public var missing: [URL] = []
+        /// Files that are not .lif files.
+        public var notLIF: [URL] = []
+    }
+
+    public static func find(_ urls: [URL], limit: Int = 500) -> Result {
+        let fm = FileManager.default
+        var result = Result()
+        var found = Set<URL>()
+        for url in urls {
+            var isDirectory: ObjCBool = false
+            guard fm.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
+                result.missing.append(url)
+                continue
+            }
+            if isDirectory.boolValue {
+                let walk = fm.enumerator(at: url, includingPropertiesForKeys: nil,
+                                         options: [.skipsHiddenFiles, .skipsPackageDescendants])
+                while let next = walk?.nextObject() as? URL, found.count < limit {
+                    if next.pathExtension.lowercased() == "lif" { found.insert(next.standardizedFileURL) }
+                }
+            } else if url.pathExtension.lowercased() == "lif" {
+                found.insert(url.standardizedFileURL)
+            } else {
+                result.notLIF.append(url)
+            }
+        }
+        result.files = found.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+        return result
+    }
+}

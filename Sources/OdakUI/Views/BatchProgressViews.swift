@@ -268,15 +268,19 @@ private struct BatchItemRow: View {
         return Self.statusText(item, l10n: l10n)
     }
 
-    @ViewBuilder
     private var icon: some View {
-        switch item.status {
-        case .queued: Image(systemName: "circle.dotted").foregroundStyle(.secondary)
-        case .running: ProgressView().controlSize(.mini)
-        case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-        case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-        case .skipped: Image(systemName: "arrow.uturn.right.circle").foregroundStyle(.secondary)
-        case .cancelled: Image(systemName: "xmark.circle").foregroundStyle(.secondary)
+        let style = Self.symbol(item.status)
+        return Image(systemName: style.name).foregroundStyle(style.color)
+    }
+
+    static func symbol(_ status: BatchItem.Status) -> (name: String, color: Color) {
+        switch status {
+        case .queued: return ("circle.dotted", .secondary)
+        case .running: return ("arrow.down.circle", .accentColor)
+        case .done: return ("checkmark.circle.fill", .green)
+        case .failed: return ("exclamationmark.triangle.fill", .orange)
+        case .skipped: return ("arrow.uturn.right.circle", .secondary)
+        case .cancelled: return ("xmark.circle", .secondary)
         }
     }
 

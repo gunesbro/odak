@@ -306,28 +306,14 @@ extension ViewerMCPHost {
     /// .lif files at `urls` (folders are searched, hidden files skipped), with their readable series. Parses
     /// headers only (memory-mapped). Off the main actor.
     static func scanLIFs(_ urls: [URL]) throws -> [ScannedFile] {
-        let fm = FileManager.default
-        var lifs: [URL] = []
-        for url in urls {
-            var isDirectory: ObjCBool = false
-            guard fm.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
-                throw ToolFailure("No file or folder exists at \(url.path). Check the path.")
-            }
-            if isDirectory.boolValue {
-                let found = fm.enumerator(at: url, includingPropertiesForKeys: nil,
-                                          options: [.skipsHiddenFiles, .skipsPackageDescendants])
-                while let next = found?.nextObject() as? URL {
-                    if next.pathExtension.lowercased() == "lif" { lifs.append(next.standardizedFileURL) }
-                }
-            } else {
-                guard url.pathExtension.lowercased() == "lif" else {
-                    throw ToolFailure("The file \(url.lastPathComponent) is not a .lif file. Odak exports Leica .lif "
-                        + "files only.")
-                }
-                lifs.append(url)
-            }
+        let found = LIFFileScan.find(urls)
+        if let url = found.missing.first {
+            throw ToolFailure("No file or folder exists at \(url.path). Check the path.")
         }
-        return try lifs.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }.map { url in
+        if let url = found.notLIF.first {
+            throw ToolFailure("The file \(url.lastPathComponent) is not a .lif file. Odak exports Leica .lif files only.")
+        }
+        return try found.files.map { url in
             let file: LIFFile
             do {
                 file = try LIFFile(url: url)
