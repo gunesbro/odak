@@ -401,7 +401,7 @@ public actor BatchExportJob {
         if let i = items.firstIndex(where: { $0.id == item.id }) {
             if updated.seriesName.isEmpty { updated.seriesName = items[i].seriesName }
             if updated.channelMismatch == nil { updated.channelMismatch = items[i].channelMismatch }
-            if case .done = updated.status {} else { updated.partialFiles = items[i].partialFiles }
+            if case .done = updated.status { updated.partialFiles = [] } else { updated.partialFiles = items[i].partialFiles }
             items[i] = updated
         }
         continuation.yield(updated)
