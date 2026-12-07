@@ -18,8 +18,9 @@ public enum AppAppearance: String, CaseIterable, Sendable {
 /// `UserDefaults` keys of the Settings window and how the app applies them.
 public enum AppSettings {
     public static let appearanceKey = "appearance"
-    /// Read by Task 14 (zero-friction open): apply auto contrast once to series without saved settings.
+    /// Zero-friction open: apply auto contrast once to series without saved settings (also batch export).
     public static let autoContrastOnOpenKey = "autoContrastOnOpen"
+    public static let defaultAutoContrastOnOpen = true
     public static let sidecarEnabledKey = "sidecarEnabled"
     public static let gpuBudgetKey = "gpuBudgetMB"
     public static let mcpEnabledKey = MCPController.enabledKey
@@ -29,7 +30,12 @@ public enum AppSettings {
     public static let defaultGPUBudgetMB = RenderService.defaultTextureBudgetBytes / (1024 * 1024)
     public static let defaultMCPPort = MCPController.defaultPort
 
-    /// Applies the stored settings to the running app: appearance, sidecar switch and GPU budget. Called at
+    /// Registers the defaults, so readers outside the Settings window agree with it. Call at launch.
+    public static func registerDefaults(_ defaults: UserDefaults = .standard) {
+        defaults.register(defaults: [autoContrastOnOpenKey: defaultAutoContrastOnOpen])
+    }
+
+    /// Applies the stored settings to the running app: appearance, auto contrast on open, sidecar switch and GPU budget. Called at
     /// launch and whenever Settings changes one of them.
     @MainActor
     public static func apply(defaults: UserDefaults = .standard, viewer: ViewerState? = nil,
@@ -39,6 +45,7 @@ public enum AppSettings {
             let appearance = AppAppearance(rawValue: defaults.string(forKey: appearanceKey) ?? "") ?? .system
             NSApplication.shared.appearance = appearance.nsAppearance
         }
+        viewer.autoContrastOnOpen = defaults.object(forKey: autoContrastOnOpenKey) as? Bool ?? defaultAutoContrastOnOpen
         viewer.sidecarEnabled = defaults.object(forKey: sidecarEnabledKey) as? Bool ?? true
         let megabytes = budgetMB(defaults)
         let service = viewer.renderService

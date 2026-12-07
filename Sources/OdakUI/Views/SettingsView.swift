@@ -28,7 +28,7 @@ public struct SettingsView: View {
 struct GeneralSettings: View {
     @AppStorage(AppLanguage.storageKey) private var language: AppLanguage = .system
     @AppStorage(AppSettings.appearanceKey) private var appearance: AppAppearance = .system
-    @AppStorage(AppSettings.autoContrastOnOpenKey) private var autoContrastOnOpen = false
+    @AppStorage(AppSettings.autoContrastOnOpenKey) private var autoContrastOnOpen = AppSettings.defaultAutoContrastOnOpen
     @AppStorage(AppSettings.sidecarEnabledKey) private var sidecarEnabled = true
     @AppStorage(AppSettings.gpuBudgetKey) private var gpuBudgetMB = AppSettings.defaultGPUBudgetMB
     @Environment(\.l10n) private var l10n
@@ -77,6 +77,7 @@ struct GeneralSettings: View {
         .toggleStyle(.checkbox)
         .padding(EdgeInsets(top: 20, leading: 28, bottom: 24, trailing: 28))
         .onChange(of: appearance) { _, new in NSApplication.shared.appearance = new.nsAppearance }
+        .onChange(of: autoContrastOnOpen) { _, new in ViewerState.shared.autoContrastOnOpen = new }
         .onChange(of: sidecarEnabled) { _, new in ViewerState.shared.sidecarEnabled = new }
         .onChange(of: gpuBudgetMB) { _, new in
             let service = ViewerState.shared.renderService

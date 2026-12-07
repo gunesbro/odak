@@ -235,6 +235,9 @@ public actor BatchExportJob {
     /// Files the windows already have open: used as they are, and their caches are left alone.
     let openFiles: [URL: SendableLIFFile]
     let readSidecars: Bool
+    /// Settings ▸ "Apply auto contrast to new files": series without saved settings are exported with a one-time
+    /// 0.1–99.9 % auto contrast instead of the file's defaults. Never saved.
+    let autoContrastUnsaved: Bool
 
     private var files: [URL: SendableLIFFile] = [:]
     private var sidecars: [URL: [Int: [ChannelSettings]]] = [:]
@@ -267,7 +270,8 @@ public actor BatchExportJob {
          settingsSource: SettingsSource, destination: BatchDestination, template: NamingTemplate,
          conflict: ConflictPolicy, maxConcurrent: Int = 2, zMode: BatchZMode = .maxProjection,
          renderService: RenderService, date: Date = Date(), sessionSettings: [URL: [Int: [ChannelSettings]]] = [:],
-         openFiles: [URL: SendableLIFFile] = [:], readSidecars: Bool = true) {
+         openFiles: [URL: SendableLIFFile] = [:], readSidecars: Bool = true,
+         autoContrastUnsaved: Bool = false) {
         self.id = id
         self.items = items.map { item in
             var fresh = BatchItem(id: item.id, file: item.file, series: item.series, seriesName: item.seriesName,
@@ -289,6 +293,7 @@ public actor BatchExportJob {
         self.sessionSettings = sessionSettings
         self.openFiles = openFiles
         self.readSidecars = readSidecars
+        self.autoContrastUnsaved = autoContrastUnsaved
         let stream = AsyncStream.makeStream(of: BatchItem.self, bufferingPolicy: .unbounded)
         updates = stream.stream
         continuation = stream.continuation
@@ -456,7 +461,18 @@ public actor BatchExportJob {
             }
         case .perSeries:
             let saved = await savedSettings(item.file, series: item.series, lif: lif)
-            settings = OpenDocument.conform(saved ?? OpenDocument.defaultSettings(for: info), to: info)
+            var chosen = saved
+            if chosen == nil, autoContrastUnsaved {
+                // As the open path: the projection's histogram in max-projection mode, else the plane exported.
+                let projected = zMode == .maxProjection && info.depth > 1
+                let z = min(max(item.slice ?? info.depth / 2, 0), max(info.depth - 1, 0))
+                let defaults = OpenDocument.defaultSettings(for: info)
+                chosen = try? await Task.detached(priority: .utility) {
+                    try OpenDocument.autoContrasted(defaults, file: ref.file, series: item.series,
+                                                    projected: projected, z: z)
+                }.value   // on failure the file's defaults stay
+            }
+            settings = OpenDocument.conform(chosen ?? OpenDocument.defaultSettings(for: info), to: info)
         }
         guard settings.contains(where: \.visible) else { throw BatchItemError.noVisibleChannels }
 

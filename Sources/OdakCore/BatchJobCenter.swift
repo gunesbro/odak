@@ -202,7 +202,8 @@ extension ViewerState {
         let job = BatchExportJob(items: spec.items, options: spec.options, settingsSource: spec.settingsSource,
                                  destination: spec.destination, template: spec.template, conflict: spec.conflict,
                                  maxConcurrent: maxConcurrent, zMode: spec.zMode, renderService: renderService,
-                                 sessionSettings: spec.sessionSettings, openFiles: open, readSidecars: sidecarEnabled)
+                                 sessionSettings: spec.sessionSettings, openFiles: open, readSidecars: sidecarEnabled,
+                                 autoContrastUnsaved: autoContrastOnOpen)
         let record = BatchJobRecord(job: job, spec: spec)
         jobs.add(record)
         Task { await job.start() }

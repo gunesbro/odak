@@ -34,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Applies the stored appearance, sidecar switch and GPU budget before the first window opens, then
     /// starts the MCP server (Settings ▸ Agents) once the first window is on screen.
     func applicationDidFinishLaunching(_ notification: Notification) {
+        AppSettings.registerDefaults()
         AppSettings.apply()
         // Documents an agent opens and closes again before a window claims them never get a window.
         AppUIBridge.shared.observe(ViewerState.shared)

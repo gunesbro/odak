@@ -190,4 +190,25 @@ final class UndoMenuRoutingTests: XCTestCase {
         XCTAssertNil(TextUndoMonitor.state(for: nil))
         window.close()
     }
+
+    @MainActor
+    func testAutoContrastSettingDefaultsOnAndDrivesTheViewer() {
+        let suite = "odak-ac-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let viewer = ViewerState(renderService: RenderService(), autoContrastOnOpen: false)
+
+        AppSettings.registerDefaults(defaults)
+        XCTAssertTrue(defaults.bool(forKey: AppSettings.autoContrastOnOpenKey), "registered default: on")
+        AppSettings.apply(defaults: defaults, viewer: viewer, appearance: false)
+        XCTAssertTrue(viewer.autoContrastOnOpen)
+
+        defaults.set(false, forKey: AppSettings.autoContrastOnOpenKey)
+        AppSettings.apply(defaults: defaults, viewer: viewer, appearance: false)
+        XCTAssertFalse(viewer.autoContrastOnOpen)
+
+        defaults.removeObject(forKey: AppSettings.autoContrastOnOpenKey)
+        AppSettings.apply(defaults: UserDefaults(suiteName: suite + "x")!, viewer: viewer, appearance: false)
+        XCTAssertTrue(viewer.autoContrastOnOpen, "nothing stored reads as on")
+    }
 }

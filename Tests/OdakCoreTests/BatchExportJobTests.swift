@@ -55,10 +55,11 @@ final class BatchExportJobTests: XCTestCase {
 
     private func makeJob(_ items: [BatchItem], source: SettingsSource = .perSeries, zMode: BatchZMode = .maxProjection,
                      options: ExportOptions = ExportOptions(), conflict: ConflictPolicy = .addNumber,
-                     template: NamingTemplate = NamingTemplate(), maxConcurrent: Int = 2) -> BatchExportJob {
+                     template: NamingTemplate = NamingTemplate(), maxConcurrent: Int = 2,
+                     autoContrast: Bool = false) -> BatchExportJob {
         BatchExportJob(items: items, options: options, settingsSource: source, destination: .folder(out),
                        template: template, conflict: conflict, maxConcurrent: maxConcurrent, zMode: zMode,
-                       renderService: RenderService(), readSidecars: false)
+                       renderService: RenderService(), readSidecars: false, autoContrastUnsaved: autoContrast)
     }
 
     private func outputNames() throws -> [String] {
@@ -106,6 +107,30 @@ final class BatchExportJobTests: XCTestCase {
         XCTAssertGreaterThan(result[0].bytes, 0)
         try await assertNoStagingLeft()
         XCTAssertEqual(try outputNames(), ["plane.jpg", "rfp gfp lc3_MIP.jpg"])
+    }
+
+    /// Settings ▸ "Apply auto contrast to new files" in a batch: a never-opened file's series are stretched once
+    /// (off: the file's defaults), and nothing is saved next to the file.
+    func testBatchAutoContrastsUnsavedSeriesOnlyWhenTheSettingIsOn() async throws {
+        try requireMetal()
+        let url = try write([S(name: "ramp", width: 32, height: 24, channels: 1, depth: 3, luts: ["Green"])])
+        func run(_ autoContrast: Bool, _ source: SettingsSource = .perSeries) async throws -> Data {
+            let job = makeJob(items(url, [0]), source: source, conflict: .replace, autoContrast: autoContrast)
+            await job.start()
+            await job.wait()
+            let result = await job.items
+            guard let file = result[0].written.first else { throw XCTSkip("no output: \(result[0].status)") }
+            return try Data(contentsOf: file)
+        }
+        let off = try await run(false)
+        let on = try await run(true)
+        XCTAssertNotEqual(on, off, "the ramp stops far below 255, so the stretch changes the picture")
+        let again = try await run(false)
+        XCTAssertEqual(again, off, "off: the file's defaults, as before")
+        let current = [ChannelSettings(lut: .green, max: 255)]
+        let applied = try await run(true, .applyCurrent(current))
+        XCTAssertEqual(applied, off, "settings the user chose are never stretched")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: Sidecar.url(for: url).path), "no sidecar from a batch")
     }
 
     func testBatchCancelStopsQueue() async throws {

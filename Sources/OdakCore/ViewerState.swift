@@ -317,18 +317,8 @@ public final class OpenDocument: ObservableObject, Identifiable {
         let z = self.z, t = self.t
         let projected = projection == .max && info.depth > 1
         let limits = try await Task.detached(priority: .userInitiated) { () throws -> [AutoLimit] in
-            try channels.map { c in
-                let r: (min: Int, max: Int)
-                if projected {
-                    let bins = try Histograms.maxProjection(ref.file, series: series, channel: c, t: t)
-                    r = LIFFile.autoContrastLimits(bins: bins, bitDepth: info.channels[c].bitDepth,
-                                                   lowPercentile: low, highPercentile: high)
-                } else {
-                    r = try ref.file.autoContrast(series: series, channel: c, z: z,
-                                                  lowPercentile: low, highPercentile: high)
-                }
-                return AutoLimit(channel: c, min: r.min, max: r.max)
-            }
+            try Self.autoLimits(ref.file, series: series, info: info, channels: channels, projected: projected,
+                                z: z, t: t, low: low, high: high)
         }.value
         mutateSettings(series: series, action: .autoContrast, recordUndo: recordUndo) { s in
             for limit in limits {
@@ -336,6 +326,40 @@ public final class OpenDocument: ObservableObject, Identifiable {
                 s[limit.channel].max = limit.max
             }
         }
+    }
+
+    /// The percentile limits of `channels`: of the max projection's histogram when `projected`, else of plane `z`.
+    /// Shared by auto contrast on open and by batch export. Blocking: call off the main actor.
+    nonisolated fileprivate static func autoLimits(_ file: LIFFile, series: Int, info: LIFSeries, channels: [Int],
+                                                   projected: Bool, z: Int, t: Int, low: Double,
+                                                   high: Double) throws -> [AutoLimit] {
+        try channels.map { c in
+            let r: (min: Int, max: Int)
+            if projected {
+                let bins = try Histograms.maxProjection(file, series: series, channel: c, t: t)
+                r = LIFFile.autoContrastLimits(bins: bins, bitDepth: info.channels[c].bitDepth,
+                                               lowPercentile: low, highPercentile: high)
+            } else {
+                r = try file.autoContrast(series: series, channel: c, z: z, lowPercentile: low, highPercentile: high)
+            }
+            return AutoLimit(channel: c, min: r.min, max: r.max)
+        }
+    }
+
+    /// `defaults` with the one-time 0.1–99.9 % auto contrast applied (batch export of series without saved
+    /// settings): from the max projection's histogram when `projected` (and the series has depth), else plane `z`.
+    /// Blocking: call off the actor. Nothing is saved.
+    nonisolated static func autoContrasted(_ defaults: [ChannelSettings], file: LIFFile, series: Int,
+                                           projected: Bool, z: Int) throws -> [ChannelSettings] {
+        let info = file.series[series]
+        let limits = try autoLimits(file, series: series, info: info, channels: Array(info.channels.indices),
+                                    projected: projected && info.depth > 1, z: z, t: 0, low: 0.1, high: 99.9)
+        var s = defaults
+        for limit in limits where s.indices.contains(limit.channel) {
+            s[limit.channel].min = limit.min
+            s[limit.channel].max = limit.max
+        }
+        return s
     }
 
     /// Zero-friction open: a per-channel 0.1–99.9 % auto-contrast of the shown series, once per file. Skipped when
@@ -674,7 +698,7 @@ public final class OpenDocument: ObservableObject, Identifiable {
 /// All open documents. State only; opening parses the file off the main actor.
 @MainActor
 public final class ViewerState: ObservableObject {
-    /// The app's documents (auto-contrast on open is on).
+    /// The app's documents. Auto contrast on open starts on (the Settings default); the app layer syncs the setting.
     public static let shared = ViewerState(autoContrastOnOpen: true)
 
     @Published public private(set) var documents: [OpenDocument] = []
