@@ -91,6 +91,44 @@ final class BatchExportUITests: XCTestCase {
         XCTAssertEqual(AppCommands.title(CommandID.batchExport, L10n(code: "tr")), "Toplu Dışa Aktar…")
     }
 
+    /// While the ⌘K palette or an export sheet is up, no export entry point (menu, shortcut, palette, toolbar)
+    /// opens a second sheet or starts an export (Task 15 M-3).
+    @MainActor
+    func testExportEntryPointsWaitForThePaletteAndSheets() async throws {
+        let (window, doc) = try await openWindow()
+        let en = L10n(code: "en")
+        func tryEverything() {
+            window.startExport()
+            window.startExportMaxProjection()
+            window.startBatchExport()
+            window.exportMaxProjections()
+            window.exportAgain(l10n: en)
+        }
+        window.showCommandPalette = true
+        XCTAssertTrue(window.exportModalIsUp)
+        tryEverything()
+        XCTAssertFalse(window.showExportSheet)
+        XCTAssertFalse(window.showBatchExportSheet)
+        XCTAssertEqual(doc.projection, .none, "Export Max Projection did not switch the view either")
+        window.showCommandPalette = false
+
+        window.showExportSheet = true
+        tryEverything()
+        XCTAssertFalse(window.showBatchExportSheet, "no batch sheet over the export sheet")
+        XCTAssertFalse(window.exporter.isExporting)
+        window.showExportSheet = false
+
+        window.showBatchExportSheet = true
+        tryEverything()
+        XCTAssertFalse(window.showExportSheet, "no export sheet over the batch sheet")
+        window.showBatchExportSheet = false
+
+        XCTAssertFalse(window.exportModalIsUp)
+        window.startExportMaxProjection()
+        XCTAssertTrue(window.showExportSheet)
+        XCTAssertEqual(doc.projection, .max)
+    }
+
     // MARK: Sheet model
 
     @MainActor

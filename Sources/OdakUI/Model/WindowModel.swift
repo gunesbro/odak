@@ -341,10 +341,14 @@ public final class WindowModel: ObservableObject {
         return true
     }
 
+    /// The ⌘K palette or an export sheet is up: no export starts and no second export sheet opens (Task 15 M-3).
+    /// The menu disables the export items with it; every export entry point (menu, palette, toolbar) checks it.
+    public var exportModalIsUp: Bool { showCommandPalette || showExportSheet || showBatchExportSheet }
+
     /// File ▸ Export… (⇧⌘E) and the toolbar's Export button: the export sheet for one series, the batch sheet
     /// for several (owner decision 4).
     public func startExport() {
-        guard document != nil else { return }
+        guard document != nil, !exportModalIsUp else { return }
         if isMultiSelect {
             batchSheetZMode = nil
             showBatchExportSheet = true
@@ -355,8 +359,21 @@ public final class WindowModel: ObservableObject {
 
     /// The batch sheet for the selection with max projections ("Export Max Projections…" on several rows).
     public func exportMaxProjections() {
-        batchSheetZMode = .maxProjection
+        startBatchExport(zMode: .maxProjection)
+    }
+
+    /// File ▸ Batch Export… (`zMode` nil: the last Z-stack choice).
+    public func startBatchExport(zMode: BatchZMode? = nil) {
+        guard document != nil, !exportModalIsUp else { return }
+        batchSheetZMode = zMode
         showBatchExportSheet = true
+    }
+
+    /// File ▸ Export Max Projection… (one series): switches to the max projection and opens the export sheet.
+    public func startExportMaxProjection() {
+        guard let document, !exportModalIsUp else { return }
+        document.setProjection(.max)
+        showExportSheet = true
     }
 
     /// The jobs of this app session (the toolbar's progress control shows the newest).
@@ -402,6 +419,7 @@ public final class WindowModel: ObservableObject {
     /// File ▸ Export Again (⌘E): the last export's choices, applied to the current view; in multi-select the last
     /// batch's choices, applied to the selected series.
     public func exportAgain(l10n: L10n) {
+        guard !exportModalIsUp else { return }
         if isMultiSelect, let doc = document {
             guard let last = exporter.store.lastBatch else {
                 startExport()

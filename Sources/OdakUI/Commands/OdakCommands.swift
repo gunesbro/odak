@@ -93,17 +93,14 @@ struct ExportMenuItems: View {
     let window: WindowModel?
 
     var body: some View {
-        let hasDocument = window?.document != nil
+        // Not while the ⌘K palette or an export sheet is up (no stacked sheets, no second export).
+        let hasDocument = window?.document != nil && !(window?.exportModalIsUp ?? true)
         let multi = window?.isMultiSelect ?? false
         Button(multi ? l10n.format("Export %lld Series…", window?.selection.count ?? 0)
                      : AppCommands.title(CommandID.export, l10n)) { window?.startExport() }
             .keyboardShortcut(AppCommands.shortcut(CommandID.export))
             .disabled(!hasDocument)
-        Button(AppCommands.title(CommandID.exportMaxProjection, l10n)) {
-            guard let window, let doc = window.document else { return }
-            doc.setProjection(.max)
-            window.showExportSheet = true
-        }
+        Button(AppCommands.title(CommandID.exportMaxProjection, l10n)) { window?.startExportMaxProjection() }
         .keyboardShortcut(AppCommands.shortcut(CommandID.exportMaxProjection))
         .disabled(!hasDocument || multi || (window?.document?.seriesInfo.depth ?? 1) <= 1)
         // Before the first export there is nothing to repeat: ⌘E then opens the sheet.
@@ -120,11 +117,8 @@ struct BatchMenuItems: View {
     @ObservedObject var center: BatchJobCenter
 
     var body: some View {
-        Button(AppCommands.title(CommandID.batchExport, l10n)) {
-            window.batchSheetZMode = nil
-            window.showBatchExportSheet = true
-        }
-        .disabled(window.document == nil)
+        Button(AppCommands.title(CommandID.batchExport, l10n)) { window.startBatchExport() }
+            .disabled(window.document == nil || window.exportModalIsUp)
         Button(AppCommands.title(CommandID.showExportProgress, l10n)) { window.showExportProgress = true }
             .keyboardShortcut(AppCommands.shortcut(CommandID.showExportProgress))
             .disabled(center.current == nil)

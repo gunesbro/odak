@@ -140,8 +140,7 @@ public enum AppCommands {
             ui(CommandID.batchExport, "Batch Export…",
                "Export several series, or series of other .lif files, in the background",
                keywords: ["batch", "series", "several", "folder", "toplu"]) { target in
-                target.window?.batchSheetZMode = nil
-                target.window?.showBatchExportSheet = true
+                target.window?.startBatchExport()
             },
             ui(CommandID.showExportProgress, "Show Export Progress", "The running or last batch export",
                keywords: ["batch", "progress", "job", "ilerleme"], shortcut: .command("e", [.option]),
@@ -154,9 +153,7 @@ public enum AppCommands {
                isAvailable: { target in
                    singleSeries(target) && (target?.commandDocument?.seriesInfo.depth ?? 0) > 1
                }) { target in
-                guard let window = target.window, let doc = window.document else { return }
-                doc.setProjection(.max)
-                window.showExportSheet = true
+                target.window?.startExportMaxProjection()
             },
             ui(CommandID.exportAgain, "Export Again", "Repeat the last export on the current view",
                keywords: ["save", "repeat"], shortcut: .command("e")) { target in
