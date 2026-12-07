@@ -113,7 +113,9 @@ struct SliceField: View {
 }
 
 /// `NSSlider` with tick marks at every slice (or every tenth of the range for deep stacks). Native control:
-/// keyboard, VoiceOver and the system look come for free.
+/// keyboard, VoiceOver and the system look come for free. AppKit draws no filled track on a slider with tick
+/// marks, so `ZSliderCell` adds the accent fill up to the knob (Main board: the Z track is filled in the accent
+/// colour).
 struct ZSlider: NSViewRepresentable {
     let value: Int
     let depth: Int
@@ -126,8 +128,8 @@ struct ZSlider: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(onChange: onChange) }
 
     func makeNSView(context: Context) -> NSSlider {
-        let slider = NSSlider(value: Double(value), minValue: 0, maxValue: Double(max(depth - 1, 1)),
-                              target: context.coordinator, action: #selector(Coordinator.changed(_:)))
+        let slider = ZSliderControl(value: Double(value), minValue: 0, maxValue: Double(max(depth - 1, 1)),
+                                    target: context.coordinator, action: #selector(Coordinator.changed(_:)))
         slider.isContinuous = true
         slider.tickMarkPosition = .below
         configure(slider)
@@ -162,5 +164,51 @@ struct ZSlider: NSViewRepresentable {
         @objc func changed(_ sender: NSSlider) {
             onChange(Int(sender.doubleValue.rounded()))
         }
+    }
+}
+
+/// The Z slider's control: `ZSliderCell`, redrawn when its window or the app gains or loses focus (the fill is
+/// accent-coloured only in the active window, as AppKit's own filled tracks are).
+final class ZSliderControl: NSSlider {
+    override class var cellClass: AnyClass? {
+        get { ZSliderCell.self }
+        set {}
+    }
+
+    private static let focusNotifications: [(Notification.Name, Bool)] = [
+        (NSWindow.didBecomeKeyNotification, true), (NSWindow.didResignKeyNotification, true),
+        (NSApplication.didBecomeActiveNotification, false), (NSApplication.didResignActiveNotification, false),
+    ]
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        NotificationCenter.default.removeObserver(self)
+        for (name, fromWindow) in Self.focusNotifications {
+            if fromWindow, newWindow == nil { continue }
+            NotificationCenter.default.addObserver(self, selector: #selector(focusChanged(_:)), name: name,
+                                                   object: fromWindow ? newWindow : NSApp)
+        }
+    }
+
+    @objc private func focusChanged(_ notification: Notification) {
+        needsDisplay = true
+    }
+}
+
+/// Draws the native bar and tick marks, then the filled part of the track (accent colour in the active window,
+/// a neutral fill otherwise) from the start to the knob.
+final class ZSliderCell: NSSliderCell {
+    static let fillThickness: CGFloat = 4
+
+    override func drawBar(inside rect: NSRect, flipped: Bool) {
+        super.drawBar(inside: rect, flipped: flipped)
+        guard maxValue > minValue else { return }
+        let knob = knobRect(flipped: flipped)
+        let t = Self.fillThickness
+        let fill = NSRect(x: rect.minX, y: rect.midY - t / 2, width: max(0, knob.midX - rect.minX), height: t)
+        guard fill.width > 0 else { return }
+        let active = isEnabled && NSApp.isActive && (controlView?.window?.isKeyWindow ?? false)
+        (active ? NSColor.controlAccentColor : NSColor.tertiaryLabelColor).setFill()
+        NSBezierPath(roundedRect: fill, xRadius: t / 2, yRadius: t / 2).fill()
     }
 }

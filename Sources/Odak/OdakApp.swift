@@ -27,6 +27,8 @@ struct OdakApp: App {
                 .localized(l10n)
         }
         .defaultSize(width: 1440, height: 900)
+        // One 52-point bar (Main board, "Unified toolbar"); the toolbar's centred title replaces the window's.
+        .windowToolbarStyle(.unified(showsTitle: false))
         .commands { OdakCommands(l10n: l10n) }
 
         Settings {

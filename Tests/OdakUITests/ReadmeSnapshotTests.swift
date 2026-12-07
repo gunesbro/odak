@@ -16,8 +16,9 @@ import OdakCore
 /// composited in from the same window: the canvas (a Core Animation layer whose contents is the rendered
 /// `CGImage`; drawn with the "lighten" blend so the SwiftUI overlays on the black canvas stay on top) and an
 /// attached sheet (its own window, drawn at its frame with a shadow). The test runner is not the active app on
-/// CI, so `ShotWindow` claims to be key and main and to have the active appearance (coloured traffic lights,
-/// accent-coloured prominent button) and the runner asks to be activated; `activeChrome` reports whether it took.
+/// CI, so the windows are forced to draw active (`ActiveAppearance`: the app reports itself active and the
+/// windows key and main), with the sidebar list focused so its selection is emphasized; `testReadmeMain` logs
+/// the colours of the selected row, a checked checkbox and the Z track to show the accent colour is drawn.
 final class ReadmeSnapshotTests: XCTestCase {
     static let windowSize = CGSize(width: 1280, height: 800)
     static let scale: CGFloat = 2
@@ -37,9 +38,11 @@ final class ReadmeSnapshotTests: XCTestCase {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defaultsSuite = "odak-readme-\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: defaultsSuite)
+        ActiveAppearance.begin()
     }
 
     override func tearDown() {
+        ActiveAppearance.end()
         try? FileManager.default.removeItem(at: dir)
         defaults.removePersistentDomain(forName: defaultsSuite)
         super.tearDown()
@@ -85,21 +88,6 @@ final class ReadmeSnapshotTests: XCTestCase {
 
     // MARK: Windows
 
-    /// Never moved or shrunk to fit the (possibly small) screen of a CI runner, and drawn as the active window:
-    /// key and main, plus AppKit's (private) active-appearance queries the title bar and controls draw from
-    /// (test-only; the app never does this).
-    private final class ShotWindow: NSWindow {
-        override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
-        override var canBecomeKey: Bool { true }
-        override var canBecomeMain: Bool { true }
-        override var isKeyWindow: Bool { true }
-        override var isMainWindow: Bool { true }
-        @objc func _hasActiveAppearance() -> Bool { true }
-        @objc func _hasActiveAppearanceIgnoringKeyFocus() -> Bool { true }
-        @objc func _hasKeyAppearance() -> Bool { true }
-        @objc func _hasMainAppearance() -> Bool { true }
-    }
-
     /// Asks for the active app with `window` key and tells the window's views it became key and main, so the
     /// chrome is drawn active. Best effort: logs what took.
     @MainActor
@@ -107,6 +95,7 @@ final class ReadmeSnapshotTests: XCTestCase {
         let app = NSApplication.shared
         if app.activationPolicy() != .regular { _ = app.setActivationPolicy(.regular) }
         app.activate(ignoringOtherApps: true)
+        ActiveAppearance.tag(window)
         window.makeKeyAndOrderFront(nil)
         NotificationCenter.default.post(name: NSWindow.didBecomeMainNotification, object: window)
         NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
@@ -132,10 +121,12 @@ final class ReadmeSnapshotTests: XCTestCase {
         let contentSize = size ?? hosting.fittingSize
         let style: NSWindow.StyleMask = titled ? [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
                                                : [.borderless]
-        let window = ShotWindow(contentRect: CGRect(origin: CGPoint(x: 20, y: 20), size: contentSize),
+        let window = SnapshotWindow(contentRect: CGRect(origin: CGPoint(x: 20, y: 20), size: contentSize),
                                 styleMask: style, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = appearance
+        // The app's style (`.windowToolbarStyle(.unified(showsTitle: false))`): one 52-point bar.
+        if titled { window.toolbarStyle = .unified }
         window.contentView = hosting
         window.setFrame(CGRect(origin: CGPoint(x: 20, y: 20), size: contentSize), display: true)
         window.orderFrontRegardless()
@@ -170,6 +161,7 @@ final class ReadmeSnapshotTests: XCTestCase {
         }
         // As the app's `WindowConfigurator` does: the toolbar's centred title replaces the window's own.
         window.titleVisibility = .hidden
+        focusFirstList(in: window)
         spin(1.0)
         window.contentView?.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
@@ -284,6 +276,100 @@ final class ReadmeSnapshotTests: XCTestCase {
         try png.write(to: out.appendingPathComponent(name))
         XCTAssertGreaterThan(png.count, minBytes, name)
         print("README: wrote \(name) (\(image.width)×\(image.height) px, \(png.count) bytes)")
+        preview(image, name)
+    }
+
+    /// Review aid (the artifact store is not reachable from where the shots are reviewed): the image, at most
+    /// 1600 pixels wide (the README's size), as base64 PNG in the test log.
+    @MainActor
+    private func preview(_ image: CGImage, _ name: String) {
+        var shown = image
+        if image.width > 1600, let space = CGColorSpace(name: CGColorSpace.sRGB) {
+            let height = Int((Double(image.height) * 1600 / Double(image.width)).rounded())
+            if let ctx = CGContext(data: nil, width: 1600, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                   space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+                ctx.interpolationQuality = .high
+                ctx.draw(image, in: CGRect(x: 0, y: 0, width: 1600, height: height))
+                shown = ctx.makeImage() ?? image
+            }
+        }
+        guard let png = NSBitmapImageRep(cgImage: shown).representation(using: .png, properties: [:]) else { return }
+        let text = png.base64EncodedString()
+        let chunk = 4000
+        let count = (text.count + chunk - 1) / chunk
+        var index = text.startIndex
+        for i in 0..<count {
+            let end = text.index(index, offsetBy: chunk, limitedBy: text.endIndex) ?? text.endIndex
+            print("README-PREVIEW \(name) \(i + 1)/\(count) \(text[index..<end])")
+            index = end
+        }
+    }
+
+    // MARK: Accent check
+
+    /// Logs the bluest pixel of `rect` (window points) in `image` (a capture of `window` at `scale`) and whether
+    /// it is the accent blue; returns that verdict.
+    @MainActor
+    @discardableResult
+    private func probe(_ name: String, _ rect: CGRect, in image: CGImage, window: NSWindow) -> Bool {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                                  bytesPerRow: image.width * 4, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              rect.width > 0, rect.height > 0 else {
+            print("README-PIXEL \(name): no region")
+            return false
+        }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard let data = ctx.data else { return false }
+        let bytes = data.bindMemory(to: UInt8.self, capacity: image.width * image.height * 4)
+        let h = window.frame.height
+        let x0 = max(0, Int(rect.minX * Self.scale)), x1 = min(image.width - 1, Int(rect.maxX * Self.scale))
+        let y0 = max(0, Int((h - rect.maxY) * Self.scale)), y1 = min(image.height - 1, Int((h - rect.minY) * Self.scale))
+        var best = (score: Int.min, r: 0, g: 0, b: 0, x: 0, y: 0)
+        if x0 <= x1, y0 <= y1 {
+            for y in y0...y1 {
+                for x in x0...x1 {
+                    let o = (y * image.width + x) * 4
+                    let r = Int(bytes[o]), g = Int(bytes[o + 1]), b = Int(bytes[o + 2])
+                    let score = b - max(r, g)
+                    if score > best.score { best = (score, r, g, b, x, y) }
+                }
+            }
+        }
+        let accent = best.b >= 170 && best.b - best.r >= 80 && best.b - best.g >= 30
+        print("README-PIXEL \(name): bluest rgb(\(best.r), \(best.g), \(best.b)) at px (\(best.x), \(best.y)) in "
+              + "\(rect.integral) pt; accent \(accent ? "yes" : "NO")")
+        return accent
+    }
+
+    /// The selected sidebar row, the checked checkboxes in the inspector and the Z track, probed for the accent.
+    @MainActor
+    private func probeAccents(_ image: CGImage, window: NSWindow) {
+        let content = window.contentView
+        if let table = Self.find(NSTableView.self, in: content), table.selectedRow >= 0 {
+            let row = table.convert(table.rect(ofRow: table.selectedRow), to: nil)
+            probe("selected sidebar row (first responder: \(window.firstResponder === table))", row, in: image,
+                  window: window)
+        } else {
+            print("README-PIXEL selected sidebar row: no table or no selection")
+        }
+        let canvasEdge = Self.find(CanvasNSView.self, in: content).map { $0.convert($0.bounds, to: nil).maxX } ?? 0
+        let checked = (content?.allSubviews(of: NSButton.self) ?? [])
+            .filter { $0.state == .on && $0.convert($0.bounds, to: nil).minX > canvasEdge }
+        for (i, button) in checked.prefix(4).enumerated() {
+            let frame = button.convert(button.bounds, to: nil)
+            probe("checked checkbox \(i + 1) (\(type(of: button)))",
+                  CGRect(x: frame.minX, y: frame.minY, width: min(frame.width, 22), height: frame.height),
+                  in: image, window: window)
+        }
+        if checked.isEmpty { print("README-PIXEL checked checkbox: no NSButton in the on state in the inspector") }
+        if let slider = Self.find(ZSliderControl.self, in: content) {
+            probe("Z slider track", slider.convert(slider.bounds, to: nil), in: image, window: window)
+        } else {
+            print("README-PIXEL Z slider: not found")
+        }
+        print("README-PIXEL app active \(NSApp.isActive), window key \(window.isKeyWindow)")
     }
 
     // MARK: Shots
@@ -302,6 +388,7 @@ final class ReadmeSnapshotTests: XCTestCase {
                             size: Self.windowSize, dark: true, titled: true)
         settle(sample, window: window)
         let image = try compose(capture(window), [canvasLayer(in: window, model: sample.model)])
+        probeAccents(image, window: window)
         try save(image, "readme-main-dark.png")
         dispose(window)
         close(sample)
@@ -470,7 +557,7 @@ final class ReadmeSnapshotTests: XCTestCase {
                                 AgentsSettings(bridgePath: "/Applications/Odak.app/Contents/MacOS/odak-mcp")))
         tabs.addTabViewItem(tab(l10n["Export (Settings tab)"], "square.and.arrow.up", ExportSettingsTab(store: store)))
         tabs.selectedTabViewItemIndex = 1
-        let window = ShotWindow(contentViewController: tabs)
+        let window = SnapshotWindow(contentViewController: tabs)
         window.styleMask = [.titled, .closable]
         window.toolbarStyle = .preference
         window.isReleasedWhenClosed = false
