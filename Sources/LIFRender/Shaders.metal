@@ -42,8 +42,9 @@ constant constexpr uint kFlagClippingOverlay = 1u;
 // Clipping overlay (flags bit 0): for a visible channel, a sample below min paints the pixel blue (0,0,1) and a
 // sample at or above max paints it red (1,0,0); the overlay replaces the composite colour, and red wins when one
 // channel is below min and another at or above max. The same comparisons feed `counters`, so the counts always
-// describe exactly the pixels the overlay paints. Every thread stays active (no early return) so the SIMD-group
-// reductions see whole groups; lane 0 of each group adds the group's totals with one atomic per counter.
+// describe exactly the pixels the overlay paints. Every thread stays active (no early return, a uniform channel loop)
+// so the SIMD-group reductions see whole groups; lane 0 of each group adds the group's totals with one atomic per
+// counter. With the overlay off none of this runs.
 kernel void composite_channels(array<texture2d<float, access::read>, kMaxChannels> sources [[texture(0)]],
                                texture2d<float, access::write> target [[texture(kMaxChannels)]],
                                constant ChannelUniform *channels [[buffer(0)]],
@@ -57,66 +58,56 @@ kernel void composite_channels(array<texture2d<float, access::read>, kMaxChannel
     const bool inside = gid.x < dstW && gid.y < dstH;
     const bool overlay = (params.flags & kFlagClippingOverlay) != 0;
     const uint count = min(params.channelCount, kMaxChannels);
+    // Clamped, so threads past the edge read a valid texel; their results are masked by `inside`.
+    const uint2 src = uint2(min(gid.x * params.srcWidth / max(dstW, 1u), params.srcWidth - 1),
+                            min(gid.y * params.srcHeight / max(dstH, 1u), params.srcHeight - 1));
 
-    uint below[kMaxChannels];
-    uint atOrAbove[kMaxChannels];
-    for (uint i = 0; i < kMaxChannels; ++i) {
-        below[i] = 0;
-        atOrAbove[i] = 0;
-    }
+    float3 rgb = float3(0.0);
     bool anyBelow = false;
     bool anyAbove = false;
-
-    if (inside) {
-        const uint2 src = uint2(min(gid.x * params.srcWidth / dstW, params.srcWidth - 1),
-                                min(gid.y * params.srcHeight / dstH, params.srcHeight - 1));
-        float3 rgb = float3(0.0);
-        for (uint i = 0; i < count; ++i) {
-            const ChannelUniform ch = channels[i];
-            if (ch.visible == 0) {
-                continue;
-            }
-            // rint: normalised read * scale is only approximately integral; round so a sample exactly at
-            // `min` yields exactly 0 (not a tiny positive residue that gamma > 1 amplifies).
-            const float s = rint(sources[i].read(src).r * ch.sampleScale);
-            const float minV = ch.colorMin.w;
-            if (s < minV) {
-                below[i] = 1;
-                anyBelow = true;
-            } else if (s >= ch.maxV) {
-                atOrAbove[i] = 1;
-                anyAbove = true;
-            }
-            float v = clamp((s - minV) / (ch.maxV - minV), 0.0, 1.0);
-            v = powr(v, ch.invGamma);
-            rgb += v * ch.colorMin.xyz;
+    for (uint i = 0; i < count; ++i) {   // uniform: every thread runs the same iterations
+        const ChannelUniform ch = channels[i];
+        if (ch.visible == 0) {
+            continue;
         }
-        float3 color = clamp(rgb, 0.0, 1.0);
+        // rint: normalised read * scale is only approximately integral; round so a sample exactly at
+        // `min` yields exactly 0 (not a tiny positive residue that gamma > 1 amplifies).
+        const float s = rint(sources[i].read(src).r * ch.sampleScale);
+        const float minV = ch.colorMin.w;
+        float v = clamp((s - minV) / (ch.maxV - minV), 0.0, 1.0);
+        v = powr(v, ch.invGamma);
+        rgb += v * ch.colorMin.xyz;
         if (overlay) {
-            if (anyAbove) {
-                color = float3(1.0, 0.0, 0.0);
-            } else if (anyBelow) {
-                color = float3(0.0, 0.0, 1.0);
-            }
-        }
-        target.write(float4(color, 1.0), gid);
-    }
-
-    if (overlay) {   // uniform across the grid
-        for (uint i = 0; i < count; ++i) {
-            const uint lo = simd_sum(below[i]);
-            const uint hi = simd_sum(atOrAbove[i]);
+            const bool below = inside && s < minV;
+            const bool above = inside && s >= ch.maxV;
+            anyBelow = anyBelow || below;
+            anyAbove = anyAbove || above;
+            const uint lo = simd_sum(below ? 1u : 0u);
+            const uint hi = simd_sum(above ? 1u : 0u);
             if (lane == 0) {
                 if (lo != 0) { atomic_fetch_add_explicit(&counters[i], lo, memory_order_relaxed); }
                 if (hi != 0) { atomic_fetch_add_explicit(&counters[kMaxChannels + i], hi, memory_order_relaxed); }
             }
         }
+    }
+
+    if (overlay) {
         const uint blue = simd_sum((anyBelow && !anyAbove) ? 1u : 0u);
         const uint red = simd_sum(anyAbove ? 1u : 0u);
         if (lane == 0) {
             if (blue != 0) { atomic_fetch_add_explicit(&counters[2 * kMaxChannels], blue, memory_order_relaxed); }
             if (red != 0) { atomic_fetch_add_explicit(&counters[2 * kMaxChannels + 1], red, memory_order_relaxed); }
         }
+    }
+
+    if (inside) {
+        float3 color = clamp(rgb, 0.0, 1.0);
+        if (anyAbove) {
+            color = float3(1.0, 0.0, 0.0);
+        } else if (anyBelow) {
+            color = float3(0.0, 0.0, 1.0);
+        }
+        target.write(float4(color, 1.0), gid);
     }
 }
 
