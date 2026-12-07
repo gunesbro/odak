@@ -124,7 +124,8 @@ public final class ProjectionCache {
             let count = min(Self.chunkSize, depth - start)
 
             for i in 0..<count {
-                let plane = start + i == 0 ? first : try file.plane(series: series, channel: channel, z: start + i, t: t)
+                let plane = try (start + i == 0 ? first : file.plane(series: series, channel: channel, z: start + i, t: t))
+                    .packed()  // zero-copy unless pixel-interleaved
                 guard plane.width == first.width, plane.height == first.height,
                       plane.bytesPerSample == first.bytesPerSample else {
                     throw LIFRenderError.invalidPlane("plane z=\(start + i) differs in size or sample format from z=0")

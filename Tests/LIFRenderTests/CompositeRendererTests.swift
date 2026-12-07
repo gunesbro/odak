@@ -66,6 +66,20 @@ final class CompositeRendererTests: XCTestCase {
         for p in px { XCTAssertEqual(p, [255, 0, 0, 255]) }
     }
 
+    /// A pixel-interleaved (RGB) channel uploads through a packed copy: the texture holds only its samples.
+    func testInterleavedPlaneUploadsItsOwnSamples() throws {
+        let rgb: [UInt8] = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120]   // 2x2 pixels of (r, g, b)
+        let full = Data([0xAB]) + Data(rgb)
+        let green = LIFPlane(width: 2, height: 2, bytesPerSample: 1, bitDepth: 8, rowBytes: 6, pixelStride: 3,
+                             data: full[2...])   // channel BytesInc 1, sliced from a non-zero start
+        let tex = try renderer.upload(green)
+        let image = try renderer.render(textures: [tex], settings: [ChannelSettings(lut: .grey, max: 255)],
+                                        bitDepth: 8, width: 2, height: 2)
+        let red = pixels(image).map { Int($0[0]) }
+        XCTAssertEqual(red.count, 4)
+        for (got, want) in zip(red, [20, 50, 80, 110]) { XCTAssertEqual(got, want, accuracy: 1) }
+    }
+
     func testMinMaxStretch() throws {
         let tex = try renderer.upload(plane8([128, 255, 128, 255]))
         let image = try renderer.render(textures: [tex], settings: [ChannelSettings(lut: .grey, max: 255, min: 128)],

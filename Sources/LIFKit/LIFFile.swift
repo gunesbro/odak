@@ -53,14 +53,15 @@ public final class LIFFile {
             guard c.bytesPerSample >= 1, c.bytesPerSample <= 8, c.bitDepth >= 1, c.bytesInc >= 0 else {
                 throw LIFError.outOfRange("bad channel")
             }
-            guard dimX.bytesInc == c.bytesPerSample else { throw LIFError.outOfRange("interleaved layout unsupported") }
             maxChannelInc = max(maxChannelInc, c.bytesInc)
         }
         let maxBps = s.channels.map(\.bytesPerSample).max() ?? 1
+        // X BytesInc is the pixel stride: the sample size for planar data, larger for interleaved (RGB) data.
+        guard dimX.bytesInc >= maxBps else { throw LIFError.outOfRange("X stride smaller than a sample") }
         guard dimY.bytesInc >= 0, (dimZ?.bytesInc ?? 0) >= 0, (dimT?.bytesInc ?? 0) >= 0 else {
             throw LIFError.outOfRange("negative stride")
         }
-        let minRow = try mul(s.width, maxBps)
+        let minRow = try add(try mul(s.width - 1, dimX.bytesInc), maxBps)
         guard dimY.bytesInc >= minRow || s.height == 1 else {
             throw LIFError.outOfRange("row stride too small")
         }
@@ -81,7 +82,8 @@ public final class LIFFile {
         guard s.channels.indices.contains(channel) else { throw LIFError.outOfRange("channel \(channel)") }
         guard z >= 0, z < s.depth else { throw LIFError.outOfRange("z \(z)") }
         guard t >= 0, t < s.frames else { throw LIFError.outOfRange("t \(t)") }
-        guard let block = blocks[s.memoryBlockName], let rowBytes = s.dimensions.first(where: { $0.id == .y })?.bytesInc
+        guard let block = blocks[s.memoryBlockName], let rowBytes = s.dimensions.first(where: { $0.id == .y })?.bytesInc,
+              let stride = s.dimensions.first(where: { $0.id == .x })?.bytesInc
         else { throw LIFError.missingBlock(s.memoryBlockName) }
         let ch = s.channels[channel]
         let zInc = s.dimensions.first(where: { $0.id == .z })?.bytesInc ?? 0
@@ -89,14 +91,15 @@ public final class LIFFile {
         var start = try Self.add(block.offset, ch.bytesInc)
         start = try Self.add(start, try Self.mul(z, zInc))
         start = try Self.add(start, try Self.mul(t, tInc))
-        let len = try Self.add(try Self.mul(s.height - 1, rowBytes), try Self.mul(s.width, ch.bytesPerSample))
+        let rowLen = try Self.add(try Self.mul(s.width - 1, stride), ch.bytesPerSample)
+        let len = try Self.add(try Self.mul(s.height - 1, rowBytes), rowLen)
         let end = try Self.add(start, len)
         let blockEnd = try Self.add(block.offset, block.size)
         guard end <= blockEnd, end <= data.count else {
             throw LIFError.truncated(at: blockEnd)
         }
         return LIFPlane(width: s.width, height: s.height, bytesPerSample: ch.bytesPerSample,
-                        bitDepth: ch.bitDepth, rowBytes: rowBytes, data: data[start..<end])
+                        bitDepth: ch.bitDepth, rowBytes: rowBytes, pixelStride: stride, data: data[start..<end])
     }
 
     // MARK: - Statistics

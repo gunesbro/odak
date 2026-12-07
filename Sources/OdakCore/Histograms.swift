@@ -21,7 +21,7 @@ public enum Histograms {
                     for y in 0..<p.height {
                         let row = y * p.rowBytes
                         for x in 0..<p.width {
-                            let o = row + x * p.bytesPerSample
+                            let o = row + x * p.pixelStride
                             guard o + p.bytesPerSample <= raw.count else { continue }
                             let v: UInt16 = p.bytesPerSample == 2
                                 ? UInt16(raw[o]) | UInt16(raw[o + 1]) << 8

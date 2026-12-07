@@ -147,7 +147,7 @@ public enum ImageExporter {
         let json: String? = try embedMetadata ? descriptionJSON(description) : nil
 
         for (index, plane) in planes.enumerated() {
-            let image = try greyImage(plane)
+            let image = try greyImage(plane.packed())  // interleaved channels are written as packed planes
             var tiff: [CFString: Any] = [:]
             var page: [CFString: Any] = [:]
             if let perMicron = pixelsPerMicron {

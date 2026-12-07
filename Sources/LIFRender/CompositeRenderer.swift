@@ -163,7 +163,9 @@ public final class CompositeRenderer {
     /// Uploads a plane as an `.r8Unorm` (8-bit samples) or `.r16Unorm` (16-bit samples) texture.
     /// Raw sample values are uploaded unchanged; the shader rescales them to sample units.
     /// Throws `LIFRenderError.invalidPlane` for an empty, unsupported or too-short plane.
+    /// Interleaved (RGB) planes are first copied into packed rows; packed planes upload zero-copy.
     public func upload(_ plane: LIFPlane) throws -> MTLTexture {
+        let plane = plane.packed()
         guard plane.width > 0, plane.height > 0 else { throw LIFRenderError.invalidPlane("plane has no pixels") }
         guard plane.bytesPerSample == 1 || plane.bytesPerSample == 2 else {
             throw LIFRenderError.invalidPlane("unsupported bytesPerSample \(plane.bytesPerSample)")
