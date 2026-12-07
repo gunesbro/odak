@@ -29,6 +29,8 @@ targets += [
     // SwiftUI views and view models; `Odak` keeps only `@main` and the app delegate so the UI is testable.
     .target(name: "OdakUI", dependencies: ["OdakCore", "LIFKit", "LIFRender"], resources: [.process("Resources")]),
     .executableTarget(name: "Odak", dependencies: ["OdakUI", "OdakCore", "LIFKit", "LIFRender", "LIFMCP"]),
+    // Performance probe for `.github/workflows/perf.yml`; not shipped in the app bundle.
+    .executableTarget(name: "odak-bench", dependencies: ["OdakCore", "LIFKit"]),
     .testTarget(name: "LIFRenderTests", dependencies: ["LIFRender"]),
     .testTarget(name: "OdakCoreTests", dependencies: ["OdakCore", "LIFMCP"]),
     .testTarget(name: "OdakUITests", dependencies: ["OdakUI", "OdakCore", "LIFKit", "LIFRender", "LIFMCP"]),

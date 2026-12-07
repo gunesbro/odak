@@ -6,7 +6,7 @@ import LIFMCP
 
 /// Odak: one window per .lif file (the macOS document-window model; the system's window tabbing merges
 /// windows into tabs when the user prefers tabs). The views live in OdakUI so they can be tested.
-@main
+/// Started by `OdakMain` (which handles `--self-check` first).
 struct OdakApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     /// Settings ▸ General ▸ Language. Changing it re-renders without a relaunch.

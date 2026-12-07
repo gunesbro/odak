@@ -49,6 +49,46 @@ jobs:
           cp .build/release/odak-mcp /tmp/odak-mcp-stripped && strip -x /tmp/odak-mcp-stripped && ls -l /tmp/odak-mcp-stripped
           # The bridge answers --help and exits 0 without touching stdout.
           .build/release/odak-mcp --help 2>/dev/null; test $? -eq 0
+      - name: SwiftPM resource bundle accessor (lookup order in this toolchain)
+        run: |
+          for f in $(find .build -path '*release*' -name resource_bundle_accessor.swift | grep -E 'OdakUI|LIFRender' | head -2); do
+            echo "== $f"; cat "$f"
+          done
+      - name: Build Odak.app (Scripts/make-app.sh)
+        run: Scripts/make-app.sh
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+      - name: Check the packaged app as downloaded (unzipped copy)
+        run: |
+          set -euo pipefail
+          D="$RUNNER_TEMP/unzipped"; rm -rf "$D"; mkdir -p "$D"
+          ditto -x -k build/Odak-arm64.zip "$D"
+          APP="$D/Odak.app"
+          find "$APP" -maxdepth 3 | sort
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -dv --verbose=2 "$APP" 2>&1 | grep -E 'Identifier|Format|CodeDirectory|Signature|Runtime|flags'
+          # Resources must come from inside the app, not from the build folder SwiftPM's accessor remembers.
+          mv .build "$RUNNER_TEMP/build-aside"
+          status=0
+          out=$("$APP/Contents/MacOS/Odak" --self-check) || status=$?
+          mv "$RUNNER_TEMP/build-aside" .build
+          echo "self-check stdout: $out (exit $status)"
+          test "$status" -eq 0 && test "$out" = "OK"
+          plutil -p "$APP/Contents/Info.plist" | grep -E 'CFBundleIdentifier|CFBundleVersion|CFBundleShortVersionString'
+      - name: Size gates (stripped arm64 Odak ≤ 3,500,000 bytes; zip ≤ 15 MB)
+        run: |
+          ODAK=$(stat -f %z build/Odak.app/Contents/MacOS/Odak)
+          ZIP=$(stat -f %z build/Odak-arm64.zip)
+          echo "stripped Odak: $ODAK bytes; Odak-arm64.zip: $ZIP bytes"
+          test "$ODAK" -le 3500000 || { echo "error: stripped Odak exceeds 3,500,000 bytes"; exit 1; }
+          test "$ZIP" -le 15000000 || { echo "error: Odak-arm64.zip exceeds 15 MB"; exit 1; }
+      - name: Upload Odak-arm64 (zipped, ad-hoc signed app)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Odak-arm64
+          # Already a ditto zip: upload-artifact does not keep the executable bits of a bare .app.
+          path: build/Odak-arm64.zip
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: odak-binaries

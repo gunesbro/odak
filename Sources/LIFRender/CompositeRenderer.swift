@@ -91,10 +91,10 @@ public final class CompositeRenderer {
     /// the SwiftPM command line (which copies `.metal` resources without compiling them), falls
     /// back to compiling the bundled `Shaders.metal` source at runtime (once per renderer).
     private static func makeLibrary(device: MTLDevice) throws -> MTLLibrary {
-        if let library = try? device.makeDefaultLibrary(bundle: Bundle.module) {
+        if let library = try? device.makeDefaultLibrary(bundle: ResourceBundle.module) {
             return library
         }
-        guard let url = Bundle.module.url(forResource: "Shaders", withExtension: "metal"),
+        guard let url = ResourceBundle.module.url(forResource: "Shaders", withExtension: "metal"),
               let source = try? String(contentsOf: url, encoding: .utf8) else {
             throw LIFRenderError.shaderLibraryUnavailable
         }

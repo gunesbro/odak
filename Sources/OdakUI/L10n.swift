@@ -43,7 +43,7 @@ public struct L10n: @unchecked Sendable, Equatable {
     public init(code: String) {
         languageCode = code
         locale = Locale(identifier: code)
-        if let path = Bundle.module.path(forResource: code, ofType: "lproj"), let lproj = Bundle(path: path) {
+        if let path = ResourceBundle.module.path(forResource: code, ofType: "lproj"), let lproj = Bundle(path: path) {
             bundle = lproj
             table = nil
         } else {
@@ -76,7 +76,7 @@ private final class XCStringsTable: @unchecked Sendable {
     private let entries: [String: Any]
 
     private init() {
-        guard let url = Bundle.module.url(forResource: "Localizable", withExtension: "xcstrings"),
+        guard let url = ResourceBundle.module.url(forResource: "Localizable", withExtension: "xcstrings"),
               let data = try? Data(contentsOf: url),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let strings = json["strings"] as? [String: Any] else {
