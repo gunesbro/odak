@@ -66,6 +66,7 @@ public enum ExportPlacement {
                              policy: ConflictPolicy, fileManager: FileManager = .default,
                              onPlaced: ((URL) -> Void)? = nil,
                              rename: (String, String) -> Int32 = ExportPlacement.exclusiveRename) throws -> ExportOutcome {
+        HeavyWorkProbe.note("place")
         var outcome = ExportOutcome(written: [], skipped: 0)
         for (source, name) in zip(produced, names) {
             let wanted = folder.appendingPathComponent(name).appendingPathExtension(ext)

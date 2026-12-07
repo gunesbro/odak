@@ -12,6 +12,7 @@ public final class LIFFile {
     private let blocks: [String: LIFMemoryBlock]
 
     public init(url: URL) throws {
+        HeavyWorkProbe.note("open")
         self.url = url
         let mapped = try Data(contentsOf: url, options: .alwaysMapped)
         let container = try LIFContainer.parse(mapped)
@@ -76,6 +77,7 @@ public final class LIFFile {
     // MARK: - Plane access
 
     public func plane(series index: Int, channel: Int, z: Int, t: Int = 0) throws -> LIFPlane {
+        HeavyWorkProbe.note("plane")
         guard series.indices.contains(index) else { throw LIFError.outOfRange("series \(index)") }
         let s = series[index]
         if let err = unreadable[s.id] { throw err }

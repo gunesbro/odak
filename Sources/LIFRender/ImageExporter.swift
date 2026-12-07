@@ -81,6 +81,7 @@ public enum ImageExporter {
     /// written; the DPI is kept, because it is the image's calibration rather than descriptive metadata.
     public static func writeRendered(_ image: CGImage, to url: URL, format: ExportFormat, quality: Double,
                                      description: ExportDescription, embedMetadata: Bool = true) throws {
+        HeavyWorkProbe.note("export")
         let uti: String
         switch format {
         case .jpeg: uti = "public.jpeg"
@@ -133,6 +134,7 @@ public enum ImageExporter {
     /// measure with, i.e. functional, not descriptive metadata.
     public static func writeRawTIFF(planes: [LIFPlane], to url: URL, description: ExportDescription,
                                     embedMetadata: Bool = true) throws {
+        HeavyWorkProbe.note("export")
         guard !planes.isEmpty else { throw LIFRenderError.invalidPlane("no planes to export") }
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, "public.tiff" as CFString,
                                                                 planes.count, nil) else {

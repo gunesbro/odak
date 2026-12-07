@@ -8,6 +8,7 @@ public enum Histograms {
     /// projection shows. Reads one mapped plane at a time into a running maximum; checks for cancellation
     /// between planes. (Moved from `HistogramStore.maxProjectionHistogram`, Task 11.)
     public static func maxProjection(_ file: LIFFile, series: Int, channel: Int, t: Int = 0) throws -> [Int] {
+        HeavyWorkProbe.note("histogram")
         let info = file.series[series]
         let count = info.width * info.height
         var maximum = [UInt16](repeating: 0, count: count)

@@ -41,6 +41,7 @@ public final class ProjectionCache {
     /// Cached by `(file.url, series, channel, t)`; repeated calls return the same texture object.
     /// Peak GPU memory is one chunk (<= 64 slices) plus two result textures, independent of depth.
     public func maxProjection(file: LIFFile, series: Int, channel: Int, t: Int = 0) throws -> MTLTexture {
+        HeavyWorkProbe.note("projection")
         let key = Key(url: file.url, series: series, channel: channel, t: t)
         lock.lock()
         let hit = entries[key]

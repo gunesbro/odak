@@ -165,6 +165,7 @@ public final class CompositeRenderer {
     /// Throws `LIFRenderError.invalidPlane` for an empty, unsupported or too-short plane.
     /// Interleaved (RGB) planes are first copied into packed rows; packed planes upload zero-copy.
     public func upload(_ plane: LIFPlane) throws -> MTLTexture {
+        HeavyWorkProbe.note("upload")
         let plane = plane.packed()
         guard plane.width > 0, plane.height > 0 else { throw LIFRenderError.invalidPlane("plane has no pixels") }
         guard plane.bytesPerSample == 1 || plane.bytesPerSample == 2 else {
@@ -206,6 +207,7 @@ public final class CompositeRenderer {
     @discardableResult
     public func composite(textures: [MTLTexture], settings: [ChannelSettings], bitDepth: Int,
                           into target: MTLTexture, options: RenderOptions = RenderOptions()) throws -> ClippingCounts? {
+        HeavyWorkProbe.note("render")
         let encoded = try encode(textures: textures, settings: settings, bitDepth: bitDepth, into: target,
                                  options: options)
         try run(encoded.commandBuffer)
@@ -225,6 +227,7 @@ public final class CompositeRenderer {
     public func renderComposite(textures: [MTLTexture], settings: [ChannelSettings], bitDepth: Int,
                                 width: Int, height: Int, scale: Int = 1,
                                 options: RenderOptions = RenderOptions()) throws -> CompositeOutput {
+        HeavyWorkProbe.note("render")
         precondition(scale == 1 || scale == 2, "scale must be 1 or 2")
         precondition(width > 0 && height > 0, "render size must be positive")
         let outW = width * scale, outH = height * scale

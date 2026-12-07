@@ -584,11 +584,15 @@ final class ViewerStateTests: XCTestCase {
 
     // MARK: - Responsiveness
 
+    /// Heavy work (file open, plane reads, GPU upload/render/projection, histograms, image encoding, export
+    /// placement) never runs on the main thread: checked structurally through `HeavyWorkProbe`, which is
+    /// deterministic. The heartbeat stays only as a coarse guard against gross blocking.
     @MainActor
     func testMainActorNeverBlocks() async throws {
         try requireMetal()
         let url = dir.appendingPathComponent("big.lif")
         try SyntheticLIFFile.write([S(name: "Big", width: 1024, height: 1024, channels: 3, depth: 4)], to: url)
+        _ = HeavyWorkProbe.drainMainThreadHits()
         let heartbeat = Heartbeat()
         heartbeat.start()
         let doc = try await ViewerState(renderService: RenderService()).open(url: url)
@@ -597,70 +601,72 @@ final class ViewerStateTests: XCTestCase {
             _ = try await doc.renderCurrent()
         }
         _ = try await doc.renderCurrent(scale: 2)
+        try await doc.autoContrast(channel: nil, low: 0.1, high: 99.9)         // plane histograms
+        _ = try await doc.export(to: dir.appendingPathComponent("big.tif"), options: ExportOptions(format: .tiffRaw))
         doc.setProjection(.max)
         _ = try await doc.renderCurrent()
-        try await doc.autoContrast(channel: nil, low: 0.1, high: 99.9)
+        try await doc.autoContrast(channel: nil, low: 0.1, high: 99.9)         // projection histograms
         _ = try await doc.export(to: dir.appendingPathComponent("big.png"), options: ExportOptions(format: .png))
         _ = try await doc.export(to: dir.appendingPathComponent("big.jpg"),
                                  options: ExportOptions(format: .jpeg, channels: .separate))
+        _ = try await ExportRunner.run(doc, snapshot: doc.exportSnapshot(),          // staging and placement
+                                       plan: ExportPlan(folder: dir, names: ["placed"], fileExtension: "png",
+                                                        policy: .addNumber, options: ExportOptions(format: .png)))
         await heartbeat.stop()
+        XCTAssertEqual(HeavyWorkProbe.drainMainThreadHits(), [], "heavy entry points ran on the main thread")
         let failures = MainActorGapCheck.failures(heartbeat.gaps)
         XCTAssertTrue(failures.isEmpty, failures.joined(separator: "; "))
     }
 
-    /// The checker must catch what the test is for: two deliberate 100 ms blocks of the main actor during a
-    /// heartbeat fail it, while the same run without them passes.
+    /// The checks must catch what they are for: heavy work called on the main thread is recorded, and a
+    /// deliberate 300 ms block of the main actor fails the heartbeat guard, while ordinary jitter passes.
     @MainActor
-    func testMainActorGapCheckCatchesRepeatedBlocks() async throws {
+    func testMainActorChecksCatchDeliberateBlocking() async throws {
+        let url = dir.appendingPathComponent("small.lif")
+        try SyntheticLIFFile.write([S(name: "Small", width: 8, height: 8, channels: 1, depth: 2)], to: url)
+        _ = HeavyWorkProbe.drainMainThreadHits()
+        let file = try LIFFile(url: url)                            // deliberately on the main thread
+        _ = try file.plane(series: 0, channel: 0, z: 1)
+        _ = try Histograms.maxProjection(file, series: 0, channel: 0)
+        XCTAssertEqual(HeavyWorkProbe.drainMainThreadHits(), ["open", "plane", "histogram", "plane", "plane"])
+        let offMain = SendableLIFFile(file: file)
+        _ = try await Task.detached { try offMain.file.plane(series: 0, channel: 0, z: 0) }.value
+        XCTAssertEqual(HeavyWorkProbe.drainMainThreadHits(), [], "off-main work is not recorded")
+
         let heartbeat = Heartbeat()
         heartbeat.start()
         try await Task.sleep(nanoseconds: 100_000_000)
-        usleep(100_000)   // blocks the main actor
-        try await Task.sleep(nanoseconds: 100_000_000)
-        usleep(100_000)
+        usleep(300_000)   // blocks the main actor
         try await Task.sleep(nanoseconds: 100_000_000)
         await heartbeat.stop()
         let failures = MainActorGapCheck.failures(heartbeat.gaps)
-        XCTAssertFalse(failures.isEmpty, "two 100 ms blocks went unnoticed")
-        XCTAssertTrue(failures.contains { $0.contains("gaps over 50 ms") }, failures.joined(separator: "; "))
+        XCTAssertTrue(failures.contains { $0.contains("blocked") }, "a 300 ms block went unnoticed: \(failures)")
 
-        // Pure cases: one slow tick on a busy runner passes; two 100 ms blocks, a single 160 ms block, or a
-        // high p95 fail.
+        // Pure cases: start-up and runner jitter (even a 200 ms hiccup or a slow p95) pass; 250 ms or too few
+        // ticks fail.
         let calm = [TimeInterval](repeating: 0.006, count: 200)
         XCTAssertEqual(MainActorGapCheck.failures([1.0] + calm + [0.052]), [], "the first gap is start-up")
-        XCTAssertFalse(MainActorGapCheck.failures([0.005] + calm + [0.1, 0.1]).isEmpty)
-        XCTAssertFalse(MainActorGapCheck.failures([0.005] + calm + [0.16]).isEmpty)
-        XCTAssertFalse(MainActorGapCheck.failures([0.005] + [TimeInterval](repeating: 0.045, count: 50) + calm).isEmpty)
+        XCTAssertEqual(MainActorGapCheck.failures([0.005] + calm + [0.2, 0.1, 0.1]), [])
+        XCTAssertEqual(MainActorGapCheck.failures([0.005] + [TimeInterval](repeating: 0.045, count: 50) + calm), [])
+        XCTAssertFalse(MainActorGapCheck.failures([0.005] + calm + [0.25]).isEmpty)
         XCTAssertFalse(MainActorGapCheck.failures([0.005, 0.006]).isEmpty, "too few ticks")
     }
 }
 
-/// Judges a main-actor heartbeat (gaps between 5 ms ticks). The intent: no IO, decoding or GPU work runs on
-/// the main actor; such work shows as long gaps (≥ 100 ms for a 1024² × 3-channel render or export),
-/// repeated on every render and export. A shared CI runner also delays a single tick now and then (one
-/// 51.7 ms gap was seen with nothing blocking), so the rules are:
+/// Coarse guard against gross blocking of the main actor, judged from a heartbeat (gaps between 5 ms ticks).
+/// Whether heavy work runs on the main thread is checked structurally (`HeavyWorkProbe`); timing on shared CI
+/// runners is too noisy for finer rules (a p95 rule failed on idle runners at about 45 ms), so the rules are:
 /// - the first gap is ignored (it spans the heartbeat's own start-up);
 /// - more than 5 ticks;
-/// - no gap of 150 ms or more;
-/// - at most one gap over 50 ms (a real block repeats; one slow tick does not);
-/// - the 95th percentile under 40 ms.
-/// Pure, so a meta-test can prove it fails on deliberate blocks without failing the suite.
+/// - no gap of 250 ms or more.
+/// Pure, so a meta-test can prove it fails on a deliberate block without failing the suite.
 enum MainActorGapCheck {
     static func failures(_ allGaps: [TimeInterval]) -> [String] {
         let gaps = Array(allGaps.dropFirst())
         guard gaps.count > 5 else { return ["heartbeat ticked only \(gaps.count) times"] }
-        var out: [String] = []
-        let sorted = gaps.sorted()
-        let maxGap = sorted.last ?? 0
-        if maxGap >= 0.150 { out.append("main actor was blocked for \(ms(maxGap)) ms") }
-        let long = gaps.filter { $0 > 0.050 }
-        if long.count > 1 { out.append("\(long.count) gaps over 50 ms: \(long.map(ms))") }
-        let p95 = sorted[min(sorted.count - 1, Int((Double(sorted.count) * 0.95).rounded(.up)) - 1)]
-        if p95 >= 0.040 { out.append("p95 gap \(ms(p95)) ms over \(gaps.count) ticks") }
-        return out
+        let maxGap = gaps.max() ?? 0
+        return maxGap >= 0.250 ? [String(format: "main actor was blocked for %.1f ms", maxGap * 1000)] : []
     }
-
-    private static func ms(_ t: TimeInterval) -> String { String(format: "%.1f", t * 1000) }
 }
 
 /// Ticks on the main actor every 5 ms and records every gap between ticks (the first one spans start-up).
