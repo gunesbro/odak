@@ -643,14 +643,8 @@ private final class Heartbeat {
     private(set) var gaps: [TimeInterval] = []
     private var last: TimeInterval = 0
     private var task: Task<Void, Never>?
-    /// Keeps macOS from coalescing the 5 ms timer while the heartbeat runs. Once the snapshot tests have made
-    /// the test process an `NSApplication`, a background app's timers can be throttled to ~45 ms even with an
-    /// idle main actor (seen on CI), which this check would misread as blocking.
-    private var activity: NSObjectProtocol?
 
     func start() {
-        activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical],
-                                                         reason: "main-actor heartbeat")
         last = ProcessInfo.processInfo.systemUptime
         task = Task { @MainActor in
             while !Task.isCancelled {
@@ -663,8 +657,6 @@ private final class Heartbeat {
     func stop() async {
         task?.cancel()
         await task?.value
-        if let activity { ProcessInfo.processInfo.endActivity(activity) }
-        activity = nil
     }
 
     private func tick() {
