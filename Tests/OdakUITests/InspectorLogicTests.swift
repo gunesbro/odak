@@ -440,15 +440,44 @@ final class InspectorLogicTests: XCTestCase {
 
     func testAgentsSnippetsAndPorts() {
         let snippets = AppSettings.snippets(port: 7500, bridgePath: "/Applications/Odak.app/Contents/MacOS/odak-mcp")
-        XCTAssertEqual(snippets.map(\.client), ["Claude Code", "Claude Desktop", "Cursor / Codex"])
+        XCTAssertEqual(snippets.map(\.client), ["Claude Code", "Claude Desktop", "Cursor", "Codex"])
         XCTAssertTrue(snippets[0].text.hasSuffix("http://127.0.0.1:7500/mcp"))
         XCTAssertTrue(snippets[1].text.contains("odak-mcp"))
+        XCTAssertTrue(snippets[1].text.contains(#""args": ["--port", "7500"]"#))
+        XCTAssertTrue(snippets[2].text.contains("http://127.0.0.1:7500/mcp"))
+        XCTAssertTrue(snippets[3].text.hasPrefix("[mcp_servers.odak]"))
+        XCTAssertEqual(AppSettings.endpoint(port: 7500), "http://127.0.0.1:7500/mcp")
         XCTAssertTrue(AppSettings.isValidPort(7421))
         XCTAssertFalse(AppSettings.isValidPort(80))
         XCTAssertFalse(AppSettings.isValidPort(70000))
         XCTAssertEqual(AppSettings.defaultGPUBudgetMB, 512)
         XCTAssertEqual(AppSettings.mcpPort(80), 7421, "an invalid stored port reads as the default")
         XCTAssertEqual(AppSettings.mcpPort(8123), 8123)
+    }
+
+    @MainActor
+    func testAgentsStatusTextAndFooterTooltip() {
+        let en = L10n(code: "en"), tr = L10n(code: "tr")
+        XCTAssertEqual(AgentsSettings.statusText(.running(port: 7421), clients: 1, l10n: en), "Running · 1 client")
+        XCTAssertEqual(AgentsSettings.statusText(.running(port: 7421), clients: 3, l10n: en), "Running · 3 clients")
+        XCTAssertEqual(AgentsSettings.statusText(.disabled, clients: 0, l10n: en), "Not running")
+        XCTAssertEqual(AgentsSettings.statusText(.running(port: 7421), clients: 1, l10n: tr), "Çalışıyor · 1 istemci")
+        XCTAssertEqual(MCPStatusView.help(.on(port: 7421, clients: 1), l10n: en),
+                       "MCP server · http://127.0.0.1:7421/mcp · 1 agent connected")
+        XCTAssertEqual(MCPStatusView.help(.on(port: 7421, clients: 2), l10n: en),
+                       "MCP server · http://127.0.0.1:7421/mcp · 2 agents connected")
+        XCTAssertEqual(MCPStatusView.help(.on(port: 7421, clients: 1), l10n: tr),
+                       "MCP sunucusu · http://127.0.0.1:7421/mcp · 1 ajan bağlı")
+        XCTAssertEqual(MCPStatusView.failureText(.portInUse(port: 7421), l10n: en),
+                       MCPController.sentence(for: .portInUse(port: 7421)), "the English UI text is the controller's sentence")
+        XCTAssertEqual(MCPStatusView.failureText(.stoppedUnexpectedly, l10n: en),
+                       MCPController.sentence(for: .stoppedUnexpectedly))
+        XCTAssertEqual(MCPStatusView.failureText(.other("x"), l10n: en), MCPController.sentence(for: .other("x")))
+        XCTAssertNotEqual(MCPStatusView.failureText(.portInUse(port: 7421), l10n: tr),
+                          MCPController.sentence(for: .portInUse(port: 7421)))
+
+        let controller = MCPController(defaults: UserDefaults(suiteName: "odak-12-\(UUID().uuidString)")!, version: "t")
+        XCTAssertEqual(MCPStatus(controller), .off)
     }
 
     // MARK: Fix round 1

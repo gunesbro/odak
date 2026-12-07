@@ -4,20 +4,24 @@ import PackageDescription
 var products: [Product] = [
     .library(name: "LIFKit", targets: ["LIFKit"]),
     .library(name: "LIFMCP", targets: ["LIFMCP"]),
+    .executable(name: "odak-mcp", targets: ["odak-mcp"]),
 ]
 
 var targets: [Target] = [
     .target(name: "LIFKit"),
     .target(name: "LIFMCP"),
+    // The `odak-mcp` stdio bridge: portable logic (headers, forwarding, launch policy) in a library so it is
+    // tested on Linux too; `odak-mcp` itself is a two-line `main.swift`.
+    .target(name: "OdakBridgeCore", dependencies: ["LIFMCP"]),
+    .executableTarget(name: "odak-mcp", dependencies: ["OdakBridgeCore"]),
     .testTarget(name: "LIFKitTests", dependencies: ["LIFKit"], exclude: ["Fixtures"]),
-    .testTarget(name: "LIFMCPTests", dependencies: ["LIFMCP"]),
+    .testTarget(name: "LIFMCPTests", dependencies: ["LIFMCP", "OdakBridgeCore"]),
 ]
 
 #if os(macOS)
 products += [
     .library(name: "LIFRender", targets: ["LIFRender"]),
     .executable(name: "Odak", targets: ["Odak"]),
-    .executable(name: "odak-mcp", targets: ["odak-mcp"]),
 ]
 targets += [
     .target(name: "LIFRender", dependencies: ["LIFKit"], resources: [.process("Shaders.metal")]),
@@ -25,7 +29,6 @@ targets += [
     // SwiftUI views and view models; `Odak` keeps only `@main` and the app delegate so the UI is testable.
     .target(name: "OdakUI", dependencies: ["OdakCore", "LIFKit", "LIFRender"], resources: [.process("Resources")]),
     .executableTarget(name: "Odak", dependencies: ["OdakUI", "OdakCore", "LIFKit", "LIFRender", "LIFMCP"]),
-    .executableTarget(name: "odak-mcp"),
     .testTarget(name: "LIFRenderTests", dependencies: ["LIFRender"]),
     .testTarget(name: "OdakCoreTests", dependencies: ["OdakCore", "LIFMCP"]),
     .testTarget(name: "OdakUITests", dependencies: ["OdakUI", "OdakCore", "LIFKit", "LIFRender", "LIFMCP"]),

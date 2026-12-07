@@ -25,10 +25,26 @@ public final class AppUIBridge: ViewerUIBridge {
     private var adoptable: [URL: OpenDocument] = [:]
     /// Routes a file to its window, or to an empty or new one (the app's `OpenCoordinator`).
     private let route: @MainActor ([URL]) -> Void
+    /// Opens a new window for a file whose document no window claimed in time.
+    private let newWindow: @MainActor (URL) -> Void
     private let defaults: UserDefaults
 
-    public init(route: (@MainActor ([URL]) -> Void)? = nil, defaults: UserDefaults = .standard) {
-        self.route = route ?? { OpenCoordinator.shared.open($0) }
+    /// How long a window may take to claim a document an agent opened before a new window is opened for it.
+    public static let defaultClaimTimeout: Duration = .seconds(1)
+    let claimTimeout: Duration
+
+    /// `newWindow` defaults to `OpenCoordinator.shared.openNewWindow(for:)` with the default `route`, and to
+    /// `route` itself when a custom route is given (tests).
+    public init(route: (@MainActor ([URL]) -> Void)? = nil, newWindow: (@MainActor (URL) -> Void)? = nil,
+                claimTimeout: Duration = AppUIBridge.defaultClaimTimeout, defaults: UserDefaults = .standard) {
+        if let route {
+            self.route = route
+            self.newWindow = newWindow ?? { route([$0]) }
+        } else {
+            self.route = { OpenCoordinator.shared.open($0) }
+            self.newWindow = newWindow ?? { OpenCoordinator.shared.openNewWindow(for: $0) }
+        }
+        self.claimTimeout = claimTimeout
         self.defaults = defaults
     }
 
@@ -104,13 +120,29 @@ public final class AppUIBridge: ViewerUIBridge {
         route([url])   // a file that is already open brings its window forward
     }
 
+    /// Never leaves a document invisible: when no window has claimed the document `claimTimeout` after the
+    /// request (no window could take it, or the request waited for a window that never appeared), a new
+    /// window is opened for it, which then claims it.
     public func openWindow(for document: OpenDocument) {
         if windows[document.id]?.model != nil {
             bringToFront(document: document.id)
             return
         }
-        adoptable[document.file.url.standardizedFileURL] = document
+        let url = document.file.url.standardizedFileURL
+        adoptable[url] = document
         route([document.file.url])
+        let timeout = claimTimeout
+        Task { @MainActor [weak self, weak document] in
+            try? await Task.sleep(for: timeout)
+            guard let self, let document, self.isUnclaimed(document) else { return }
+            self.newWindow(url)
+        }
+    }
+
+    /// True while the agent-opened document still waits for a window: no window shows it and it has not
+    /// been claimed.
+    func isUnclaimed(_ document: OpenDocument) -> Bool {
+        windows[document.id]?.model == nil && adoptable[document.file.url.standardizedFileURL] === document
     }
 }
 

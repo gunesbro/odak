@@ -1,4 +1,5 @@
 import SwiftUI
+import OdakCore
 
 /// The window with no file: a drop zone with the Open button, three dismissible tips and recent files.
 /// No modal onboarding; everything here is also in the menus.
@@ -7,7 +8,8 @@ public struct EmptyStateView: View {
     var isDropTargeted: Bool
     /// A failed open to report: file name and message.
     var failure: (name: String, message: String)?
-    var mcpStatus: MCPStatus
+    /// A fixed MCP status (snapshots); nil follows `MCPController.shared`.
+    var mcpStatus: MCPStatus?
     var onOpen: () -> Void
     var onOpenRecent: (URL) -> Void
     var onDismissFailure: () -> Void
@@ -15,7 +17,7 @@ public struct EmptyStateView: View {
     @Environment(\.l10n) private var l10n
 
     public init(recents: RecentFiles, isDropTargeted: Bool = false, failure: (name: String, message: String)? = nil,
-                mcpStatus: MCPStatus = .off, onOpen: @escaping () -> Void = {},
+                mcpStatus: MCPStatus? = nil, onOpen: @escaping () -> Void = {},
                 onOpenRecent: @escaping (URL) -> Void = { _ in }, onDismissFailure: @escaping () -> Void = {}) {
         self.recents = recents
         self.isDropTargeted = isDropTargeted
@@ -33,7 +35,11 @@ public struct EmptyStateView: View {
                 if let failure { failureBanner(failure) }
                 if !tipsHidden { tips }
                 if !recents.items.isEmpty { recentList }
-                if case .on(let port) = mcpStatus { agentLine(port: port) }
+                if let mcpStatus {
+                    if case .on(let port, _) = mcpStatus { AgentLine(port: port) }
+                } else {
+                    LiveAgentLine()
+                }
             }
             .frame(maxWidth: 760)
             .padding(.horizontal, 32)
@@ -144,14 +150,29 @@ public struct EmptyStateView: View {
             }
         }
     }
+}
 
-    private func agentLine(port: Int) -> some View {
+/// "Agents can open files and export for you — MCP is on at 127.0.0.1:7421."
+struct AgentLine: View {
+    let port: Int
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
         HStack(spacing: 8) {
             Circle().fill(.green).frame(width: 7, height: 7)
             Text(l10n.format("Agents can open files and export for you — MCP is on at 127.0.0.1:%lld.", port))
         }
         .font(.system(size: 12))
         .foregroundStyle(.secondary)
+    }
+}
+
+/// `AgentLine` while `MCPController.shared` runs.
+struct LiveAgentLine: View {
+    @ObservedObject var controller: MCPController = .shared
+
+    var body: some View {
+        if case .running(let port) = controller.status { AgentLine(port: port) }
     }
 }
 

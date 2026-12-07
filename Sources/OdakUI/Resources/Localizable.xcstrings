@@ -1428,16 +1428,6 @@
         }
       }
     },
-    "MCP server · 127.0.0.1:%lld": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "MCP sunucusu · 127.0.0.1:%lld"
-          }
-        }
-      }
-    },
     "Magenta": {
       "localizations": {
         "tr": {
@@ -2694,6 +2684,126 @@
           "stringUnit": {
             "state": "translated",
             "value": "⌘E bu ayarlarla yeniden dışa aktarır"
+          }
+        }
+      }
+    },
+    "MCP starting…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCP başlatılıyor…"
+          }
+        }
+      }
+    },
+    "MCP error": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCP hatası"
+          }
+        }
+      }
+    },
+    "MCP server is starting…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCP sunucusu başlatılıyor…"
+          }
+        }
+      }
+    },
+    "MCP server · %@ · 1 agent connected": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCP sunucusu · %@ · 1 ajan bağlı"
+          }
+        }
+      }
+    },
+    "MCP server · %@ · %lld agents connected": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCP sunucusu · %@ · %lld ajan bağlı"
+          }
+        }
+      }
+    },
+    "Port %lld is in use by another app. Choose another port in Settings ▸ Agents.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld numaralı bağlantı noktasını başka bir uygulama kullanıyor. Ayarlar ▸ Ajanlar’da başka bir bağlantı noktası seçin."
+          }
+        }
+      }
+    },
+    "The MCP server stopped unexpectedly. Turn it off and on again in Settings ▸ Agents.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCP sunucusu beklenmedik şekilde durdu. Ayarlar ▸ Ajanlar’da kapatıp yeniden açın."
+          }
+        }
+      }
+    },
+    "The MCP server couldn’t start: %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCP sunucusu başlatılamadı: %@"
+          }
+        }
+      }
+    },
+    "Starting…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Başlatılıyor…"
+          }
+        }
+      }
+    },
+    "Running · no clients": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çalışıyor · istemci yok"
+          }
+        }
+      }
+    },
+    "Running · 1 client": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çalışıyor · 1 istemci"
+          }
+        }
+      }
+    },
+    "Running · %lld clients": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çalışıyor · %lld istemci"
           }
         }
       }

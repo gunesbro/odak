@@ -265,11 +265,12 @@ struct DefaultFolderPicker: View {
     }
 }
 
-/// Settings ▸ Agents (Settings board). The MCP server itself arrives with Tasks 10–12; these controls store
-/// their values and the status reads "Not running" until then.
+/// Settings ▸ Agents (Settings board): the server switch with its live status, the port (applied when the
+/// field is committed: Return or leaving the field), the endpoint and a snippet per client, each with Copy.
 struct AgentsSettings: View {
     @AppStorage(AppSettings.mcpEnabledKey) private var enabled = true
     @AppStorage(AppSettings.mcpPortKey) private var port = AppSettings.defaultMCPPort
+    @ObservedObject var controller: MCPController = .shared
     @Environment(\.l10n) private var l10n
 
     var body: some View {
@@ -277,25 +278,35 @@ struct AgentsSettings: View {
             LabeledContent(l10n["MCP server"]) {
                 HStack(spacing: 12) {
                     Toggle(l10n["Allow AI agents to control Odak on this Mac"], isOn: $enabled)
-                    // TODO(Task 12): bind to the live server status ("Running · 1 client").
                     HStack(spacing: 5) {
-                        Circle().fill(Color.secondary).frame(width: 7, height: 7)
-                        Text(l10n["Not running"]).font(.system(size: 11)).foregroundStyle(.secondary)
+                        Circle().fill(statusColor).frame(width: 7, height: 7)
+                        Text(Self.statusText(controller.status, clients: controller.clientCount, l10n: l10n))
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                     .accessibilityElement(children: .combine)
                 }
             }
             LabeledContent(l10n["Port"]) {
-                HStack(spacing: 10) {
-                    TextField(l10n["Port"], value: $port, format: .number.grouping(.never))
-                        .labelsHidden()
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 72)
-                        .font(.system(size: 12).monospacedDigit())
-                    Text(AppSettings.isValidPort(port) ? l10n["Loopback only (127.0.0.1). Nothing leaves this Mac."]
-                                                      : l10n["Use a port between 1024 and 65535."])
-                        .font(.system(size: 11))
-                        .foregroundStyle(AppSettings.isValidPort(port) ? Color.secondary : Color.red)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 10) {
+                        // A number field commits on Return or when it loses focus; only then is the port applied.
+                        TextField(l10n["Port"], value: $port, format: .number.grouping(.never))
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 72)
+                            .font(.system(size: 12).monospacedDigit())
+                        Text(AppSettings.isValidPort(port) ? l10n["Loopback only (127.0.0.1). Nothing leaves this Mac."]
+                                                          : l10n["Use a port between 1024 and 65535."])
+                            .font(.system(size: 11))
+                            .foregroundStyle(AppSettings.isValidPort(port) ? Color.secondary : Color.red)
+                    }
+                    if enabled, let failure = controller.lastFailure, case .failed = controller.status {
+                        Text(MCPStatusView.failureText(failure, l10n: l10n))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: 400, alignment: .leading)
+                    }
                 }
             }
             .disabled(!enabled)
@@ -316,6 +327,7 @@ struct AgentsSettings: View {
                             Text(verbatim: snippet.client).font(.system(size: 12, weight: .semibold))
                             Spacer()
                             CopyButton(text: snippet.text)
+                                .accessibilityLabel(l10n.format("Copy %@", snippet.client))
                         }
                         Text(verbatim: snippet.text)
                             .font(.system(size: 11).monospaced())
@@ -335,6 +347,33 @@ struct AgentsSettings: View {
         .formStyle(.columns)
         .toggleStyle(.checkbox)
         .padding(EdgeInsets(top: 20, leading: 28, bottom: 24, trailing: 28))
+        .onChange(of: enabled) { _, _ in controller.applySettings() }
+        .onChange(of: port) { _, new in
+            // An invalid port stays in the field with the red hint; the server keeps its current port.
+            if AppSettings.isValidPort(new) { controller.applySettings() }
+        }
+    }
+
+    private var statusColor: Color {
+        switch controller.status {
+        case .running: return .green
+        case .failed: return .red
+        case .disabled, .starting: return .secondary
+        }
+    }
+
+    /// "Running · 1 client", "Starting…", "Not running".
+    static func statusText(_ status: MCPController.Status, clients: Int, l10n: L10n) -> String {
+        switch status {
+        case .disabled, .failed: return l10n["Not running"]
+        case .starting: return l10n["Starting…"]
+        case .running:
+            switch clients {
+            case 0: return l10n["Running · no clients"]
+            case 1: return l10n["Running · 1 client"]
+            default: return l10n.format("Running · %lld clients", clients)
+            }
+        }
     }
 }
 

@@ -10,11 +10,12 @@ public struct SeriesList: View {
     @ObservedObject var model: WindowModel
     let document: OpenDocument
     @ObservedObject var thumbnails: ThumbnailStore
-    var mcpStatus: MCPStatus = .off
+    /// A fixed status (snapshots and previews); nil follows `MCPController.shared`.
+    var mcpStatus: MCPStatus?
     @Environment(\.l10n) private var l10n
     @State private var collapsed: Set<String> = []
 
-    public init(model: WindowModel, document: OpenDocument, thumbnails: ThumbnailStore, mcpStatus: MCPStatus = .off) {
+    public init(model: WindowModel, document: OpenDocument, thumbnails: ThumbnailStore, mcpStatus: MCPStatus? = nil) {
         self.model = model
         self.document = document
         self.thumbnails = thumbnails
@@ -238,7 +239,7 @@ struct SidebarFooter: View {
     @ObservedObject var model: WindowModel
     @ObservedObject var thumbnails: ThumbnailStore
     let seriesCount: Int
-    let mcpStatus: MCPStatus
+    let mcpStatus: MCPStatus?
     @Environment(\.l10n) private var l10n
 
     var body: some View {
@@ -257,7 +258,11 @@ struct SidebarFooter: View {
             }
             .lineLimit(1)
             Spacer(minLength: 6)
-            MCPStatusView(status: mcpStatus)
+            if let mcpStatus {
+                MCPStatusView(status: mcpStatus)
+            } else {
+                LiveMCPStatusView()
+            }
         }
         .font(.subheadline)
         .foregroundStyle(.secondary)
@@ -274,7 +279,18 @@ struct SidebarFooter: View {
     }
 }
 
-/// The MCP server dot (Tasks 10–12 make it live).
+/// The MCP dot following `MCPController.shared`. Only this small view observes the controller, so a change
+/// of the client count never re-renders the sidebar.
+struct LiveMCPStatusView: View {
+    @ObservedObject var controller: MCPController = .shared
+
+    var body: some View {
+        MCPStatusView(status: MCPStatus(controller))
+    }
+}
+
+/// The MCP server dot: green while running (tooltip: endpoint and connected agents), grey when off or
+/// starting, red when the server could not start.
 struct MCPStatusView: View {
     let status: MCPStatus
     @Environment(\.l10n) private var l10n
@@ -282,23 +298,56 @@ struct MCPStatusView: View {
     var body: some View {
         HStack(spacing: 5) {
             Circle()
-                .fill(isOn ? Color.green : Color.secondary.opacity(0.6))
+                .fill(color)
                 .frame(width: 7, height: 7)
-            Text(isOn ? l10n["MCP on"] : l10n["MCP off"])
+            Text(label)
         }
-        .help(help)
+        .help(Self.help(status, l10n: l10n))
         .accessibilityElement(children: .combine)
+        .accessibilityHint(Self.help(status, l10n: l10n))
     }
 
-    private var isOn: Bool {
-        if case .on = status { return true }
-        return false
-    }
-
-    private var help: String {
+    private var color: Color {
         switch status {
-        case .off: return l10n["MCP server is off"]
-        case .on(let port): return l10n.format("MCP server · 127.0.0.1:%lld", port)
+        case .on: return .green
+        case .failed: return .red
+        case .off, .starting: return Color.secondary.opacity(0.6)
+        }
+    }
+
+    private var label: String {
+        switch status {
+        case .on: return l10n["MCP on"]
+        case .starting: return l10n["MCP starting…"]
+        case .failed: return l10n["MCP error"]
+        case .off: return l10n["MCP off"]
+        }
+    }
+
+    static func help(_ status: MCPStatus, l10n: L10n) -> String {
+        switch status {
+        case .off:
+            return l10n["MCP server is off"]
+        case .starting:
+            return l10n["MCP server is starting…"]
+        case .on(let port, let clients):
+            let endpoint = MCPController.endpoint(port: port)
+            return clients == 1 ? l10n.format("MCP server · %@ · 1 agent connected", endpoint)
+                                : l10n.format("MCP server · %@ · %lld agents connected", endpoint, clients)
+        case .failed(let failure):
+            return failureText(failure, l10n: l10n)
+        }
+    }
+
+    /// The localized form of `MCPController.sentence(for:)`.
+    static func failureText(_ failure: MCPController.Failure, l10n: L10n) -> String {
+        switch failure {
+        case .portInUse(let port):
+            return l10n.format("Port %lld is in use by another app. Choose another port in Settings ▸ Agents.", port)
+        case .stoppedUnexpectedly:
+            return l10n["The MCP server stopped unexpectedly. Turn it off and on again in Settings ▸ Agents."]
+        case .other(let message):
+            return l10n.format("The MCP server couldn’t start: %@", message)
         }
     }
 }

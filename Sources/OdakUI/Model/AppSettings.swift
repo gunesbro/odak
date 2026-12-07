@@ -22,12 +22,12 @@ public enum AppSettings {
     public static let autoContrastOnOpenKey = "autoContrastOnOpen"
     public static let sidecarEnabledKey = "sidecarEnabled"
     public static let gpuBudgetKey = "gpuBudgetMB"
-    public static let mcpEnabledKey = "mcp.enabled"
-    public static let mcpPortKey = "mcp.port"
+    public static let mcpEnabledKey = MCPController.enabledKey
+    public static let mcpPortKey = MCPController.portKey
 
     public static let gpuBudgetChoices = [256, 512, 1024, 2048]
     public static let defaultGPUBudgetMB = RenderService.defaultTextureBudgetBytes / (1024 * 1024)
-    public static let defaultMCPPort = 7421
+    public static let defaultMCPPort = MCPController.defaultPort
 
     /// Applies the stored settings to the running app: appearance, sidecar switch and GPU budget. Called at
     /// launch and whenever Settings changes one of them.
@@ -50,30 +50,27 @@ public enum AppSettings {
         return gpuBudgetChoices.contains(stored) ? stored : defaultGPUBudgetMB
     }
 
-    /// "http://127.0.0.1:7421/mcp".
-    public static func endpoint(port: Int) -> String { "http://127.0.0.1:\(port)/mcp" }
+    /// "http://127.0.0.1:7421/mcp" (never `localhost`: the server binds IPv4 loopback only).
+    public static func endpoint(port: Int) -> String { MCPController.endpoint(port: port) }
 
-    /// The stored MCP port if valid, else the default. TODO(Task 12): the server must read the port through
-    /// this, never the raw value.
-    public static func mcpPort(_ stored: Int) -> Int { isValidPort(stored) ? stored : defaultMCPPort }
+    /// The stored MCP port if valid, else the default; the server reads the port only through this.
+    public static func mcpPort(_ stored: Int) -> Int { MCPController.validatedPort(stored) }
 
     /// Valid listening ports for the MCP server (unprivileged).
-    public static func isValidPort(_ port: Int) -> Bool { (1024...65535).contains(port) }
+    public static func isValidPort(_ port: Int) -> Bool { MCPController.isValidPort(port) }
 
-    /// The stdio bridge next to the running executable (inside the app bundle: Contents/MacOS/odak-mcp).
-    public static var bridgePath: String {
-        let executable = Bundle.main.executableURL ?? URL(fileURLWithPath: "/Applications/Odak.app/Contents/MacOS/Odak")
-        return executable.deletingLastPathComponent().appendingPathComponent("odak-mcp").path
-    }
+    /// The stdio bridge (inside the app bundle: Contents/MacOS/odak-mcp).
+    public static var bridgePath: String { MCPController.bridgePath }
+
+    /// The clients with a snippet box in Settings ▸ Agents (the endpoint row covers the generic case).
+    public static let snippetClients: [MCPController.ClientKind] = [.claudeCode, .claudeDesktop, .cursor, .codex]
 
     /// The ready-made client snippets of Settings ▸ Agents.
     public static func snippets(port: Int, bridgePath: String = AppSettings.bridgePath) -> [Snippet] {
-        let url = endpoint(port: port)
-        return [
-            Snippet(client: "Claude Code", text: "claude mcp add --transport http odak \(url)"),
-            Snippet(client: "Claude Desktop", text: "\"odak\": { \"command\": \"\(bridgePath)\" }"),
-            Snippet(client: "Cursor / Codex", text: "\"odak\": { \"url\": \"\(url)\" }"),
-        ]
+        snippetClients.map { client in
+            Snippet(client: client.displayName,
+                    text: MCPController.configSnippet(for: client, port: port, bridgePath: bridgePath))
+        }
     }
 
     public struct Snippet: Equatable, Sendable, Identifiable {

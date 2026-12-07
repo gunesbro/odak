@@ -45,6 +45,10 @@ jobs:
           du -sh .build/release/*.bundle
           # Size as shipped (symbols stripped, as Task 13's packaging will do); diagnostic only.
           cp .build/release/Odak /tmp/Odak-stripped && strip -x /tmp/Odak-stripped && ls -l /tmp/Odak-stripped
+          ls -l .build/release/odak-mcp
+          cp .build/release/odak-mcp /tmp/odak-mcp-stripped && strip -x /tmp/odak-mcp-stripped && ls -l /tmp/odak-mcp-stripped
+          # The bridge answers --help and exits 0 without touching stdout.
+          .build/release/odak-mcp --help 2>/dev/null; test $? -eq 0
       - uses: actions/upload-artifact@v4
         with:
           name: odak-binaries

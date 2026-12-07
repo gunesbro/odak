@@ -28,6 +28,15 @@ final class MCPUIBridgeTests: XCTestCase {
         return url
     }
 
+    private func waitUntil(timeout: TimeInterval, _ condition: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        return condition()
+    }
+
     private func texts(_ r: ToolResult) -> [String] {
         r.content.compactMap { c -> String? in if case .text(let s) = c { return s }; return nil }
     }
@@ -61,6 +70,56 @@ final class MCPUIBridgeTests: XCTestCase {
         await window.close()
         bridge.bringToFront(document: DocumentID(raw: 1))
         XCTAssertEqual(routed.count, 2, "unregistered on close")
+    }
+
+    /// Task 12: an agent-opened document that no window claims within the claim timeout gets a new window;
+    /// one that is claimed in time does not.
+    @MainActor
+    func testUnclaimedAgentDocumentGetsANewWindow() async throws {
+        let viewer = ViewerState(renderService: RenderService())
+        viewer.sidecarEnabled = false
+        let url = try sample()
+
+        // Nothing claims it (the route request went nowhere): a new window is requested once.
+        var routed: [URL] = []
+        var opened: [URL] = []
+        let bridge = AppUIBridge(route: { routed += $0 }, newWindow: { opened.append($0) },
+                                 claimTimeout: .milliseconds(100))
+        let doc = try await viewer.open(url: url)
+        bridge.openWindow(for: doc)
+        XCTAssertEqual(routed.count, 1)
+        XCTAssertTrue(bridge.isUnclaimed(doc))
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertTrue(opened.isEmpty, "not before the timeout")
+        let fired = await waitUntil(timeout: 2) { opened.count == 1 }
+        XCTAssertTrue(fired)
+        XCTAssertEqual(opened, [url.standardizedFileURL])
+        // The new window still adopts the waiting document instead of opening the file again.
+        let claimed = bridge.claim(url, in: viewer)
+        XCTAssertTrue(claimed === doc)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(opened.count, 1, "requested once")
+
+        // Claimed in time: no extra window.
+        var opened2: [URL] = []
+        let bridge2 = AppUIBridge(route: { _ in }, newWindow: { opened2.append($0) }, claimTimeout: .milliseconds(100))
+        let url2 = try sample("b.lif")
+        let doc2 = try await viewer.open(url: url2)
+        bridge2.openWindow(for: doc2)
+        XCTAssertTrue(bridge2.claim(url2, in: viewer) === doc2)
+        XCTAssertFalse(bridge2.isUnclaimed(doc2))
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(opened2.isEmpty)
+
+        // The default without a custom handler retries through the route, and the production default
+        // timeout is one second.
+        XCTAssertEqual(AppUIBridge.defaultClaimTimeout, .seconds(1))
+        var routed3: [URL] = []
+        let bridge3 = AppUIBridge(route: { routed3 += $0 }, claimTimeout: .milliseconds(50))
+        let doc3 = try await viewer.open(url: try sample("c.lif"))
+        bridge3.openWindow(for: doc3)
+        let retried = await waitUntil(timeout: 2) { routed3.count == 2 }
+        XCTAssertTrue(retried, "routed \(routed3.count) times")
     }
 
     func testViewportSnapshotDrawsTheVisibleRegionAndScaleBar() throws {

@@ -63,6 +63,32 @@ public final class OpenCoordinator: ObservableObject {
         self.openWindow = openWindow
     }
 
+    /// The menu bar's `openWindow` (`OdakCommands`), available before any window exists. Used only by
+    /// `openNewWindow(for:)`, so a document an agent opened while no window is open still gets one; ordinary
+    /// requests at launch keep waiting for the first window (no extra window next to the launch window).
+    private var menuOpenWindow: OpenWindowAction?
+
+    /// Returns whether the action was taken (the first one is kept).
+    @discardableResult
+    public func captureOpenWindow(_ action: OpenWindowAction) -> Bool {
+        guard menuOpenWindow == nil else { return false }
+        menuOpenWindow = action
+        return true
+    }
+
+    /// Opens a new window for `url` (an agent-opened document no window claimed): withdraws it from the
+    /// waiting requests and asks SwiftUI for a window presenting it. Without an `openWindow` action yet the
+    /// request waits for the first window, which claims it.
+    public func openNewWindow(for url: URL) {
+        let url = url.standardizedFileURL
+        guard let openWindow = openWindow ?? menuOpenWindow else {
+            if !pending.contains(url) { pending.append(url) }
+            return
+        }
+        pending.removeAll { $0 == url }
+        openWindow(value: url)
+    }
+
     /// A window without a file registers how to load one; it immediately takes a waiting request.
     func registerEmpty(_ id: UUID, load: @escaping (URL) -> Void) {
         openFiles[id] = nil

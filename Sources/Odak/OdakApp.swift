@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import OdakCore
 import OdakUI
+import LIFMCP
 
 /// Odak: one window per .lif file (the macOS document-window model; the system's window tabbing merges
 /// windows into tabs when the user prefers tabs). The views live in OdakUI so they can be tested.
@@ -30,15 +31,30 @@ struct OdakApp: App {
 /// AppKit hooks SwiftUI does not cover: saving sidecars on quit and files opened from Finder or the Dock.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    /// Applies the stored appearance, sidecar switch and GPU budget before the first window opens.
+    /// Applies the stored appearance, sidecar switch and GPU budget before the first window opens, then
+    /// starts the MCP server (Settings ▸ Agents) once the first window is on screen.
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppSettings.apply()
+        let controller = MCPController.shared
+        controller.hostFactory = {
+            ViewerMCPHost(viewer: .shared, bridge: AppUIBridge.shared, exportSettings: ExportSettingsStore.shared)
+        }
+        // Off the launch path: the next main-queue turn comes after SwiftUI has put up the first window, and
+        // the listener itself becomes ready on its own queue (`start()` returns at once).
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { controller.applySettings() }
+        }
     }
 
     /// Display settings are saved with a 500 ms debounce; write anything pending before the process exits.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         ViewerState.shared.flushAllSidecarsNow()
         return .terminateNow
+    }
+
+    /// Closes the MCP listener and its connections before the process exits.
+    func applicationWillTerminate(_ notification: Notification) {
+        MCPController.shared.stop()
     }
 
     /// Files dropped on the Dock icon or opened from Finder (once the bundle declares the type, Task 13).

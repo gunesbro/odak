@@ -18,12 +18,16 @@ public struct OdakCommands: Commands {
     let l10n: L10n
     @FocusedObject private var window: WindowModel?
     @FocusedObject private var canvasFocus: CanvasFocus?
+    @Environment(\.openWindow) private var openWindow
 
     public init(l10n: L10n) {
         self.l10n = l10n
     }
 
     public var body: some Commands {
+        // The menu bar exists before any window: hand its `openWindow` to the coordinator so documents an
+        // agent opens while no window is open still get one.
+        let _ = OpenCoordinator.shared.captureOpenWindow(openWindow)
         SidebarCommands()
         InspectorCommands()
 

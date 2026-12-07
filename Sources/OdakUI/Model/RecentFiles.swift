@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import OdakCore
 
 /// One entry of File ▸ Open Recent and the empty window's Recent list.
 public struct RecentFile: Codable, Equatable, Identifiable, Sendable {
@@ -58,9 +59,22 @@ public final class RecentFiles: ObservableObject {
     }
 }
 
-/// State of the embedded MCP server, shown as a dot in the sidebar footer. Tasks 10–12 drive it; until then
-/// it is `.off`.
+/// State of the embedded MCP server, shown as a dot in the sidebar footer and the empty window
+/// (`MCPController` drives it through `init(_:)`).
 public enum MCPStatus: Equatable, Sendable {
     case off
-    case on(port: Int)
+    case starting
+    case on(port: Int, clients: Int = 0)
+    /// The server could not start; the sentence explains why (localized by the view).
+    case failed(MCPController.Failure)
+
+    @MainActor
+    public init(_ controller: MCPController) {
+        switch controller.status {
+        case .disabled: self = .off
+        case .starting: self = .starting
+        case .running(let port): self = .on(port: port, clients: controller.clientCount)
+        case .failed(let message): self = .failed(controller.lastFailure ?? .other(message))
+        }
+    }
 }
