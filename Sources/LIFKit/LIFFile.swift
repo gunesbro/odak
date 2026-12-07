@@ -117,7 +117,14 @@ public final class LIFFile {
     public func autoContrast(series: Int, channel: Int, z: Int,
                              lowPercentile: Double = 0.1, highPercentile: Double = 99.9) throws -> (min: Int, max: Int) {
         let bins = try histogram(series: series, channel: channel, z: z)
-        let bitDepth = self.series[series].channels[channel].bitDepth
+        return Self.autoContrastLimits(bins: bins, bitDepth: self.series[series].channels[channel].bitDepth,
+                                       lowPercentile: lowPercentile, highPercentile: highPercentile)
+    }
+
+    /// Percentile stretch limits in sample units from a 256-bin histogram (any source: one plane or a
+    /// max projection). For >8-bit data the max is the top edge of its bin.
+    public static func autoContrastLimits(bins: [Int], bitDepth: Int, lowPercentile: Double = 0.1,
+                                          highPercentile: Double = 99.9) -> (min: Int, max: Int) {
         let shift = max(bitDepth - 8, 0)
         let total = bins.reduce(0, +)
         guard total > 0 else { return (0, (1 << bitDepth) - 1) }
@@ -132,8 +139,6 @@ public final class LIFFile {
             if Double(cum) >= highTarget { hi = i; break }
         }
         let loBin = min(lo ?? 0, hi)
-        let minV = loBin << shift
-        let maxV = ((hi + 1) << shift) - 1
-        return (minV, maxV)
+        return (loBin << shift, ((hi + 1) << shift) - 1)
     }
 }

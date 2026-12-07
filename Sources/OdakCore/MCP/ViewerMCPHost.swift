@@ -317,10 +317,12 @@ public final class ViewerMCPHost: LIFMCPHost {
             return doc
         }
         try await doc.autoContrast(channel: channel, low: low, high: high)   // histograms off the main actor
-        let state = await MainActor.run { self.state(doc) }
+        let (state, projected) = await MainActor.run {
+            (self.state(doc), doc.projection == .max && doc.seriesInfo.depth > 1)
+        }
         let which = channel.map { "channel \($0)" } ?? "every channel"
         return .changed("Contrast of \(which) stretched to the \(Self.number(low))–\(Self.number(high)) percentiles "
-                        + "of the current Z plane.", state: state)
+                        + (projected ? "of the max projection." : "of the current Z plane."), state: state)
     }
 
     func setZ(_ args: ToolArguments) async throws -> ToolResult {

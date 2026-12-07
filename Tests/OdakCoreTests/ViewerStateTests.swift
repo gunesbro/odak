@@ -208,6 +208,32 @@ final class ViewerStateTests: XCTestCase {
         }
     }
 
+    /// In max-projection mode Auto Contrast stretches to the projection's histogram (what the channel cards and
+    /// get_histogram show), not to the current Z plane: the brightest pixels sit in the last, non-current slice.
+    @MainActor
+    func testAutoContrastInMaxProjectionUsesProjectionHistogram() async throws {
+        for bits in [8, 12] {
+            let url = dir.appendingPathComponent("mip\(bits).lif")
+            try SyntheticLIFFile.write([S(name: "Stack", width: 16, height: 12, channels: 2, depth: 5, bits: bits)], to: url)
+            let doc = try await ViewerState(renderService: RenderService()).open(url: url)
+            try doc.setZ(0)
+            doc.setProjection(.max)
+            try await doc.autoContrast(channel: nil, low: 0.1, high: 99.9)
+            for c in 0..<2 {
+                let mip = LIFFile.autoContrastLimits(bins: try Histograms.maxProjection(doc.file, series: 0, channel: c),
+                                                     bitDepth: bits, lowPercentile: 0.1, highPercentile: 99.9)
+                let plane = try doc.file.autoContrast(series: 0, channel: c, z: 0, lowPercentile: 0.1, highPercentile: 99.9)
+                XCTAssertGreaterThan(mip.max, plane.max, "\(bits)-bit channel \(c): the projection is brighter")
+                XCTAssertEqual(doc.currentSettings[c].min, mip.min, "\(bits)-bit channel \(c)")
+                XCTAssertEqual(doc.currentSettings[c].max, mip.max, "\(bits)-bit channel \(c)")
+            }
+            doc.setProjection(.none)
+            try await doc.autoContrast(channel: 0, low: 0.1, high: 99.9)
+            let plane = try doc.file.autoContrast(series: 0, channel: 0, z: 0, lowPercentile: 0.1, highPercentile: 99.9)
+            XCTAssertEqual(doc.currentSettings[0].max, plane.max, "back on a Z plane, the plane's histogram is used")
+        }
+    }
+
     @MainActor
     func testSelectUnreadableSeriesThrowsAndKeepsSelection() async throws {
         let url = dir.appendingPathComponent("broken.lif")

@@ -117,7 +117,7 @@ work on the files you open, and on files they open with `open_file`; each gets a
 | `select_series` | Shows another series (Z goes to the middle plane, projection resets). |
 | `get_state` | Reads the view: series, Z, projection, zoom, clipping overlay, solo, undo/redo and every channel's settings. |
 | `set_channel` | Changes one channel's visibility, colour, min/max or gamma. |
-| `auto_contrast` | Sets min/max from histogram percentiles of the current plane. |
+| `auto_contrast` | Sets min/max from histogram percentiles of what is shown (the current plane or the max projection). |
 | `set_z` | Shows another Z plane (0-based). |
 | `set_projection` | Switches between a single plane and the max projection. |
 | `get_histogram` | Returns the 256-bin histogram of a channel as shown. |

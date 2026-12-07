@@ -129,8 +129,9 @@ public enum ToolCatalog {
 
     public static let autoContrast = ToolSpec(
         name: "auto_contrast",
-        description: "Set min/max of one channel or all channels from percentiles of the current Z plane's "
-            + "histogram (a percentile stretch). Returns the new view state.",
+        description: "Set min/max of one channel or all channels from percentiles of the histogram of what is "
+            + "shown: the current Z plane, or the max projection with projection \"max\" (a percentile stretch, "
+            + "matching get_histogram). Returns the new view state.",
         inputSchema: object([
             "document": document,
             "channel": channelOrAll,

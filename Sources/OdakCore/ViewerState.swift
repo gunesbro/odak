@@ -296,8 +296,9 @@ public final class OpenDocument: ObservableObject, Identifiable {
         }
     }
 
-    /// Percentile stretch of one channel (nil: every channel) at the current Z. Histograms are computed
-    /// off the main actor; the result is applied to the series that was selected when the call started.
+    /// Percentile stretch of one channel (nil: every channel) of what is shown: the current Z plane, or the max
+    /// projection's histogram (`Histograms.maxProjection`, as the channel cards and `get_histogram` show) in
+    /// max-projection mode. Histograms are computed off the main actor; the result is applied to the series that was selected when the call started.
     public func autoContrast(channel: Int? = nil, low: Double = 0.1, high: Double = 99.9) async throws {
         try await autoContrast(channel: channel, low: low, high: high, recordUndo: true)
     }
@@ -313,11 +314,19 @@ public final class OpenDocument: ObservableObject, Identifiable {
         let channels = channel.map { [$0] } ?? Array(info.channels.indices)
         let ref = SendableLIFFile(file: file)
         let series = selectedSeries
-        let z = self.z
+        let z = self.z, t = self.t
+        let projected = projection == .max && info.depth > 1
         let limits = try await Task.detached(priority: .userInitiated) { () throws -> [AutoLimit] in
             try channels.map { c in
-                let r = try ref.file.autoContrast(series: series, channel: c, z: z,
+                let r: (min: Int, max: Int)
+                if projected {
+                    let bins = try Histograms.maxProjection(ref.file, series: series, channel: c, t: t)
+                    r = LIFFile.autoContrastLimits(bins: bins, bitDepth: info.channels[c].bitDepth,
+                                                   lowPercentile: low, highPercentile: high)
+                } else {
+                    r = try ref.file.autoContrast(series: series, channel: c, z: z,
                                                   lowPercentile: low, highPercentile: high)
+                }
                 return AutoLimit(channel: c, min: r.min, max: r.max)
             }
         }.value
