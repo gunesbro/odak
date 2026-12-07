@@ -391,3 +391,33 @@ private struct RenderingPill: View {
         StatusPill(text: l10n["Rendering…"], detail: l10n["You can work while the rest loads"])
     }
 }
+
+extension SnapshotTests {
+    // MARK: Task 14: clipping overlay and solo (ClippingSolo board)
+
+    @MainActor
+    func testClippingAndSolo() throws {
+        let model = try openModel()
+        let doc = try XCTUnwrap(model.document)
+        model.inspectorTab = .channels
+        try doc.setChannel(1, min: 12, max: 120, gamma: 1.2)
+        doc.soloChannel(1)
+        doc.clippingOverlay = true
+        let stats = ClippingStats(below: 0.021, atOrAbove: 0.004,
+                                  channels: [1: ClippingStats.Channel(below: 0.021, atOrAbove: 0.004)])
+        model.clipping.update(stats)
+        try snapshot("clipping-solo-inspector", size: CGSize(width: 320, height: 620), settle: 1.0) {
+            InspectorView(model: model, document: doc)
+        }
+        let size = CGSize(width: 900, height: 300)
+        let image = stubImage(width: 900, height: 300)
+        try snapshot("clipping-solo-canvas", size: size) {
+            Image(decorative: image, scale: 1)
+                .resizable()
+                .overlay(alignment: .topLeading) {
+                    CanvasStatusChips(document: doc, clipping: model.clipping) {}.padding(12)
+                }
+        }
+        closeModel(model)
+    }
+}
