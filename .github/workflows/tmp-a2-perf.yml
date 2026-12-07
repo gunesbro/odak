@@ -1,0 +1,21 @@
+name: TMP A2 perf check
+on: push
+jobs:
+  macos-release:
+    if: github.ref == 'refs/heads/tmp-a2-perfcheck'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          X=$(ls -d /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -1); if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+      - run: |
+          cat > Package.swift <<'M'
+          // swift-tools-version: 5.10
+          import PackageDescription
+          let s: [SwiftSetting] = [.enableExperimentalFeature("StrictConcurrency")]
+          let package = Package(name: "P", platforms: [.macOS(.v14)], targets: [
+            .target(name: "LIFKit", swiftSettings: s),
+            .target(name: "LIFAnalysis", dependencies: ["LIFKit"], swiftSettings: s),
+            .testTarget(name: "LIFAnalysisTests", dependencies: ["LIFAnalysis", "LIFKit"], swiftSettings: s)])
+          M
+          swift test -c release -Xswiftc -enable-testing --filter SegmentationPerformanceTests
