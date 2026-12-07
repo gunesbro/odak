@@ -89,6 +89,12 @@ jobs:
           swiftc -O Scripts/gen-large-lif.swift -o "$RUNNER_TEMP/gen-large-lif"
           "$RUNNER_TEMP/gen-large-lif" "$RUNNER_TEMP/small.lif" --gb 0.1
           .build/release/odak-bench "$RUNNER_TEMP/small.lif"
+          # TEMPORARY (Task 17): A/B of -Osize vs -O for OdakCore/OdakUI/Odak on the same runner, interleaved.
+          ODAK_NO_OSIZE=1 swift build -c release --product odak-bench --scratch-path .build-speed
+          for i in 1 2 3 4; do
+            echo "== -Osize run $i"; .build/release/odak-bench "$RUNNER_TEMP/small.lif" | grep -E "first image =|each|first visit|steps p50|steps p95|cold"
+            echo "== -O run $i"; .build-speed/release/odak-bench "$RUNNER_TEMP/small.lif" | grep -E "first image =|each|first visit|steps p50|steps p95|cold"
+          done
           rm -f "$RUNNER_TEMP/small.lif"
       - name: Upload Odak-arm64 (zipped, ad-hoc signed app)
         uses: actions/upload-artifact@v4

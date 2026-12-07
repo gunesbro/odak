@@ -1,5 +1,6 @@
 // swift-tools-version: 5.10
 import PackageDescription
+import Foundation
 
 var products: [Product] = [
     .library(name: "LIFKit", targets: ["LIFKit"]),
@@ -44,7 +45,9 @@ for target in targets {
 
 // Release builds of the UI-side targets optimise for size (binary budget, owner ruling 2026-12-07); the hot paths
 // in LIFKit and LIFRender keep -O. `unsafeFlags` is fine here: Odak is a root package, never a dependency.
-for target in targets where ["OdakCore", "OdakUI", "Odak"].contains(target.name) {
+// ODAK_NO_OSIZE=1 builds them with -O instead (A/B performance runs).
+let sizeOptimised = ProcessInfo.processInfo.environment["ODAK_NO_OSIZE"] == nil
+for target in targets where sizeOptimised && ["OdakCore", "OdakUI", "Odak"].contains(target.name) {
     target.swiftSettings = (target.swiftSettings ?? []) + [.unsafeFlags(["-Osize"], .when(configuration: .release))]
 }
 

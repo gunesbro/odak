@@ -298,7 +298,7 @@ public final class WindowModel: ObservableObject {
     }
 
     public func toggleProjection() {
-        guard let doc = document, doc.seriesInfo.depth > 1 else { return }
+        guard let doc = document, !isMultiSelect, doc.seriesInfo.depth > 1 else { return }
         doc.setProjection(doc.projection == .max ? .none : .max)
     }
 
