@@ -103,7 +103,8 @@ public actor StdioBridge {
     let log: @Sendable (String) -> Void
     private let slots: AsyncSemaphore
 
-    public static let maxLineBytes = 16 * 1024 * 1024
+    /// The server's body cap: a longer line would only travel to Odak to be refused with 413.
+    public static let maxLineBytes = HTTPServer.defaultMaxBodyBytes
     public static let defaultMaxInFlight = 8
 
     /// The legacy protocol version `initialize` negotiated, sent as `MCP-Protocol-Version` on later legacy

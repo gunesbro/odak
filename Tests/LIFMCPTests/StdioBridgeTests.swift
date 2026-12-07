@@ -389,7 +389,8 @@ final class StdioBridgeTests: XCTestCase {
 
         let big = try JSONValue(parsing: StdioBridge.tooLargeLine(prefix: Data(#"{"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"x":"aaaa"#.utf8)))
         XCTAssertEqual(big["error"]?["code"], .int(JSONRPCErrorCode.invalidRequest))
-        XCTAssertTrue(big["error"]?["message"]?.stringValue?.hasPrefix("Request too large") ?? false)
+        XCTAssertEqual(big["error"]?["message"]?.stringValue, "Request too large (the limit is 8 MiB per line)")
+        XCTAssertEqual(StdioBridge.maxLineBytes, HTTPServer.defaultMaxBodyBytes, "the bridge refuses what the server would")
         XCTAssertEqual(big["id"], 42)
         XCTAssertEqual(StdioBridge.requestID(inPrefix: Data(#"{ "id" : "a-1", "method":"x""#.utf8)), "a-1")
         XCTAssertNil(StdioBridge.requestID(inPrefix: Data(#"{"jsonrpc":"2.0","method":"x","params":{"#.utf8)))
