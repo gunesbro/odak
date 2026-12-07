@@ -101,23 +101,40 @@ public final class AppUIBridge: ViewerUIBridge {
               !CanvasModel.isTooLarge(width: doc.seriesInfo.width, height: doc.seriesInfo.height) else { return nil }
         let revision = doc.revision
         var image: CGImage?
+        var tiles: [TileImage] = []
         var shown = revision
         if await model.canvas.waitForFrame(revision: revision, timeout: Self.frameWait),
            let current = model.canvas.image, let delivered = model.canvas.imageRevision {
             image = current
+            tiles = model.canvas.tiles
             shown = delivered
         } else if let fresh = try? await doc.renderCurrent() {
             image = fresh.image
+            tiles = fresh.tiles
             shown = fresh.revision
         }
+        if doc.viewMode != .split { tiles = [] }
         // The window may have closed or changed document while waiting.
         guard let image, model.document === doc else { return nil }
         let viewSize = model.viewport.viewSize
         guard viewSize.width > 0, viewSize.height > 0 else { return nil }
         let showScaleBar = defaults.object(forKey: Self.showScaleBarKey) as? Bool ?? true
-        let input = ViewportSnapshot(image: image, viewSize: viewSize, transform: model.viewport.transform,
+        var input = ViewportSnapshot(image: image, viewSize: viewSize, transform: model.viewport.transform,
                                      maxPixels: maxPixels,
                                      scaleBarPixelSize: showScaleBar ? doc.seriesInfo.pixelSizeMicrons.x : nil)
+        if !tiles.isEmpty {
+            // The split view: every tile in the window's grid, with its label; the scale bar on the last tile.
+            let settings = doc.currentSettings
+            let l10n = L10n(AppLanguage(rawValue: defaults.string(forKey: AppLanguage.storageKey) ?? "") ?? .system)
+            input.tiles = tiles.map { tile in
+                let swatches: [SIMD3<Float>] = tile.tile.channel.map { settings.indices.contains($0) ? [ViewerFormat.swatch(settings[$0])] : [] }
+                    ?? settings.filter(\.visible).map(ViewerFormat.swatch)
+                let label = tile.tile.channel.map { ViewerFormat.channelName($0, l10n: l10n) } ?? l10n["Merge"]
+                return PanelTile(image: tile.image, label: doc.splitShowsLabels ? label : "", swatches: swatches)
+            }
+            let canvas = model.viewport.canvasSize
+            input.canvasSize = canvas.width > 0 && canvas.height > 0 ? canvas : viewSize
+        }
         // Drawing (and the scale bar) off the main actor.
         guard let output = await Task.detached(priority: .userInitiated, operation: { input.render() }).value else {
             return nil
@@ -182,6 +199,10 @@ struct ViewportSnapshot: @unchecked Sendable {
     let maxPixels: Int
     /// µm per image pixel, or nil for no scale bar.
     let scaleBarPixelSize: Double?
+    /// The split view's tiles (labels empty when hidden); `viewSize` is then one tile's size.
+    var tiles: [PanelTile] = []
+    /// The split view's grid area in points.
+    var canvasSize: CGSize = .zero
 
     struct Output: @unchecked Sendable {
         let image: CGImage
@@ -189,10 +210,63 @@ struct ViewportSnapshot: @unchecked Sendable {
 
     /// Output pixels per view point: the longer side fills `maxPixels`, at most 2 (a Retina backing store).
     var pixelsPerPoint: CGFloat {
-        min(2, CGFloat(maxPixels) / max(viewSize.width, viewSize.height))
+        let size = tiles.isEmpty ? viewSize : canvasSize
+        return min(2, CGFloat(maxPixels) / max(size.width, size.height))
     }
 
     func render() -> Output? {
+        tiles.isEmpty ? renderComposite() : renderSplit()
+    }
+
+    /// The split view as the window shows it: the grid of tiles on black, gutters in the grid colour.
+    private func renderSplit() -> Output? {
+        let k = pixelsPerPoint
+        let width = max(1, Int((canvasSize.width * k).rounded()))
+        let height = max(1, Int((canvasSize.height * k).rounded()))
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let first = tiles.first?.image else { return nil }
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let aspect = first.height > 0 ? CGFloat(first.width) / CGFloat(first.height) : nil
+        // Grid frames (top-left origin) in output pixels, flipped to the context's bottom-left origin.
+        let frames = SplitGrid.frames(count: tiles.count, in: canvasSize, gutter: SplitGrid.gutter, aspect: aspect)
+            .map { CGRect(x: $0.minX * k, y: (canvasSize.height - $0.maxY) * k, width: $0.width * k,
+                          height: $0.height * k) }
+        if let union = frames.first.map({ frames.dropFirst().reduce($0) { $0.union($1) } }) {
+            context.setFillColor(SplitGrid.gutterColor)
+            context.fill(union)
+        }
+        context.interpolationQuality = transform.scale * k >= 1 ? .none : .high
+        for (i, (tile, frame)) in zip(tiles, frames).enumerated() where frame.width >= 1 && frame.height >= 1 {
+            context.saveGState()
+            context.clip(to: frame)
+            context.setFillColor(CGColor(gray: 0, alpha: 1))
+            context.fill(frame)
+            let local = transform.imageFrame(image: CGSize(width: tile.image.width, height: tile.image.height),
+                                             view: CGSize(width: frame.width / k, height: frame.height / k))
+            context.draw(tile.image, in: CGRect(x: frame.minX + local.minX * k, y: frame.minY + local.minY * k,
+                                                width: local.width * k, height: local.height * k))
+            context.restoreGState()
+            if !tile.label.isEmpty {
+                // The 22-point chip, 8 points in from the tile's top left.
+                PanelComposer.drawLabel(tile.label, swatches: tile.swatches,
+                                        in: frame.insetBy(dx: 8 * k - 11 * 0.72 * k, dy: 8 * k - 11 * 0.72 * k),
+                                        context: context, fontSize: 11 * k)
+            }
+            if i == tiles.count - 1, let pixel = scaleBarPixelSize, pixel > 0, transform.scale > 0,
+               let snapshot = context.makeImage(),
+               let crop = snapshot.cropping(to: CGRect(x: frame.minX, y: CGFloat(height) - frame.maxY,
+                                                      width: frame.width, height: frame.height)) {
+                let barred = ScaleBar.draw(on: crop, pixelSizeMicrons: pixel / Double(transform.scale * k))
+                context.draw(barred, in: frame)
+            }
+        }
+        return context.makeImage().map(Output.init(image:))
+    }
+
+    private func renderComposite() -> Output? {
         let k = pixelsPerPoint
         let width = max(1, Int((viewSize.width * k).rounded()))
         let height = max(1, Int((viewSize.height * k).rounded()))

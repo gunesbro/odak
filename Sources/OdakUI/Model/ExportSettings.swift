@@ -99,6 +99,13 @@ public struct DestinationMenuModel: Equatable, Sendable {
     static func resolved(_ path: String) -> String { FolderPath.resolved(path) }
 }
 
+/// The export sheet's Channels choice: one composite, one file per channel, or the split view's panel.
+public enum ExportLayout: String, Codable, CaseIterable, Sendable {
+    case composite, separate
+    /// "Panel (as shown)": one montage of the channel tiles and the merge, as the split view shows them.
+    case panel
+}
+
 /// Every choice of the export sheet except the destination. Two copies are stored: the defaults (Settings ▸
 /// Export; the sheet and the inspector presets start from them) and the last used (what ⌘E repeats).
 public struct ExportPreferences: Codable, Equatable, Sendable {
@@ -125,8 +132,25 @@ public struct ExportPreferences: Codable, Equatable, Sendable {
     public var conflict: ConflictPolicy = .addNumber
     /// Series name, objective, pixel size and channel names in the file (see `ExportOptions.embedMetadata`).
     public var embedMetadata = true
+    /// Channels "Panel (as shown)" (stored apart from `separateChannels`, so an older Odak reads a panel choice as
+    /// Composite).
+    public var panel = false
+    /// The panel's tile labels.
+    public var panelLabels = true
 
     public init() {}
+
+    /// Composite, each separately or panel (setting it keeps `separateChannels` and `panel` consistent).
+    public var layout: ExportLayout {
+        get { separateChannels ? .separate : (panel ? .panel : .composite) }
+        set {
+            separateChannels = newValue == .separate
+            panel = newValue == .panel
+        }
+    }
+
+    /// A panel export (rendered only: raw TIFF ignores the panel and writes the channels' planes).
+    public var exportsPanel: Bool { kind == .rendered && layout == .panel }
 
     public var options: ExportOptions {
         let exportFormat: ExportFormat
@@ -138,7 +162,7 @@ public struct ExportPreferences: Codable, Equatable, Sendable {
         }
         return ExportOptions(format: exportFormat, jpegQuality: min(max(quality, 0.5), 1),
                              scaleBar: kind == .rendered && scaleBar, scale: kind == .raw ? 1 : scale,
-                             channels: separateChannels ? .separate : .composite,
+                             channels: separateChannels ? .separate : (exportsPanel ? .panel : .composite),
                              tintSeparateChannels: tintSeparate, embedMetadata: embedMetadata)
     }
 
@@ -153,7 +177,7 @@ public struct ExportPreferences: Codable, Equatable, Sendable {
     // Tolerant decoding: a field that is missing or unreadable keeps its default.
     enum CodingKeys: String, CodingKey {
         case kind, format, quality, scale, separateChannels, tintSeparate, scaleBar, template, conflict
-        case embedMetadata
+        case embedMetadata, panel, panelLabels
     }
 
     public init(from decoder: Decoder) throws {
@@ -168,6 +192,8 @@ public struct ExportPreferences: Codable, Equatable, Sendable {
         if let v = try? c.decode(NamingTemplate.self, forKey: .template) { template = v }
         if let v = try? c.decode(ConflictPolicy.self, forKey: .conflict) { conflict = v }
         if let v = try? c.decode(Bool.self, forKey: .embedMetadata) { embedMetadata = v }
+        if let v = try? c.decode(Bool.self, forKey: .panel) { panel = v }
+        if let v = try? c.decode(Bool.self, forKey: .panelLabels) { panelLabels = v }
     }
 }
 

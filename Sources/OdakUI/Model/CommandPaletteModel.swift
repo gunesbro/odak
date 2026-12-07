@@ -334,6 +334,8 @@ public final class CommandPaletteModel: ObservableObject {
         case "color": return l10n["Colour"]
         case "visible": return l10n["Visible"]
         case "low_pct": return l10n["Low percentile"]
+        case "grayscale": return l10n["Grayscale"]
+        case "merge": return l10n["Merge"]
         case "high_pct": return l10n["High percentile"]
         default: return name
         }
@@ -343,6 +345,8 @@ public final class CommandPaletteModel: ObservableObject {
         switch value {
         case "none": return l10n["Slice"]
         case "max": return l10n["Max projection"]
+        case "composite": return l10n["Composite"]
+        case "split": return l10n["Split"]
         case "rgb": return l10n["RGB Palette"]
         case "publication_safe": return l10n["Publication-Safe Palette"]
         case "grey": return l10n["Greyscale Palette"]
@@ -361,6 +365,10 @@ public final class CommandPaletteModel: ObservableObject {
         switch id {
         case "set_projection": return "square.stack.3d.up"
         case "set_overlay": return "square.split.diagonal"
+        case "set_view_mode": return "square.grid.2x2"
+        case CommandID.splitGrayscale: return "circle.lefthalf.filled"
+        case CommandID.splitMerge: return "camera.filters"
+        case CommandID.splitLabels: return "tag"
         case "auto_contrast": return "circle.lefthalf.filled"
         case "set_z": return "square.3.layers.3d"
         case "set_channel": return "slider.horizontal.3"

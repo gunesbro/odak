@@ -73,6 +73,11 @@ Odak needs macOS 14 (Sonoma) or later on an Apple silicon Mac.
   do it again, click the "Solo" chip on the image or press Esc (image focused) to bring the others back.
 - **Clipping:** press S (with the image focused), click the toolbar button or use View ▸ Show Clipping to paint
   pixels below min blue and at or above max red; the legend and channel cards show how many.
+- **Split channels:** ⌥⌘G (View ▸ Split Channels, or Composite | Split in the toolbar) shows every visible
+  channel in its own tile with the merge last; zoom, pan, Z and projection move every tile together, the hover
+  crosshair is mirrored in each tile and the readout lists every channel. The chips above the grid turn on
+  Grayscale (single channels grey, merge in colour), the Merge tile and the tile Labels. Double-click a tile to
+  see that channel solo in the composite. Export ▸ Channels ▸ Panel (as shown) writes the grid as one image.
 - **Palettes:** View ▸ Palette ▸ Publication-Safe Palette recolours the visible channels magenta, green, cyan
   (and yellow), which colour-blind readers can tell apart; RGB and greyscale are there too.
 - **Undo:** every display change (visibility, colour, contrast, gamma, solo, palette) can be undone with ⌘Z and
@@ -149,13 +154,14 @@ work on the files you open, and on files they open with `open_file`; each gets a
 | `set_projection` | Switches between a single plane and the max projection. |
 | `get_histogram` | Returns the 256-bin histogram of a channel as shown. |
 | `get_snapshot` | Returns a PNG of what the viewer shows, downscaled to `max_px`. |
-| `export_image` | Exports the current view as JPEG, PNG, TIFF or raw TIFF. |
+| `export_image` | Exports the current view as JPEG, PNG, TIFF or raw TIFF; `channels: "panel"` writes the split view's grid. |
 | `get_metadata` | Returns acquisition metadata: objective, NA, pinhole, lasers, pixel size, date. |
 | `solo_channel` | Shows one channel alone; the same channel again restores the previous visibility. |
 | `set_overlay` | Turns the clipping overlay on or off (below min blue, at or above max red). |
 | `apply_palette` | Recolours the visible channels: `rgb`, `publication_safe` (colour-blind safe) or `grey`. |
 | `undo` | Undoes the last display-settings change of a document (the app's Edit ▸ Undo). |
 | `redo` | Redoes the change `undo` last reverted. |
+| `set_view_mode` | Switches between the composite and the split-channel view (`grayscale`, `merge` tiles); `get_state` reports it. |
 | `export_batch` | Exports many series (0-based indices or `"all"`, plus other files or folders) in the background; returns a job id. |
 | `get_job` | Progress of a batch job: counts, and per series its status, files and any error. |
 | `cancel_job` | Cancels a batch job; files already written stay complete and are listed (a series stopped partway keeps the slices it finished); no half-written file is left. |

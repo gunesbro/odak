@@ -26,8 +26,32 @@ struct RenderRequest: @unchecked Sendable {
     let settings: [ChannelSettings]
     /// Display-only options (the clipping overlay). Exports ignore them.
     var options = RenderOptions()
+    /// The split view's tiles (nil: one composite). Exports ignore it (`ExportOptions.panel` describes a panel).
+    var split: SplitRender? = nil
 
     var info: LIFSeries { file.series[series] }
+}
+
+/// What the split view renders: one image per tile, single-channel tiles grey with `grayscale`.
+struct SplitRender: Sendable, Equatable {
+    var tiles: [SplitTile]
+    var grayscale: Bool
+}
+
+/// One rendered tile of the split view.
+///
+/// `@unchecked Sendable`: `CGImage` is immutable once created.
+public struct TileImage: @unchecked Sendable {
+    public let tile: SplitTile
+    public let image: CGImage
+    /// The clipping overlay's counts for this tile (nil when it was off).
+    public let clipping: ClippingStats?
+
+    public init(tile: SplitTile, image: CGImage, clipping: ClippingStats? = nil) {
+        self.tile = tile
+        self.image = image
+        self.clipping = clipping
+    }
 }
 
 /// The clipping overlay's counts as fractions of the image, per channel index of the series. Pure value data.
@@ -68,6 +92,24 @@ public struct ClippingStats: Equatable, Sendable {
         self.init(below: Double(counts.paintedBelow) / total, atOrAbove: Double(counts.paintedAtOrAbove) / total,
                   channels: perChannel)
     }
+
+    /// The split view's numbers: each channel from its own tile, the painted fractions from the merge tile (or
+    /// the largest of the single-channel tiles without one). Nil when no tile has counts.
+    static func combined(_ tiles: [TileImage]) -> ClippingStats? {
+        let counted = tiles.compactMap { tile in tile.clipping.map { (tile.tile, $0) } }
+        guard !counted.isEmpty else { return nil }
+        var channels: [Int: Channel] = [:]
+        for (tile, stats) in counted {
+            if let c = tile.channel, let own = stats.channels[c] { channels[c] = own }
+        }
+        if let merge = counted.first(where: { $0.0 == .merge })?.1 {
+            for (c, value) in merge.channels where channels[c] == nil { channels[c] = value }
+            return ClippingStats(below: merge.below, atOrAbove: merge.atOrAbove, channels: channels)
+        }
+        return ClippingStats(below: counted.map { $0.1.below }.max() ?? 0,
+                             atOrAbove: counted.map { $0.1.atOrAbove }.max() ?? 0,
+                             channels: channels)
+    }
 }
 
 /// A rendered image handed back to the main actor.
@@ -77,6 +119,8 @@ struct RenderedImage: @unchecked Sendable {
     let image: CGImage
     /// The clipping overlay's counts (nil when it was off).
     var clipping: ClippingStats? = nil
+    /// The split view's tiles (empty for a composite; `image` is then the last tile).
+    var tiles: [TileImage] = []
 }
 
 /// A rendered view of a document, tagged with the document `revision` its request was taken at.
@@ -87,11 +131,14 @@ public struct RenderResult: @unchecked Sendable {
     public let revision: UInt64
     /// What the clipping overlay painted, when it was on (nil otherwise).
     public let clipping: ClippingStats?
+    /// The split view's tiles in grid order (empty in composite mode, or when no channel is visible).
+    public let tiles: [TileImage]
 
-    public init(image: CGImage, revision: UInt64, clipping: ClippingStats? = nil) {
+    public init(image: CGImage, revision: UInt64, clipping: ClippingStats? = nil, tiles: [TileImage] = []) {
         self.image = image
         self.revision = revision
         self.clipping = clipping
+        self.tiles = tiles
     }
 }
 
@@ -104,6 +151,10 @@ struct RenderedExport: @unchecked Sendable {
     let description: ExportDescription
     /// Pixel size for the scale bar (`pixelSizeMicrons / scale`), or nil for no scale bar.
     let scaleBarPixelSize: Double?
+    /// A panel export: the tiles laid out by `PanelComposer` when writing (`image` is then the last tile).
+    var panel: [PanelTile]? = nil
+    var panelGutter = 2
+    var panelLabels = true
 }
 
 /// File writing for exports: scale bar drawing, image encoding and IO. Runs in detached tasks, never in
@@ -114,7 +165,15 @@ enum ExportWriter {
         for item in items {
             try Task.checkCancellation()
             var image = item.image
-            if let pixelSize = item.scaleBarPixelSize { image = ScaleBar.draw(on: image, pixelSizeMicrons: pixelSize) }
+            if let tiles = item.panel {
+                guard let montage = PanelComposer.compose(tiles, gutter: item.panelGutter, labels: item.panelLabels,
+                                                          scaleBarPixelSize: item.scaleBarPixelSize) else {
+                    throw LIFRenderError.exportFailed("could not lay out the panel")
+                }
+                image = montage
+            } else if let pixelSize = item.scaleBarPixelSize {
+                image = ScaleBar.draw(on: image, pixelSizeMicrons: pixelSize)
+            }
             try ImageExporter.writeRendered(image, to: item.url, format: options.format,
                                             quality: options.jpegQuality, description: item.description,
                                             embedMetadata: options.embedMetadata)
@@ -269,6 +328,19 @@ public actor RenderService {
     /// Keys of the plane textures currently cached.
     public func cachedTextureKeys() -> Set<TextureKey> { planeTextures.keys }
 
+    /// The longer side of every output image composited since the last call (at most the last 256), and clears the
+    /// record: tests check that previews never allocate full-resolution targets.
+    public func drainTargetSides() -> [Int] {
+        defer { targetSides.removeAll() }
+        return targetSides
+    }
+
+    private var targetSides: [Int] = []
+
+    private func noteTarget(width: Int, height: Int) {
+        if targetSides.count < 256 { targetSides.append(max(width, height)) }
+    }
+
     /// Summed `width * height * bytesPerSample` of the cached plane textures.
     public func cachedTextureBytes() -> Int { planeTextures.totalCost }
 
@@ -320,12 +392,52 @@ public actor RenderService {
     func render(_ request: RenderRequest, scale: Int) throws -> RenderedImage {
         try Task.checkCancellation()
         try validate(scale: scale)
+        if let split = request.split, !split.tiles.isEmpty {
+            let tiles = try renderTiles(request, tiles: split.tiles, grayscale: split.grayscale, scale: scale,
+                                        options: request.options)
+            guard let last = tiles.last else { throw LIFRenderError.textureFailed }
+            return RenderedImage(image: last.image, clipping: ClippingStats.combined(tiles), tiles: tiles)
+        }
         var visible = request.settings.indices.filter { request.settings[$0].visible }
         if visible.isEmpty { visible = [0] }   // nothing visible: render black (channel 0, visible = false)
         let output = try composite(request, channels: visible, settings: visible.map { request.settings[$0] },
                                    scale: scale, options: request.options)
         return RenderedImage(image: output.image,
                              clipping: output.clipping.map { ClippingStats($0, channels: visible) })
+    }
+
+    /// The split view's tiles, one compositing pass each, from the same plane textures: every channel's texture
+    /// is fetched once (from the cache, or read and uploaded once) and shared by its tile and the merge tile.
+    /// Single-channel tiles are white (grey) with `grayscale`; the merge keeps the channels' colours.
+    func renderTiles(_ request: RenderRequest, tiles: [SplitTile], grayscale: Bool, scale: Int,
+                     options: RenderOptions) throws -> [TileImage] {
+        let renderer = try makeRenderer()
+        let info = request.info
+        let visible = request.settings.indices.filter { request.settings[$0].visible }
+        let needed = Array(Set(tiles.flatMap { tile -> [Int] in
+            switch tile {
+            case .channel(let c): return [c]
+            case .merge: return Array(visible.prefix(CompositeRenderer.maxChannels))
+            }
+        }.filter { request.settings.indices.contains($0) })).sorted()
+        var textures: [Int: MTLTexture] = [:]
+        for c in needed {
+            textures[c] = try texture(request, channel: c)
+            try Task.checkCancellation()
+        }
+        return try tiles.compactMap { tile -> TileImage? in
+            let (channels, settings) = tileInputs(tile, request: request, visible: visible, grayscale: grayscale,
+                                                  available: textures)
+            guard !channels.isEmpty else { return nil }
+            try Task.checkCancellation()
+            let bitDepth = channels.map { info.channels[$0].bitDepth }.max() ?? 8
+            noteTarget(width: info.width * scale, height: info.height * scale)
+            let output = try renderer.renderComposite(textures: channels.compactMap { textures[$0] }, settings: settings,
+                                                      bitDepth: min(max(bitDepth, 1), 16), width: info.width,
+                                                      height: info.height, scale: scale, options: options)
+            return TileImage(tile: tile, image: output.image,
+                             clipping: output.clipping.map { ClippingStats($0, channels: channels) })
+        }
     }
 
     /// Largest plane side the viewer shows in one piece (Metal's texture limit on Apple GPUs; no tiling yet).
@@ -351,14 +463,75 @@ public actor RenderService {
             return uploaded
         }
         let bitDepth = visible.map { info.channels[$0].bitDepth }.max() ?? 8
+        let output = try compositePreview(renderer, textures: textures, settings: visible.map { request.settings[$0] },
+                                          bitDepth: bitDepth, width: outW, height: outH, options: request.options)
+        return RenderedImage(image: output.image, clipping: output.counts.map { ClippingStats($0, channels: visible) })
+    }
+
+    /// The split view's tiles like `renderTiles`, but each into a target whose longer side is at most `maxTileSide`
+    /// (nearest-neighbour sampling in the compositing kernel), so a small preview of a split view (MCP
+    /// `get_snapshot` without a window) never allocates full-resolution images. Same cached textures.
+    func renderTilesPreview(_ request: RenderRequest, tiles: [SplitTile], grayscale: Bool,
+                            maxTileSide: Int) throws -> [TileImage] {
+        try Task.checkCancellation()
+        let info = request.info
+        let longest = max(info.width, info.height)
+        let side = max(1, min(maxTileSide, longest))
+        let factor = Double(side) / Double(longest)
+        let outW = max(1, Int((Double(info.width) * factor).rounded()))
+        let outH = max(1, Int((Double(info.height) * factor).rounded()))
+        let renderer = try makeRenderer()
+        let visible = request.settings.indices.filter { request.settings[$0].visible }
+        var textures: [Int: MTLTexture] = [:]
+        for c in Set(tiles.compactMap(\.channel) + visible.prefix(CompositeRenderer.maxChannels)).sorted()
+        where request.settings.indices.contains(c) {
+            textures[c] = try texture(request, channel: c)
+            try Task.checkCancellation()
+        }
+        return try tiles.compactMap { tile -> TileImage? in
+            let (channels, settings) = tileInputs(tile, request: request, visible: visible, grayscale: grayscale,
+                                                  available: textures)
+            guard !channels.isEmpty else { return nil }
+            try Task.checkCancellation()
+            let bitDepth = channels.map { info.channels[$0].bitDepth }.max() ?? 8
+            let output = try compositePreview(renderer, textures: channels.compactMap { textures[$0] },
+                                              settings: settings, bitDepth: bitDepth, width: outW, height: outH,
+                                              options: request.options)
+            return TileImage(tile: tile, image: output.image,
+                             clipping: output.counts.map { ClippingStats($0, channels: channels) })
+        }
+    }
+
+    /// The channels and settings one split tile composites: its channel (white with `grayscale`), or the visible
+    /// channels for the merge.
+    private func tileInputs(_ tile: SplitTile, request: RenderRequest, visible: [Int], grayscale: Bool,
+                            available: [Int: MTLTexture]) -> ([Int], [ChannelSettings]) {
+        switch tile {
+        case .channel(let c):
+            guard available[c] != nil else { return ([], []) }
+            var s = request.settings[c]
+            s.visible = true
+            if grayscale { s.customColor = SIMD3(1, 1, 1) }
+            return ([c], [s])
+        case .merge:
+            let channels = visible.prefix(CompositeRenderer.maxChannels).filter { available[$0] != nil }
+            return (channels, channels.map { request.settings[$0] })
+        }
+    }
+
+    /// Composites into a new `width` × `height` target (nearest-neighbour) and reads it back as an sRGB image.
+    private func compositePreview(_ renderer: CompositeRenderer, textures: [MTLTexture], settings: [ChannelSettings],
+                                  bitDepth: Int, width outW: Int, height outH: Int,
+                                  options: RenderOptions) throws -> (image: CGImage, counts: ClippingCounts?) {
+        noteTarget(width: outW, height: outH)
         let device = renderer.device
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: outW, height: outH,
                                                             mipmapped: false)
         desc.usage = [.shaderWrite, .shaderRead]
         desc.resourceOptions = device.hasUnifiedMemory ? .storageModeShared : .storageModeManaged
         guard let target = device.makeTexture(descriptor: desc) else { throw LIFRenderError.textureFailed }
-        let counts = try renderer.composite(textures: textures, settings: visible.map { request.settings[$0] },
-                                            bitDepth: min(max(bitDepth, 1), 16), into: target, options: request.options)
+        let counts = try renderer.composite(textures: textures, settings: settings,
+                                            bitDepth: min(max(bitDepth, 1), 16), into: target, options: options)
         if target.storageMode == .managed {
             // Discrete GPUs: copy the result back to the CPU side before reading it.
             if previewQueue == nil { previewQueue = device.makeCommandQueue() }
@@ -383,7 +556,7 @@ public actor RenderService {
                                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
                                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
         else { throw LIFRenderError.encodeFailed }
-        return RenderedImage(image: image, clipping: counts.map { ClippingStats($0, channels: visible) })
+        return (image, counts)
     }
 
     /// Composites the image(s) of a rendered export (`.jpeg`, `.png`, `.tiff8`) on the GPU. Scale bars,
@@ -399,6 +572,23 @@ public actor RenderService {
         let scaledPixel = info.pixelSizeMicrons.x / Double(options.scale)
         let zStep = info.zStepMicrons.map(abs)
         let urls = ImageExporter.outputURLs(base: url, options: options, channelNames: names)
+        if options.channels == .panel {
+            let style = options.panel
+            let tiles = SplitGrid.tiles(visible: visible, merge: style.merge)
+            let rendered = try renderTiles(request, tiles: tiles, grayscale: style.grayscale, scale: options.scale,
+                                           options: RenderOptions())
+            guard let last = rendered.last else { throw LIFError.outOfRange("no visible channels to export") }
+            let panel = rendered.map { tile -> PanelTile in
+                let swatches: [SIMD3<Float>] = tile.tile.channel.map { [request.settings[$0].color] }
+                    ?? visible.map { request.settings[$0].color }
+                return PanelTile(image: tile.image, label: style.label(tile.tile), swatches: swatches)
+            }
+            let description = ExportDescription(seriesName: info.name, objective: info.metadata.objective,
+                                                pixelSizeMicrons: scaledPixel, zStepMicrons: zStep, channelNames: names)
+            return [RenderedExport(url: urls[0], image: last.image, description: description,
+                                   scaleBarPixelSize: options.scaleBar ? scaledPixel : nil, panel: panel,
+                                   panelGutter: PanelComposer.gutter(scale: options.scale), panelLabels: style.labels)]
+        }
         var jobs: [(url: URL, channels: [Int], settings: [ChannelSettings], names: [String])] = []
         if options.channels == .separate {
             for (i, c) in visible.enumerated() {
@@ -452,6 +642,7 @@ public actor RenderService {
         }
         let bitDepth = channels.map { info.channels[$0].bitDepth }.max() ?? 8
         try Task.checkCancellation()
+        noteTarget(width: info.width * scale, height: info.height * scale)
         return try renderer.renderComposite(textures: textures, settings: settings,
                                             bitDepth: min(max(bitDepth, 1), 16), width: info.width,
                                             height: info.height, scale: scale, options: options)
