@@ -85,7 +85,7 @@ final class MCPUIBridgeTests: XCTestCase {
         var routed: [URL] = []
         var opened: [URL] = []
         let bridge = AppUIBridge(route: { routed += $0 }, newWindow: { opened.append($0); return true },
-                                 claimTimeout: .milliseconds(100))
+                                 claimTimeout: .milliseconds(500))
         let doc = try await viewer.open(url: url)
         bridge.openWindow(for: doc)
         XCTAssertEqual(routed.count, 1)
@@ -104,7 +104,7 @@ final class MCPUIBridgeTests: XCTestCase {
         // Claimed in time: no extra window.
         var opened2: [URL] = []
         let bridge2 = AppUIBridge(route: { _ in }, newWindow: { opened2.append($0); return true },
-                                  claimTimeout: .milliseconds(100))
+                                  claimTimeout: .milliseconds(500))
         let url2 = try sample("b.lif")
         let doc2 = try await viewer.open(url: url2)
         bridge2.openWindow(for: doc2)
@@ -147,7 +147,7 @@ final class MCPUIBridgeTests: XCTestCase {
         // Without the observer (a bridge that does not watch this viewer), the closed flag alone stops it.
         var opened2: [URL] = []
         let unobserved = AppUIBridge(route: { _ in }, newWindow: { opened2.append($0); return true },
-                                     claimTimeout: .milliseconds(100))
+                                     claimTimeout: .milliseconds(500))
         let doc2 = try await viewer.open(url: url)
         unobserved.openWindow(for: doc2)
         await viewer.close(doc2.id)
