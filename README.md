@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/images/icon.png" width="128" alt="Odak icon"></p>
+
 # Odak
 
 Odak is a small, native macOS viewer for Leica LAS X `.lif` confocal files. It shows each series with
@@ -16,6 +18,30 @@ Codex open files, adjust channels and take snapshots on your behalf. Everything 
 - English and Turkish interface (Settings ▸ General ▸ Language).
 - MCP server on `127.0.0.1` for AI agents, plus an `odak-mcp` stdio bridge for clients that start servers
   themselves (Claude Desktop).
+
+<!-- SCREENSHOTS
+## Screenshots
+
+![Odak's main window](docs/images/main.png)
+
+*The main window: series grouped by experiment, the composite image, per-channel contrast in the inspector and the Z bar.*
+
+![Clipping overlay and a soloed channel](docs/images/clipping-solo.png)
+
+*Clipping overlay (below min blue, at or above max red) with the green channel soloed.*
+
+![The command palette](docs/images/palette.png)
+
+*The ⌘K command palette: every command by name or MCP name, with its shortcut.*
+
+![The batch export sheet](docs/images/batch-export.png)
+
+*Batch export of three selected series.*
+
+![Settings, Agents](docs/images/agents.png)
+
+*Settings ▸ Agents: the MCP server's status and ready-to-copy snippets for Claude, Cursor and Codex.*
+SCREENSHOTS -->
 
 ## Install
 
