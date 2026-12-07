@@ -131,9 +131,23 @@ channels; under 400 MB resident memory after opening a 2 GB file; about 0 % CPU 
 `.github/workflows/perf.yml` (run by hand) generates a 2.26 GB synthetic file (60 series × 1024² × 3
 channels × 12 Z, 8-bit) with `Scripts/gen-large-lif.swift` and measures it with `odak-bench`:
 
-**Not measured yet.** GitHub only runs hand-started workflows that are on the default branch, so the first
-run can happen once this branch is merged into `main`. The table will go here, with the date and runner.
-Real Leica files from the owner have not been measured either.
+**The 2 GB run has not happened yet.** GitHub only starts hand-run workflows that are on the default branch,
+so the first run can happen once this branch is merged into `main`. Its table will go here, with the date
+and runner. Real Leica files have not been measured either.
+
+Until then, CI runs the same tools on a small file (3 series, 113 MB) as a smoke test. These numbers only
+show that nothing is grossly slow; they say nothing about a 2 GB file. Measured 2026-12-07 on a GitHub
+Actions `macos-15` runner (Apple silicon VM, Apple Paravirtual GPU), CI run 47732483088:
+
+| Metric (113 MB smoke file) | Value | Target (2 GB file) |
+|---|---|---|
+| Open (`ViewerState.open`) | 1 ms | < 1000 ms |
+| Open → first image (includes the first Metal shader compile) | 350 ms | |
+| RSS after open | 19 MB | < 400 MB |
+| Z step, 200 steps p50 / p95 / max | 4.3 / 6.6 / 9.7 ms | p95 ≤ 16 ms |
+| Z step, first visit of a plane (p50 / max) | 6.8 / 10.7 ms | |
+| Max projection, 12 slices (cold / cached) | 51.6 / 4.8 ms | |
+| CPU while idle for 5 s after a render | 0.01 % | ≈ 0 % |
 
 ## Privacy and security
 
