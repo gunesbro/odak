@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Odak — batch analysis finished</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:{{accentText}}}a:hover{color:{{fg}}}
+.row{display:flex;align-items:center}
+.tb{height:28px;min-width:28px;padding:0 9px;border-radius:6px;border:1px solid transparent;background:transparent;color:inherit;font:500 12px/1 -apple-system,system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}
+.tb:hover{background:rgba(127,127,127,.18)}
+.tb:focus-visible,.btn:focus-visible,.pop:focus-visible,.mi:focus-visible{outline:2px solid {{accentText}};outline-offset:1px}
+.tb:disabled{cursor:default;color:{{fgSec}}}
+.seg{display:inline-flex;padding:2px;border-radius:7px;gap:2px}
+.seg button{height:24px;padding:0 10px;border:0;border-radius:5px;background:transparent;color:inherit;font:500 12px/1 -apple-system,system-ui,sans-serif;cursor:pointer}
+input[type=checkbox],input[type=radio]{accent-color:{{accent}};width:14px;height:14px;margin:0}
+.kbd{font:10px ui-monospace,"SF Mono",Menlo,monospace;padding:1px 5px;border-radius:4px;border:1px solid rgba(127,127,127,.45)}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,monospace}
+.btn{height:28px;padding:0 14px;border-radius:6px;border:1px solid transparent;font:500 13px/1 -apple-system,system-ui,sans-serif;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+.field{height:24px;box-sizing:border-box;border-radius:5px;padding:0 8px;font:12px -apple-system,system-ui,sans-serif;border:1px solid {{ctl}};background:{{bgInset}};color:{{fg}}}
+.lbl{font-size:12px;width:92px;flex:0 0 92px;text-align:right;color:{{fgSec}}}
+.pop{height:24px;box-sizing:border-box;border-radius:6px;padding:0 6px 0 8px;display:inline-flex;align-items:center;gap:6px;font:12px/1 -apple-system,system-ui,sans-serif;cursor:pointer;border:1px solid {{ctl}};background:{{bgRaised}};color:{{fg}};white-space:nowrap}
+.menu{border-radius:8px;padding:5px;display:flex;flex-direction:column;gap:1px;background:{{menu}};box-shadow:0 0 0 .5px {{ctl}},0 12px 32px rgba(0,0,0,.35);backdrop-filter:blur(20px)}
+.mi{all:unset;box-sizing:border-box;height:24px;padding:0 10px 0 6px;border-radius:4px;display:flex;align-items:center;gap:7px;font:13px -apple-system,system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+.mi:hover{background:{{accentFill}} !important;color:#fff !important}
+.msep{height:1px;margin:4px 8px;background:{{sep}}}
+.mhd{font:600 11px -apple-system,system-ui,sans-serif;color:{{fgSec}};padding:4px 10px 2px 29px}
+.sk{background:linear-gradient(90deg,rgba(127,127,127,.14),rgba(127,127,127,.30),rgba(127,127,127,.14));background-size:200% 100%;animation:sk 1.4s linear infinite;border-radius:4px}
+@keyframes sk{from{background-position:200% 0}to{background-position:0 0}}
+.spin{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.sk,.spin{animation:none}}
+.sr{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+
+
+.card{padding:10px 12px 12px;border-radius:9px;background:{{bgRaised}};box-shadow:0 0 0 .5px {{line}};display:flex;flex-direction:column;gap:8px}
+.h{margin:0;font-size:11px;font-weight:600;letter-spacing:.03em;color:{{fgSec}}}
+.rl{font-size:12px;width:90px;flex:0 0 90px;color:{{fgSec}}}
+.num{width:58px;height:22px;box-sizing:border-box;border-radius:5px;border:1px solid {{ctl}};background:{{bgInset}};color:{{fg}};font:11px ui-monospace,"SF Mono",Menlo,monospace;padding:0 6px;text-align:right}
+.unit{font-size:11px;color:{{fgSec}};width:22px;flex:0 0 22px}
+.ib{all:unset;cursor:help;width:16px;height:16px;flex:0 0 16px;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;color:{{fgSec}}}
+.ib:focus-visible,.sw:focus-visible,.tg:focus-visible{outline:2px solid {{accentText}};outline-offset:1px}
+.sw{width:26px;height:15px;flex:0 0 26px;border-radius:8px;border:0;padding:0;position:relative;cursor:pointer}
+.sw span{position:absolute;top:1.5px;width:12px;height:12px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.35)}
+.sm{height:24px;padding:0 9px;font-size:11px}
+.tg{all:unset;box-sizing:border-box;cursor:pointer;height:22px;padding:0 7px;border-radius:5px;display:inline-flex;align-items:center;gap:6px;font:12px -apple-system,system-ui,sans-serif;color:#ededf0}
+.tg[aria-pressed=true]{background:rgba(255,255,255,.12)}
+.tg[aria-pressed=false]{color:#8e8e93}
+.hud{background:rgba(30,30,32,.82);backdrop-filter:blur(12px);color:#ededf0;border-radius:7px}
+.stat{display:flex;flex-direction:column;gap:2px;min-width:0}
+.stat b{font:600 17px/1.1 -apple-system,system-ui,sans-serif}
+.stat span{font-size:11px;line-height:1.15;color:{{fgSec}};display:flex;align-items:center;gap:4px}
+.dot{width:8px;height:8px;border-radius:50%;flex:0 0 8px;box-sizing:border-box}
+.pv{position:absolute;inset:0;width:100%;height:100%}
+
+</style>
+</helmet>
+<div style="width:920px;height:560px;box-sizing:border-box;padding:20px;display:flex;gap:40px;color:{{fg}};font:13px/1.35 -apple-system,system-ui,sans-serif;background:{{bgWindow}};border-radius:12px">
+  <section aria-label="{{t.capOk}}" style="width:420px;display:flex;flex-direction:column;position:relative">
+    <h2 style="margin:0 0 10px;font-size:12px;font-weight:600;color:{{fgSec}}">{{t.capOk}}</h2>
+    <div class="row" style="height:52px;border-radius:10px 10px 0 0;background:{{bgBar}};border-bottom:1px solid {{line}};padding:0 16px;gap:2px;justify-content:flex-end">
+      <button class="tb" aria-label="{{t.okLbl}}" title="{{t.okLbl}}" aria-expanded="true" style="background:rgba(127,127,127,.2);color:{{ok}}"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6.6"/><path d="m5 8.2 2 2 4-4.2"/></svg></button>
+      <button class="tb" aria-label="{{t.metadata}}" title="{{t.metadata}}"><svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="8" cy="8" r="6.3"/><path d="M8 7.2v3.8M8 5v.2"/></svg></button>
+      <button class="tb" style="background:{{accentFill}};color:#fff;padding:0 12px;margin-left:4px"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 2v8M4.5 6.5 8 10l3.5-3.5M2.5 11.5V14h11v-2.5"/></svg>{{t.export}}</button>
+    </div>
+    <div style="flex:1;border-radius:0 0 10px 10px;background:#000;position:relative" aria-hidden="true"></div>
+    <div role="dialog" aria-label="{{t.popTitle}}" style="position:absolute;top:96px;right:12px;width:396px;z-index:5;border-radius:10px;background:{{menu}};box-shadow:0 0 0 .5px {{ctl}},0 16px 40px rgba(0,0,0,.4);backdrop-filter:blur(24px);padding:14px;display:flex;flex-direction:column;gap:10px;box-sizing:border-box">
+      <span aria-hidden="true" style="position:absolute;top:-7px;right:242px;width:14px;height:14px;background:{{menu}};transform:rotate(45deg);box-shadow:-.5px -.5px 0 0 {{ctl}};border-radius:2px 0 0 0"></span>
+      <div class="row" style="gap:10px;align-items:flex-start"><span style="display:flex;color:{{ok}}"><svg width="22" height="22" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="8" cy="8" r="6.6"/><path d="m5 8.2 2 2 4-4.2"/></svg></span>
+        <div style="display:flex;flex-direction:column;gap:2px"><h3 style="margin:0;font-size:13px;font-weight:600">{{t.okTitle}}</h3><span style="font-size:11px;color:{{fgSec}}">{{t.okSub}}</span></div></div>
+      <div style="border-top:1px solid {{sep}};padding-top:6px;display:flex;flex-direction:column;gap:2px"><span style="font-size:11px;color:{{fgSec}};text-align:right;padding-right:4px">{{t.colsKey}}</span><ul style="list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:1px"><li class="row" style="gap:9px;min-height:30px;padding:3px 4px;align-items:flex-start">
+      <span style="width:16px;height:16px;flex:0 0 16px;display:flex;align-items:center;justify-content:center;margin-top:1px"><span role="img" aria-label="{{t.sDone}}" style="display:flex;color:{{ok}}"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6.6"/><path d="m5 8.2 2 2 4-4.2"/></svg></span></span>
+      <span style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0">
+        <span class="row" style="gap:8px"><span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;font-weight:500">rfp gfp lc3</span><span class="mono" style="font-size:11px;color:{{fgSec}};white-space:nowrap">12 · 148 / 203 / 9</span></span>
+      </span>
+    </li><li class="row" style="gap:9px;min-height:30px;padding:3px 4px;align-items:flex-start">
+      <span style="width:16px;height:16px;flex:0 0 16px;display:flex;align-items:center;justify-content:center;margin-top:1px"><span role="img" aria-label="{{t.sDone}}" style="display:flex;color:{{ok}}"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6.6"/><path d="m5 8.2 2 2 4-4.2"/></svg></span></span>
+      <span style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0">
+        <span class="row" style="gap:8px"><span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;font-weight:500">rfp gfp lc3 1</span><span class="mono" style="font-size:11px;color:{{fgSec}};white-space:nowrap">10 · 121 / 176 / 6</span></span>
+      </span>
+    </li><li class="row" style="gap:9px;min-height:30px;padding:3px 4px;align-items:flex-start">
+      <span style="width:16px;height:16px;flex:0 0 16px;display:flex;align-items:center;justify-content:center;margin-top:1px"><span role="img" aria-label="{{t.sDone}}" style="display:flex;color:{{ok}}"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6.6"/><path d="m5 8.2 2 2 4-4.2"/></svg></span></span>
+      <span style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0">
+        <span class="row" style="gap:8px"><span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;font-weight:500">rfp gfp lc3 2</span><span class="mono" style="font-size:11px;color:{{fgSec}};white-space:nowrap">11 · 231 / 64 / 7</span></span>
+      </span>
+    </li><li class="row" style="gap:9px;min-height:30px;padding:3px 4px;align-items:flex-start">
+      <span style="width:16px;height:16px;flex:0 0 16px;display:flex;align-items:center;justify-content:center;margin-top:1px"><span role="img" aria-label="{{t.sDone}}" style="display:flex;color:{{ok}}"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6.6"/><path d="m5 8.2 2 2 4-4.2"/></svg></span></span>
+      <span style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0">
+        <span class="row" style="gap:8px"><span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;font-weight:500">rfp gfp lc3 3</span><span class="mono" style="font-size:11px;color:{{fgSec}};white-space:nowrap">9 · 188 / 59 / 5</span></span>
+      </span>
+    </li><li class="row" style="gap:9px;min-height:30px;padding:3px 4px;align-items:flex-start">
+      <span style="width:16px;height:16px;flex:0 0 16px;display:flex;align-items:center;justify-content:center;margin-top:1px"><span role="img" aria-label="{{t.sDone}}" style="display:flex;color:{{ok}}"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6.6"/><path d="m5 8.2 2 2 4-4.2"/></svg></span></span>
+      <span style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0">
+        <span class="row" style="gap:8px"><span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;font-weight:500">rfp gfp lc3 4</span><span class="mono" style="font-size:11px;color:{{fgSec}};white-space:nowrap">12 · 163 / 312 / 11</span></span>
+      </span>
+    </li><li class="row" style="gap:9px;min-height:30px;padding:3px 4px;align-items:flex-start">
+      <span style="width:16px;height:16px;flex:0 0 16px;display:flex;align-items:center;justify-content:center;margin-top:1px"><span role="img" aria-label="{{t.sDone}}" style="display:flex;color:{{ok}}"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6.6"/><path d="m5 8.2 2 2 4-4.2"/></svg></span></span>
+      <span style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0">
+        <span class="row" style="gap:8px"><span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;font-weight:500">rfp gfp lc3 5</span><span class="mono" style="font-size:11px;color:{{fgSec}};white-space:nowrap">11 · 142 / 281 / 8</span></span>
+      </span>
+    </li></ul></div>
+      <div class="row" style="gap:8px;border-top:1px solid {{sep}};padding-top:12px"><button class="btn" type="button" style="height:26px;font-size:12px;padding:0 12px;background:{{bgRaised}};color:{{fg}};border-color:{{ctl}};margin-left:auto">{{t.done}}</button><a href="ResultsWindow.dc.html" class="btn" style="height:26px;box-sizing:border-box;font-size:12px;padding:0 12px;background:{{accentFill}};color:#fff;text-decoration:none">{{t.open}}</a></div>
+    </div>
+  </section>
+  <section aria-label="{{t.capWarn}}" style="width:420px;display:flex;flex-direction:column;position:relative">
+    <h2 style="margin:0 0 10px;font-size:12px;font-weight:600;color:{{fgSec}}">{{t.capWarn}}</h2>
+    <div class="row" style="height:52px;border-radius:10px 10px 0 0;background:{{bgBar}};border-bottom:1px solid {{line}};padding:0 16px;gap:2px;justify-content:flex-end">
+      <button class="tb" aria-label="{{t.warnLbl}}" title="{{t.warnLbl}}" aria-expanded="true" style="background:rgba(127,127,127,.2);color:{{warn}}"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M7.1 2.4a1 1 0 0 1 1.8 0l5.6 10.1a1 1 0 0 1-.9 1.5H2.4a1 1 0 0 1-.9-1.5z"/><path d="M8 6v3.6M8 11.6v.2"/></svg></button>
+      <button class="tb" aria-label="{{t.metadata}}" title="{{t.metadata}}"><svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="8" cy="8" r="6.3"/><path d="M8 7.2v3.8M8 5v.2"/></svg></button>
+      <button class="tb" style="background:{{accentFill}};color:#fff;padding:0 12px;margin-left:4px"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 2v8M4.5 6.5 8 10l3.5-3.5M2.5 11.5V14h11v-2.5"/></svg>{{t.export}}</button>
+    </div>
+    <div style="flex:1;border-radius:0 0 10px 10px;background:#000;position:relative" aria-hidden="true"></div>
+    <div role="dialog" aria-label="{{t.popTitle}}" style="position:absolute;top:96px;right:12px;width:396px;z-index:5;border-radius:10px;background:{{menu}};box-shadow:0 0 0 .5px {{ctl}},0 16px 40px rgba(0,0,0,.4);backdrop-filter:blur(24px);padding:14px;display:flex;flex-direction:column;gap:10px;box-sizing:border-box">
+      <span aria-hidden="true" style="position:absolute;top:-7px;right:242px;width:14px;height:14px;background:{{menu}};transform:rotate(45deg);box-shadow:-.5px -.5px 0 0 {{ctl}};border-radius:2px 0 0 0"></span>
+      <div class="row" style="gap:10px;align-items:flex-start"><span style="display:flex;color:{{warn}}"><svg width="22" height="22" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M7.1 2.4a1 1 0 0 1 1.8 0l5.6 10.1a1 1 0 0 1-.9 1.5H2.4a1 1 0 0 1-.9-1.5z"/><path d="M8 6v3.6M8 11.6v.2"/></svg></span>
+        <div style="display:flex;flex-direction:column;gap:2px"><h3 style="margin:0;font-size:13px;font-weight:600">{{t.warnTitle}}</h3><span style="font-size:11px;color:{{fgSec}}">{{t.warnSub}}</span></div></div>
+      <div style="border-top:1px solid {{sep}};padding-top:6px;display:flex;flex-direction:column;gap:2px"><span style="font-size:11px;color:{{fgSec}};text-align:right;padding-right:4px">{{t.colsKey}}</span><ul style="list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:1px"><li class="row" style="gap:9px;min-height:30px;padding:3px 4px;align-items:flex-start">
+      <span style="width:16px;height:16px;flex:0 0 16px;display:flex;align-items:center;justify-content:center;margin-top:1px"><span role="img" aria-label="{{t.sDone}}" style="display:flex;color:{{ok}}"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6.6"/><path d="m5 8.2 2 2 4-4.2"/></svg></span></span>
+      <span style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0">
+        <span class="row" style="gap:8px"><span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;font-weight:500">rfp gfp lc3</span><span class="mono" style="font-size:11px;color:{{fgSec}};white-space:nowrap">12 · 148 / 203 / 9</span></span>
+      </span>
+    </li><li class="row" style="gap:9px;min-height:30px;padding:3px 4px;align-items:flex-start">
+      <span style="width:16px;height:16px;flex:0 0 16px;display:flex;align-items:center;justify-content:center;margin-top:1px"><span role="img" aria-label="{{t.sDone}}" style="display:flex;color:{{ok}}"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6.6"/><path d="m5 8.2 2 2 4-4.2"/></svg></span></span>
+      <span style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0">
+        <span class="row" style="gap:8px"><span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;font-weight:500">rfp gfp lc3 1</span><span class="mono" style="font-size:11px;color:{{fgSec}};white-space:nowrap">10 · 121 / 176 / 6</span></span>
+      </span>
+    </li><li class="row" style="gap:9px;min-height:30px;padding:3px 4px;align-items:flex-start">
+      <span style="width:16px;height:16px;flex:0 0 16px;display:flex;align-items:center;justify-content:center;margin-top:1px"><span role="img" aria-label="{{t.sDone}}" style="display:flex;color:{{ok}}"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6.6"/><path d="m5 8.2 2 2 4-4.2"/></svg></span></span>
+      <span style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0">
+        <span class="row" style="gap:8px"><span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;font-weight:500">rfp gfp lc3 2</span><span class="mono" style="font-size:11px;color:{{fgSec}};white-space:nowrap">11 · 231 / 64 / 7</span></span>
+      </span>
+    </li><li class="row" style="gap:9px;min-height:30px;padding:3px 4px;align-items:flex-start">
+      <span style="width:16px;height:16px;flex:0 0 16px;display:flex;align-items:center;justify-content:center;margin-top:1px"><span role="img" aria-label="{{t.sWarn}}" style="display:flex;color:{{warn}}"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M7.1 2.4a1 1 0 0 1 1.8 0l5.6 10.1a1 1 0 0 1-.9 1.5H2.4a1 1 0 0 1-.9-1.5z"/><path d="M8 6v3.6M8 11.6v.2"/></svg></span></span>
+      <span style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0">
+        <span class="row" style="gap:8px"><span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;font-weight:500">rfp gfp lc3 3</span><span class="mono" style="font-size:11px;color:{{fgSec}};white-space:nowrap">9 · 188 / 59 / 5</span></span><span style="font-size:11px;color:{{warn}};line-height:1.35">{{t.satR}}</span>
+      </span>
+    </li><li class="row" style="gap:9px;min-height:30px;padding:3px 4px;align-items:flex-start">
+      <span style="width:16px;height:16px;flex:0 0 16px;display:flex;align-items:center;justify-content:center;margin-top:1px"><span role="img" aria-label="{{t.sDone}}" style="display:flex;color:{{ok}}"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6.6"/><path d="m5 8.2 2 2 4-4.2"/></svg></span></span>
+      <span style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0">
+        <span class="row" style="gap:8px"><span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;font-weight:500">rfp gfp lc3 4</span><span class="mono" style="font-size:11px;color:{{fgSec}};white-space:nowrap">12 · 163 / 312 / 11</span></span>
+      </span>
+    </li><li class="row" style="gap:9px;min-height:30px;padding:3px 4px;align-items:flex-start">
+      <span style="width:16px;height:16px;flex:0 0 16px;display:flex;align-items:center;justify-content:center;margin-top:1px"><span role="img" aria-label="{{t.sSkip}}" style="display:flex;color:{{err}}"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6.6"/><path d="M5.5 5.5l5 5M10.5 5.5l-5 5"/></svg></span></span>
+      <span style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0">
+        <span class="row" style="gap:8px"><span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;font-weight:500">rfp gfp lc3 5</span><span class="mono" style="font-size:11px;color:{{err}};white-space:nowrap">{{t.sSkip}}</span></span><span style="font-size:11px;color:{{err}};line-height:1.35">{{t.skipR}}</span>
+      </span>
+    </li></ul></div>
+      <div class="row" style="gap:8px;border-top:1px solid {{sep}};padding-top:12px"><button class="tb" type="button" style="height:26px;font-size:12px;color:{{accentText}}">{{t.copy}}</button><button class="btn" type="button" style="height:26px;font-size:12px;padding:0 12px;background:{{bgRaised}};color:{{fg}};border-color:{{ctl}};margin-left:auto">{{t.openSeries}}</button><a href="ResultsWindow.dc.html" class="btn" style="height:26px;box-sizing:border-box;font-size:12px;padding:0 12px;background:{{accentFill}};color:#fff;text-decoration:none">{{t.open}}</a></div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"lang": {"editor": "enum", "options": ["en", "tr"], "default": "en"}, "theme": {"editor": "enum", "options": ["dark", "light"], "default": "dark"}, "accent": {"editor": "color", "default": "#0a84ff", "options": ["#0a84ff", "#5e5ce6", "#30d158", "#ff9f0a"]}, "$preview": {"width": 920, "height": 560}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const accent = this.props.accent ?? '#0a84ff';
+    const dark = (this.props.theme ?? 'dark') !== 'light';
+    const lang = this.props.lang ?? 'en';
+    const L = { en: {"sidebar": "Show Sidebar (⌃⌘S)", "back": "Back (⌘[)", "forward": "Forward (⌘])", "view": "View", "slice": "Slice", "mip": "Max projection", "metadata": "Metadata (⌘I)", "share": "Share…", "export": "Export", "series": "Series", "search": "Search", "footer": "29 series · 192 MB", "mcpOn": "MCP on", "zoom": "Zoom", "zoomOut": "Zoom Out (⌘−)", "zoomIn": "Zoom In (⌘+)", "fit": "Fit", "inspector": "Inspector", "channels": "Channels", "info": "Info", "min": "Min", "max": "Max", "gamma": "Gamma", "auto": "Auto", "reset": "Reset", "composite": "Merge channels (composite)", "scaleBar": "Scale bar", "zSlice": "Z slice", "prev": "Previous slice (←)", "next": "Next slice (→)", "zInfo": "Step 1.00 µm · 1024 × 1024 · 8 bit", "dimsZ": "1024 × 1024 · 8 slices · 3 ch", "dims": "1024 × 1024 · 3 ch", "dims512": "512 × 512 · 3 ch", "blue": "Blue", "green": "Green", "red": "Red", "color": "colour", "solo": "Solo", "soloTip": "Solo Channel (⌥⌘1…9)", "clipping": "Show Clipping (S)", "unreadable": "Can’t read this series", "truncTitle": "Data block truncated", "truncBody": "the file may be incomplete.", "fileSub": "20261201_hatali deneyler.lif · TCS SP8 · 40x/1.30 Oil", "legend": "Clipping", "low": "2.1% low", "high": "0.4% high", "legendLbl": "Clipping overlay: 2.1% of pixels at or below min, 0.4% at max", "soloChip": "Solo · Ch2 GFP", "exitSolo": "Exit Solo", "muted": "Hidden while Ch2 GFP is solo · Esc to exit", "clipTxt": "▼ 2.1%  ▲ 0.4%", "ctxMenu": "Channel actions", "soloItem": "Solo", "hideOthers": "Hide Others", "resetItem": "Reset", "autoItem": "Auto Contrast", "colourItem": "Colour", "copyS": "Copy Settings", "pasteS": "Paste Settings", "presets": "Colour presets", "pGreen": "Green", "pMagenta": "Magenta", "pCyan": "Cyan", "pYellow": "Yellow", "pGray": "Gray", "pCustom": "Custom…"},
+      tr: {"sidebar": "Kenar Çubuğunu Göster (⌃⌘S)", "back": "Geri (⌘[)", "forward": "İleri (⌘])", "view": "Görünüm", "slice": "Kesit", "mip": "Maks. projeksiyon", "metadata": "Metadata (⌘I)", "share": "Paylaş", "export": "Dışa aktar", "series": "Seriler", "search": "Ara", "footer": "29 seri · 192 MB", "mcpOn": "MCP açık", "zoom": "Yakınlaştırma", "zoomOut": "Uzaklaştır (⌘−)", "zoomIn": "Yakınlaştır (⌘+)", "fit": "Sığdır", "inspector": "Denetçi", "channels": "Kanallar", "info": "Bilgi", "min": "Min", "max": "Maks", "gamma": "Gama", "auto": "Otomatik", "reset": "Sıfırla", "composite": "Kanalları birleştir (composite)", "scaleBar": "Ölçek çubuğu", "zSlice": "Z kesiti", "prev": "Önceki kesit (←)", "next": "Sonraki kesit (→)", "zInfo": "Adım 1.00 µm · 1024 × 1024 · 8 bit", "dimsZ": "1024 × 1024 · 8 kesit · 3 kn", "dims": "1024 × 1024 · 3 kn", "dims512": "512 × 512 · 3 kn", "blue": "Mavi", "green": "Yeşil", "red": "Kırmızı", "color": "rengi", "solo": "Solo", "soloTip": "Kanalı Solo Göster (⌥⌘1…9)", "clipping": "Kırpılmayı Göster (S)", "unreadable": "Bu seri okunamıyor", "truncTitle": "Veri bloğu eksik", "truncBody": "dosya tamamlanmamış olabilir.", "fileSub": "20261201_hatali deneyler.lif · TCS SP8 · 40x/1.30 Yağ", "legend": "Kırpılma", "low": "%2.1 alt", "high": "%0.4 üst", "legendLbl": "Kırpılma katmanı: piksellerin %2.1’i min veya altında, %0.4’ü maks’ta", "soloChip": "Solo · Kn2 GFP", "exitSolo": "Solodan Çık", "muted": "Kn2 GFP solo iken gizli · çıkmak için Esc", "clipTxt": "▼ %2.1  ▲ %0.4", "ctxMenu": "Kanal işlemleri", "soloItem": "Solo", "hideOthers": "Diğerlerini Gizle", "resetItem": "Sıfırla", "autoItem": "Otomatik Kontrast", "colourItem": "Renk", "copyS": "Ayarları Kopyala", "pasteS": "Ayarları Yapıştır", "presets": "Renk hazır ayarları", "pGreen": "Yeşil", "pMagenta": "Macenta", "pCyan": "Camgöbeği", "pYellow": "Sarı", "pGray": "Gri", "pCustom": "Özel…"} };
+    const X = { en: {"sDone": "Done", "sWork": "Analysing", "sQueue": "Queued", "sWarn": "Done with a warning", "sSkip": "Skipped", "queued": "Queued", "cellsW": "cells", "capOk": "All analysed", "capWarn": "With a warning and a skipped series", "popTitle": "Analysis result", "okTitle": "Analysed 6 series", "okSub": "65 cells · 993 yellow · 1,095 red-only · 46 black · Y/R 0.91", "warnTitle": "Analysed 5 of 6 series", "warnSub": "1 skipped · 1 warning · 54 cells", "colsKey": "cells · yellow / red-only / black", "satR": "mRFP 3.2 % saturated — counts may be underestimated", "skipR": "No nuclei found on slice 4. Open it and mark cells by click or drawing.", "done": "Done", "open": "Open Results", "copy": "Copy Details", "openSeries": "Open Series", "okLbl": "Analysis finished (⌥⌘A)", "warnLbl": "Analysis finished with a warning (⌥⌘A)", "export": "Export", "metadata": "Metadata (⌘I)", "share": "Share…"},
+      tr: {"sDone": "Bitti", "sWork": "Analiz ediliyor", "sQueue": "Sırada", "sWarn": "Uyarıyla bitti", "sSkip": "Atlandı", "queued": "Sırada", "cellsW": "hücre", "capOk": "Tümü analiz edildi", "capWarn": "Bir uyarı ve atlanan bir seriyle", "popTitle": "Analiz sonucu", "okTitle": "6 seri analiz edildi", "okSub": "65 hücre · 993 sarı · 1.095 yalnız kırmızı · 46 siyah · S/K 0.91", "warnTitle": "6 serinin 5’i analiz edildi", "warnSub": "1 atlandı · 1 uyarı · 54 hücre", "colsKey": "hücre · sarı / yalnız kırmızı / siyah", "satR": "mRFP %3.2 doymuş — sayılar olduğundan düşük olabilir", "skipR": "Kesit 4’te çekirdek bulunamadı. Seriyi açıp hücreleri tıklayarak veya çizerek işaretleyin.", "done": "Bitti", "open": "Sonuçları Aç", "copy": "Ayrıntıları Kopyala", "openSeries": "Seriyi Aç", "okLbl": "Analiz bitti (⌥⌘A)", "warnLbl": "Analiz bir uyarıyla bitti (⌥⌘A)", "export": "Dışa aktar", "metadata": "Metadata (⌘I)", "share": "Paylaş…"} };
+    const t = Object.assign({}, L[lang] ?? L.en, X[lang] ?? X.en);
+    const rgb = h => { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+    const hx = a => '#' + a.map(c => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, '0')).join('');
+    const lin = c => { c = c / 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+    const lum = h => { const v = rgb(h).map(lin); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+    const cr = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    const fit = (h, bg, target) => { if (!/^#[0-9a-f]{6}$/i.test(h)) return h; const goal = lum(bg) > 0.18 ? [0, 0, 0] : [255, 255, 255]; const a = rgb(h); let c = h; for (let k = 0.05; cr(c, bg) < target && k <= 1.001; k += 0.05) c = hx(a.map((v, i) => v + (goal[i] - v) * k)); return c; };
+    const pal = dark
+      ? { bgWindow:'#1e1e20', bgBar:'#2b2b2d', bgSide:'#242426', bgInset:'#1a1a1c', bgRaised:'#303032', line:'#121214', fg:'#ededf0', fgSec:'#a1a1a6', ctl:'#7c7c80', menu:'rgba(44,44,46,.97)', sep:'rgba(255,255,255,.12)', ok:'#30d158', warn:'#ffb340', err:'#ff6961', warnBg:'rgba(255,179,64,.12)', infoBg:'rgba(10,132,255,.14)', zebra:'rgba(255,255,255,.035)', grpBg:'#2a2a2c' }
+      : { bgWindow:'#ececee', bgBar:'#f6f6f7', bgSide:'#f0f0f2', bgInset:'#e2e2e5', bgRaised:'#ffffff', line:'#d6d6da', fg:'#1d1d1f', fgSec:'#5f5f66', ctl:'#85858b', menu:'rgba(246,246,247,.98)', sep:'rgba(0,0,0,.12)', ok:'#157032', warn:'#a35200', err:'#c4291c', warnBg:'rgba(163,82,0,.10)', infoBg:'rgba(10,132,255,.10)', zebra:'rgba(0,0,0,.03)', grpBg:'#e6e6e9' };
+    const accentFill = fit(accent, '#ffffff', 4.5);
+    const accentText = fit(accent, dark ? pal.bgRaised : pal.bgInset, 4.5);
+    // analysis class colours (markers on the black viewport are fixed; UI swatches get a rim in light mode)
+    const cls = { yel:'#ffd60a', red:'#ff453a', blk:'#8e8e93', rim: dark ? 'rgba(0,0,0,.0)' : 'rgba(0,0,0,.45)' };
+
+    return Object.assign({ accent, accentFill, accentText, t, lang }, pal);
+  }
+}
+</script>
+</body>
+</html>

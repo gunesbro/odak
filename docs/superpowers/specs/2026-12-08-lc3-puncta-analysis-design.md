@@ -98,8 +98,8 @@ the "Propagation" method. Otsu N. (1979) for thresholding.
   image = RFP + GFP (sum, smoothed), limited by an Otsu foreground mask of that image; propagation
   regularisation `λ` default 0.05 (CellProfiler default). Cells without a nucleus are not created.
 - **No nuclear channel**: the user clicks inside a cell → a single-seed propagation from the click on
-  the same cytoplasm image, bounded by the foreground mask and a max radius (default 3 × the preset's
-  typical nucleus diameter, i.e. ≈ 45 µm); or draws a polygon / freehand outline. auto-QC itself
+  the same cytoplasm image, bounded by the foreground mask and a max radius (default 45 µm = 3 × the preset's
+  typical nucleus diameter of 15 µm; the pipeline's 8–40 µm is the accepted *range*, 15 µm the typical value); or draws a polygon / freehand outline. auto-QC itself
   requires user-drawn cells, so this mode is a faithful baseline. This mode is Odak's own and is not
   part of the CellProfiler IoU gate (it is covered by synthetic tests).
 - **Pinned reference**: CellProfiler **4.2.8**, pipeline `Tests/Fixtures/analysis/cells.cppipe`
@@ -113,7 +113,7 @@ the "Propagation" method. Otsu N. (1979) for thresholding.
 ### Z
 
 v1.1 analyses one slice: the slice currently shown (default) or a chosen slice per series in batch
-(default: middle slice; option: "slice with the highest RFP focus score" = max variance of Laplacian).
+(default: middle slice = slice ⌈n/2⌉ in 1-based UI numbering, e.g. 4 of 8; option: "slice with the highest RFP focus score" = max variance of Laplacian).
 Data structures carry `z` per spot and per cell so a 3D mode can be added later without format changes.
 
 ## User experience (design boards required before implementation)
@@ -133,12 +133,15 @@ New boards on the existing design canvas, same visual system:
    `rThresh` line; spots recolour live.
 5. **Results window**: per-cell table (file, series, slice, cell #, area µm², yellow, red-only, black,
    total, yellow/red ratio), per-series summary rows, simple bar/dot chart per series or per condition
-   label, **Export CSV**, copy to clipboard. Condition labels: editable per series, default from the
-   series name.
+   label, **Export CSV**, copy to clipboard. Condition labels: editable per series; default = the series name with a trailing copy index
+   removed ("rfp gfp lc3 2" → "rfp gfp lc3"), so replicate series group together.
 6. **Methods sheet (ⓘ)**: steps, parameter values, Odak version, references, **Copy methods text**.
 7. **Batch analysis**: reuse the batch-export selection grid and job queue; one combined table.
 8. **States**: no nuclear channel (switch to manual cells), no RFP/GFP role, saturated pixels in
    analysed channels (warning with %), zero puncta, slice out of focus (low focus score warning).
+
+While **Max projection** is selected, Analyze is disabled with the hint "Analysis runs on a single
+slice — switch to Slice" (one-click switch).
 
 Commands (registry, menus, ⌘K): Analyze Puncta… (⌥⌘A), Show Results, Copy Methods Text, Export
 Results CSV…, Delete/Merge/Split Cell, Toggle Analysis Overlay.
@@ -158,8 +161,8 @@ Results CSV…, Delete/Merge/Split Cell, Toggle Analysis Overlay.
 
 ## Architecture
 
-- New SwiftPM target **`LIFAnalysis`** (pure Swift + Accelerate/vDSP; no AppKit/SwiftUI; builds and
-  tests on Linux): filters (median, Gaussian, DoG), Otsu, maxima finding, connected components,
+- New SwiftPM target **`LIFAnalysis`** (pure Swift, no Accelerate in v1.1 — see Methods; no
+  AppKit/SwiftUI; builds and tests on Linux): filters (median, Gaussian, DoG), Otsu, maxima finding, connected components,
   watershed/propagation, spot classification, CSV writer, methods-text generator. Inputs are raw planes
   from LIFKit (`LIFPlane`, zero-copy where possible); outputs are value types.
 - `OdakCore`: `AnalysisService` actor (runs jobs, cancellation, caching per series+slice+params),
