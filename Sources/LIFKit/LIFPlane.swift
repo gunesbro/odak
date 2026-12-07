@@ -36,20 +36,18 @@ public struct LIFPlane: Sendable {
     public func packed() -> LIFPlane {
         if isPacked { return self }
         let bps = bytesPerSample, outRow = width * bps
-        var out = Data(count: outRow * height)
-        out.withUnsafeMutableBytes { dst in
-            data.withUnsafeBytes { src in
-                for y in 0..<height {
-                    for x in 0..<width {
-                        let s = y * rowBytes + x * pixelStride, d = y * outRow + x * bps
-                        guard s + bps <= src.count else { continue }
-                        for i in 0..<bps { dst[d + i] = src[s + i] }
-                    }
+        var out = [UInt8](repeating: 0, count: outRow * height)
+        data.withUnsafeBytes { (src: UnsafeRawBufferPointer) in
+            for y in 0..<height {
+                for x in 0..<width {
+                    let s = y * rowBytes + x * pixelStride, d = y * outRow + x * bps
+                    guard s + bps <= src.count else { continue }
+                    for i in 0..<bps { out[d + i] = src[s + i] }
                 }
             }
         }
         return LIFPlane(width: width, height: height, bytesPerSample: bps, bitDepth: bitDepth,
-                        rowBytes: outRow, data: out)
+                        rowBytes: outRow, data: Data(out))
     }
 
     /// Little-endian sample value; 0 when (x, y) is outside the plane.
