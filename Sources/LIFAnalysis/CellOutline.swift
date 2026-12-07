@@ -8,7 +8,8 @@ public extension CellMask {
     /// (x + 0.5, y + 0.5)). The last point connects back to the first (it is not repeated). Outer boundaries run
     /// clockwise on screen (y down) and holes anticlockwise; one loop per boundary, for every component and hole.
     /// Filling the loops with the even–odd rule at pixel centres gives back exactly this mask.
-    var outline: [[(x: Double, y: Double)]] { SegOutline.loops(bits: bits, width: width, height: height) }
+    /// Works on the bounding box plus a 1-pixel margin, so it costs O(box area); callers should still cache it.
+    var outline: [[(x: Double, y: Double)]] { SegOutline.loops(self) }
 }
 
 enum SegOutline {
@@ -17,14 +18,13 @@ enum SegOutline {
         var to: Int
     }
 
-    static func loops(bits: [Bool], width: Int, height: Int) -> [[(x: Double, y: Double)]] {
-        guard width > 0, height > 0, bits.contains(true) else { return [] }
+    static func loops(_ mask: CellMask) -> [[(x: Double, y: Double)]] {
+        guard mask.area > 0 else { return [] }
+        let box = mask.bounds
         // Vertices in doubled coordinates (2x, 2y), packed into one key.
-        let keyWidth = 2 * width + 6
+        let keyWidth = 2 * mask.width + 6
         @inline(__always) func key(_ x2: Int, _ y2: Int) -> Int { (y2 + 2) * keyWidth + (x2 + 2) }
-        @inline(__always) func sample(_ x: Int, _ y: Int) -> Bool {
-            x >= 0 && y >= 0 && x < width && y < height && bits[y * width + x]
-        }
+        @inline(__always) func sample(_ x: Int, _ y: Int) -> Bool { mask.contains(x: x, y: y) }
 
         var segments = [Segment]()
         func add(_ p: (Int, Int), _ q: (Int, Int), corner: (Int, Int), cornerIsForeground: Bool) {
@@ -35,8 +35,8 @@ enum SegOutline {
             segments.append(Segment(from: key(s.0, s.1), to: key(e.0, e.1)))
         }
 
-        for cy in -1..<height {
-            for cx in -1..<width {
+        for cy in (box.minY - 1)..<box.maxY {
+            for cx in (box.minX - 1)..<box.maxX {
                 let a = sample(cx, cy), b = sample(cx + 1, cy), c = sample(cx + 1, cy + 1), d = sample(cx, cy + 1)
                 if a == b && b == c && c == d { continue }
                 // Corners (doubled): a top-left, b top-right, c bottom-right, d bottom-left.

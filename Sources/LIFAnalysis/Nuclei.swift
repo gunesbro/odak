@@ -27,6 +27,37 @@ public struct SegmentationParameters: Sendable, Codable, Equatable {
 
     public init() {}
 
+    /// Lossy decoding (sidecar rule): missing, unreadable or invalid values fall back to the defaults, unknown
+    /// keys are ignored.
+    public init(from decoder: Decoder) throws {
+        let d = SegmentationParameters()
+        guard let c = try? decoder.container(keyedBy: CodingKeys.self) else {
+            self = d
+            return
+        }
+        func finite(_ key: CodingKeys, _ fallback: Double, positive: Bool = false) -> Double {
+            guard let v = (try? c.decodeIfPresent(Double.self, forKey: key)) ?? nil, v.isFinite,
+                  !positive || v > 0 else { return fallback }
+            return v
+        }
+        if let range = (try? c.decodeIfPresent(ClosedRange<Double>.self, forKey: .nucleusDiameterMicrons)) ?? nil,
+           range.lowerBound.isFinite, range.upperBound.isFinite, range.lowerBound > 0 {
+            nucleusDiameterMicrons = range
+        } else {
+            nucleusDiameterMicrons = d.nucleusDiameterMicrons
+        }
+        typicalNucleusMicrons = finite(.typicalNucleusMicrons, d.typicalNucleusMicrons, positive: true)
+        propagationLambda = finite(.propagationLambda, d.propagationLambda)
+        if propagationLambda < 0 { propagationLambda = d.propagationLambda }
+        discardBorderNuclei = ((try? c.decodeIfPresent(Bool.self, forKey: .discardBorderNuclei)) ?? nil)
+            ?? d.discardBorderNuclei
+        maxClickRadiusMicrons = finite(.maxClickRadiusMicrons, d.maxClickRadiusMicrons, positive: true)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case nucleusDiameterMicrons, typicalNucleusMicrons, propagationLambda, discardBorderNuclei, maxClickRadiusMicrons
+    }
+
     /// The integer pixel diameter range (≥ 1) for a pixel size, rounded to nearest.
     public func nucleusDiameterPixels(pixelSizeMicrons: Double) -> ClosedRange<Int> {
         let size = pixelSizeMicrons > 0 && pixelSizeMicrons.isFinite ? pixelSizeMicrons : 1
@@ -50,31 +81,62 @@ public struct NucleiSegmentation: Sendable, Equatable {
     public let uneditedLabels: [Int32]
     /// The global Otsu threshold, in the units of the input image.
     public let threshold: Double
+    /// True when `isCancelled` stopped the run: everything else is empty and the result must be discarded
+    /// (it does not mean "no nuclei").
+    public let wasCancelled: Bool
 
+    public init(width: Int, height: Int, nuclei: [CellMask], labels: [Int32], uneditedLabels: [Int32],
+                threshold: Double, wasCancelled: Bool = false) {
+        self.width = width
+        self.height = height
+        self.nuclei = nuclei
+        self.labels = labels
+        self.uneditedLabels = uneditedLabels
+        self.threshold = threshold
+        self.wasCancelled = wasCancelled
+    }
+
+    /// An image without nuclei (not cancelled).
     static func empty(width: Int, height: Int) -> NucleiSegmentation {
         NucleiSegmentation(width: width, height: height, nuclei: [],
                            labels: [Int32](repeating: 0, count: width * height),
                            uneditedLabels: [Int32](repeating: 0, count: width * height), threshold: 0)
     }
+
+    static func cancelled(width: Int, height: Int) -> NucleiSegmentation {
+        NucleiSegmentation(width: width, height: height, nuclei: [], labels: [], uneditedLabels: [], threshold: 0,
+                           wasCancelled: true)
+    }
+}
+
+/// Cells from `Segmentation.cells` / `cells(seededBy:)` / `cellFromClick`.
+public struct CellSegmentation: Sendable, Equatable {
+    public let cells: [CellMask]
+    /// True when `isCancelled` stopped the run: `cells` is empty and the result must be discarded (it does not
+    /// mean "no cells").
+    public let wasCancelled: Bool
+
+    public init(cells: [CellMask], wasCancelled: Bool = false) {
+        self.cells = cells
+        self.wasCancelled = wasCancelled
+    }
+
+    static let cancelled = CellSegmentation(cells: [], wasCancelled: true)
 }
 
 public enum Segmentation {
-    /// Nuclei from a nuclear-stain plane (raw values). See `segmentNuclei` for the full result.
+    /// IdentifyPrimaryObjects on a nuclear-stain plane. Works on the raw values: CellProfiler rescales
+    /// intensities to 0–1 by the file's bit depth; every step here is scale-equivariant up to floating-point
+    /// rounding (the Otsu histogram spans min…max, smoothing is linear, maxima and watershed depend on order),
+    /// so results agree except possibly for rare boundary pixels, and the 0–1 threshold bounds never bind
+    /// because an Otsu threshold lies within the data range. Pass the result to `cells(nuclei:…)` for
+    /// CellProfiler-equivalent cells. A cancelled run has `wasCancelled == true`.
     public static func nuclei(_ dapi: Image2D<Float>, pixelSizeMicrons: Double, _ p: SegmentationParameters,
-                              isCancelled: () -> Bool) -> [CellMask] {
-        segmentNuclei(dapi, pixelSizeMicrons: pixelSizeMicrons, p, isCancelled: isCancelled).nuclei
-    }
-
-    /// IdentifyPrimaryObjects. Works on the raw values: CellProfiler rescales intensities to 0–1 by the file's
-    /// bit depth, and every step here is scale-equivariant (the Otsu histogram spans min…max, smoothing is
-    /// linear, maxima and watershed depend on order only), so the result is the same; the 0–1 threshold bounds
-    /// never bind because an Otsu threshold always lies within the data range. Returns an empty result when
-    /// cancelled.
-    public static func segmentNuclei(_ dapi: Image2D<Float>, pixelSizeMicrons: Double, _ p: SegmentationParameters,
                                      isCancelled: () -> Bool) -> NucleiSegmentation {
         HeavyWorkProbe.note("segment nuclei")
         let width = dapi.width, height = dapi.height
-        guard width > 0, height > 0, !isCancelled() else { return .empty(width: width, height: height) }
+        guard !isCancelled() else { return .cancelled(width: width, height: height) }
+        guard width > 0, height > 0 else { return .empty(width: width, height: height) }
         let image = SegImage(dapi)
         let diameters = p.nucleusDiameterPixels(pixelSizeMicrons: pixelSizeMicrons)
         let minD = diameters.lowerBound, maxD = diameters.upperBound
@@ -85,13 +147,13 @@ public enum Segmentation {
         let sigma = 1.3488 / 0.6744 / 2.0
         let smoothed = SegFilters.smoothWithMask(image, sigma: sigma)
         var binary = smoothed.pixels.map { $0 >= threshold }
-        if isCancelled() { return .empty(width: width, height: height) }
+        if isCancelled() { return .cancelled(width: width, height: height) }
 
         // Fill holes after thresholding: size_fn(size, is_foreground) = size < max_diameter²
         let maxHole = maxD * maxD
         binary = SegMorphology.fillHoles(binary, width: width, height: height, sizeFn: { size, _ in size < maxHole })
         let (labels, _) = SegLabeling.label(binary, width: width, height: height, eightConnected: true)
-        if isCancelled() { return .empty(width: width, height: height) }
+        if isCancelled() { return .cancelled(width: width, height: height) }
 
         // separate_neighboring_objects: declump by intensity, dividing lines by intensity.
         let blurred = SegFilters.cellProfilerSmooth(image, filterSize: 2.35 * Double(minD) / 3.5)
@@ -106,13 +168,13 @@ public enum Segmentation {
         }
         let footprint = SegMorphology.diskOffsets(radius: max(1, suppression - 0.5))
         let maxima = getMaxima(blurred, labels: labels, footprint: footprint, resizeFactor: resizeFactor)
-        if isCancelled() { return .empty(width: width, height: height) }
+        if isCancelled() { return .cancelled(width: width, height: height) }
         let (markerLabels, markerCount) = SegLabeling.label(maxima, width: width, height: height, eightConnected: true)
         let watershedImage = image.pixels.map { 1 - $0 }
         var segmented = SegWatershed.watershed(image: watershedImage, markers: markerLabels.map { -$0 },
                                                mask: labels.map { $0 != 0 }, width: width, height: height,
                                                isCancelled: isCancelled).map { -$0 }
-        if isCancelled() { return .empty(width: width, height: height) }
+        if isCancelled() { return .cancelled(width: width, height: height) }
         let unedited = segmented
 
         // filter_on_border
@@ -145,7 +207,7 @@ public enum Segmentation {
         // Fill holes again after declumping, then relabel 1…n.
         segmented = SegMorphology.fillLabeledHoles(segmented, width: width, height: height)
         let (finalLabels, count) = SegLabeling.relabel(segmented)
-        if isCancelled() { return .empty(width: width, height: height) }
+        if isCancelled() { return .cancelled(width: width, height: height) }
         return NucleiSegmentation(width: width, height: height,
                                   nuclei: masks(from: finalLabels, count: count, width: width, height: height),
                                   labels: finalLabels, uneditedLabels: unedited, threshold: threshold)
@@ -184,28 +246,35 @@ public enum Segmentation {
         return SegMorphology.binaryShrink(binary, width: width, height: height)
     }
 
-    /// One `CellMask` per label 1…count that occurs (label k → id k), in label order.
+    /// One `CellMask` per label 1…count that occurs (label k → id k), in label order; each stores only its
+    /// bounding box. O(pixels + Σ box areas).
     static func masks(from labels: [Int32], count: Int, width: Int, height: Int) -> [CellMask] {
         guard count > 0 else { return [] }
-        // Counting sort of pixel indices by label, then one image-sized mask per label.
-        var starts = [Int](repeating: 0, count: count + 2)
-        for l in labels where l > 0 && Int(l) <= count { starts[Int(l) + 1] += 1 }
-        for k in 1..<starts.count { starts[k] += starts[k - 1] }
-        var fill = starts
-        var order = [Int32](repeating: 0, count: starts[count + 1])
-        for i in 0..<labels.count {
-            let l = Int(labels[i])
-            guard l > 0 && l <= count else { continue }
-            order[fill[l]] = Int32(i)
-            fill[l] += 1
+        var minX = [Int](repeating: Int.max, count: count + 1), minY = minX
+        var maxX = [Int](repeating: -1, count: count + 1), maxY = maxX
+        labels.withUnsafeBufferPointer { lab in
+            for y in 0..<height {
+                let row = y * width
+                for x in 0..<width {
+                    let l = Int(lab[row + x])
+                    guard l > 0 && l <= count else { continue }
+                    if x < minX[l] { minX[l] = x }
+                    if x > maxX[l] { maxX[l] = x }
+                    if y < minY[l] { minY[l] = y }
+                    maxY[l] = y
+                }
+            }
         }
         var result = [CellMask]()
-        for k in 1...count where starts[k + 1] > starts[k] {
-            var bits = [Bool](repeating: false, count: width * height)
-            bits.withUnsafeMutableBufferPointer { b in
-                for j in starts[k]..<starts[k + 1] { b[Int(order[j])] = true }
+        for k in 1...count where maxX[k] >= 0 {
+            let box = PixelRect(minX: minX[k], minY: minY[k], maxX: maxX[k] + 1, maxY: maxY[k] + 1)
+            var local = [Bool](repeating: false, count: box.width * box.height)
+            let label = Int32(k)
+            for y in box.minY..<box.maxY {
+                let row = y * width, localRow = (y - box.minY) * box.width - box.minX
+                for x in box.minX..<box.maxX where labels[row + x] == label { local[localRow + x] = true }
             }
-            result.append(CellMask(id: k, width: width, height: height, bits: bits))
+            result.append(CellMask(id: k, width: width, height: height, bounds: box, localBits: local))
         }
         return result
     }

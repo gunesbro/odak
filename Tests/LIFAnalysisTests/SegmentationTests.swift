@@ -7,10 +7,13 @@ final class SegmentationTests: XCTestCase {
 
     private func segment(_ scene: SyntheticCells, _ p: SegmentationParameters = SegmentationParameters())
         -> (nuclei: NucleiSegmentation, cells: [CellMask]) {
-        let nuclei = Segmentation.segmentNuclei(scene.dapi, pixelSizeMicrons: scene.pixelSizeMicrons, p,
-                                                isCancelled: { false })
+        let nuclei = Segmentation.nuclei(scene.dapi, pixelSizeMicrons: scene.pixelSizeMicrons, p,
+                                         isCancelled: { false })
         let cytoplasm = Segmentation.cytoplasmImage(red: scene.red, green: scene.green)
-        return (nuclei, Segmentation.cells(nuclei: nuclei, cytoplasm: cytoplasm, p))
+        let cells = Segmentation.cells(nuclei: nuclei, cytoplasm: cytoplasm, p)
+        XCTAssertFalse(nuclei.wasCancelled)
+        XCTAssertFalse(cells.wasCancelled)
+        return (nuclei, cells.cells)
     }
 
     func testParametersConvertDiametersToWholePixels() {
@@ -19,6 +22,24 @@ final class SegmentationTests: XCTestCase {
         XCTAssertEqual(parameters.nucleusDiameterPixels(pixelSizeMicrons: 0), 8...40)
         let data = try? JSONEncoder().encode(parameters)
         XCTAssertEqual(data.flatMap { try? JSONDecoder().decode(SegmentationParameters.self, from: $0) }, parameters)
+    }
+
+    func testParametersDecodeLossily() throws {
+        func decode(_ json: String) throws -> SegmentationParameters {
+            try JSONDecoder().decode(SegmentationParameters.self, from: Data(json.utf8))
+        }
+        XCTAssertEqual(try decode("{}"), SegmentationParameters())
+        var custom = SegmentationParameters()
+        custom.discardBorderNuclei = false
+        custom.propagationLambda = 0.2
+        XCTAssertEqual(try decode(#"{"discardBorderNuclei": false, "propagationLambda": 0.2, "futureKey": [1, 2]}"#),
+                       custom)
+        // Wrong types and invalid ranges fall back to the defaults.
+        XCTAssertEqual(try decode(#"{"nucleusDiameterMicrons": [40, 8], "typicalNucleusMicrons": "x", "maxClickRadiusMicrons": -3}"#),
+                       SegmentationParameters())
+        var range = SegmentationParameters()
+        range.nucleusDiameterMicrons = 5...30
+        XCTAssertEqual(try decode(#"{"nucleusDiameterMicrons": [5, 30]}"#), range)
     }
 
     func testNucleiMatchGroundTruthAndTouchingNucleiAreSplit() {
@@ -37,12 +58,14 @@ final class SegmentationTests: XCTestCase {
             // Masks are disjoint and agree with the label image.
             var seen = [Int32](repeating: 0, count: scene.width * scene.height)
             for nucleus in result.nuclei {
-                for i in 0..<seen.count where nucleus.bits[i] {
+                let bits = nucleus.bits
+                for i in 0..<seen.count where bits[i] {
                     XCTAssertEqual(seen[i], 0)
                     seen[i] = Int32(nucleus.id)
                 }
             }
             XCTAssertEqual(seen, result.labels)
+            XCTAssertEqual(result.nuclei.labelMap(width: scene.width, height: scene.height), result.labels)
         }
     }
 
@@ -58,9 +81,10 @@ final class SegmentationTests: XCTestCase {
         let foreground = Segmentation.foregroundMask(SegImage(cytoplasm))
         var owner = [Int](repeating: 0, count: scene.width * scene.height)
         for (cell, nucleus) in zip(cells, nuclei.nuclei) {
+            let cellBits = cell.bits, nucleusBits = nucleus.bits
             for i in 0..<owner.count {
-                if nucleus.bits[i] { XCTAssertTrue(cell.bits[i], "cell \(cell.id) must contain its nucleus") }
-                guard cell.bits[i] else { continue }
+                if nucleusBits[i] { XCTAssertTrue(cellBits[i], "cell \(cell.id) must contain its nucleus") }
+                guard cellBits[i] else { continue }
                 XCTAssertEqual(owner[i], 0, "cells overlap")
                 owner[i] = cell.id
                 XCTAssertTrue(foreground[i] || nuclei.uneditedLabels[i] != 0, "cell \(cell.id) left the foreground")
@@ -96,15 +120,19 @@ final class SegmentationTests: XCTestCase {
 
     func testNoNucleiGivesNoCells() {
         let blank = Image2D<Float>(width: 64, height: 48, repeating: 7)
-        XCTAssertEqual(Segmentation.nuclei(blank, pixelSizeMicrons: 0.5, parameters, isCancelled: { false }), [])
+        let blankResult = Segmentation.nuclei(blank, pixelSizeMicrons: 0.5, parameters, isCancelled: { false })
+        XCTAssertEqual(blankResult.nuclei, [])
+        XCTAssertFalse(blankResult.wasCancelled)
         let scene = SyntheticCells.standard()
         let cytoplasm = Segmentation.cytoplasmImage(red: scene.red, green: scene.green)
-        XCTAssertEqual(Segmentation.cells(nuclei: [CellMask](), cytoplasm: cytoplasm, parameters), [])
-        let none = Segmentation.segmentNuclei(Image2D(width: 256, height: 256, repeating: 0), pixelSizeMicrons: 0.5,
-                                              parameters, isCancelled: { false })
-        XCTAssertEqual(Segmentation.cells(nuclei: none, cytoplasm: cytoplasm, parameters), [])
+        XCTAssertEqual(Segmentation.cells(seededBy: [], cytoplasm: cytoplasm, parameters), CellSegmentation(cells: []))
+        let none = Segmentation.nuclei(Image2D(width: 256, height: 256, repeating: 0), pixelSizeMicrons: 0.5,
+                                       parameters, isCancelled: { false })
+        XCTAssertEqual(Segmentation.cells(nuclei: none, cytoplasm: cytoplasm, parameters), CellSegmentation(cells: []))
         let empty = Image2D<Float>(width: 0, height: 0, pixels: [])
-        XCTAssertEqual(Segmentation.nuclei(empty, pixelSizeMicrons: 0.5, parameters, isCancelled: { false }), [])
+        let emptyResult = Segmentation.nuclei(empty, pixelSizeMicrons: 0.5, parameters, isCancelled: { false })
+        XCTAssertEqual(emptyResult.nuclei, [])
+        XCTAssertFalse(emptyResult.wasCancelled)
         XCTAssertEqual(Segmentation.cytoplasmImage(red: empty, green: empty).pixels, [])
     }
 
@@ -133,13 +161,13 @@ final class SegmentationTests: XCTestCase {
         let scene = SyntheticCells.standard()
         let (nuclei, reference) = segment(scene)
         let cytoplasm = Segmentation.cytoplasmImage(red: scene.red, green: scene.green)
-        let fromMasks = Segmentation.cells(nuclei: nuclei.nuclei, cytoplasm: cytoplasm, parameters)
+        let fromMasks = Segmentation.cells(seededBy: nuclei.nuclei, cytoplasm: cytoplasm, parameters).cells
         XCTAssertEqual(fromMasks, reference)   // nothing was discarded, so both seedings agree
         // Re-numbered nuclei keep their ids.
         let renumbered = nuclei.nuclei.reversed().enumerated().map { k, n in
             CellMask(id: 100 + k, width: n.width, height: n.height, bits: n.bits)
         }
-        let cells = Segmentation.cells(nuclei: renumbered, cytoplasm: cytoplasm, parameters)
+        let cells = Segmentation.cells(seededBy: renumbered, cytoplasm: cytoplasm, parameters).cells
         XCTAssertEqual(cells.map(\.id), renumbered.map(\.id))
     }
 
@@ -148,50 +176,66 @@ final class SegmentationTests: XCTestCase {
         let a = segment(scene), b = segment(scene)
         XCTAssertEqual(a.nuclei, b.nuclei)
         XCTAssertEqual(a.cells, b.cells)
-        XCTAssertEqual(Segmentation.nuclei(scene.dapi, pixelSizeMicrons: 0.5, parameters, isCancelled: { true }), [])
+        // Cancellation is reported, never confused with "no nuclei" / "no cells".
+        let cancelled = Segmentation.nuclei(scene.dapi, pixelSizeMicrons: 0.5, parameters, isCancelled: { true })
+        XCTAssertTrue(cancelled.wasCancelled)
+        XCTAssertEqual(cancelled.nuclei, [])
         let cytoplasm = Segmentation.cytoplasmImage(red: scene.red, green: scene.green)
-        XCTAssertEqual(Segmentation.cells(nuclei: a.nuclei, cytoplasm: cytoplasm, parameters, isCancelled: { true }), [])
+        let cells = Segmentation.cells(nuclei: a.nuclei, cytoplasm: cytoplasm, parameters, isCancelled: { true })
+        XCTAssertTrue(cells.wasCancelled)
+        XCTAssertTrue(Segmentation.cells(nuclei: cancelled, cytoplasm: cytoplasm, parameters).wasCancelled)
+        XCTAssertTrue(Segmentation.cells(seededBy: a.nuclei.nuclei, cytoplasm: cytoplasm, parameters,
+                                         isCancelled: { true }).wasCancelled)
+        XCTAssertTrue(Segmentation.cellFromClick(x: 180, y: 90, cytoplasm: cytoplasm, pixelSizeMicrons: 0.5,
+                                                 existing: [], parameters, isCancelled: { true }).wasCancelled)
         var calls = 0
         let late = Segmentation.nuclei(scene.dapi, pixelSizeMicrons: 0.5, parameters, isCancelled: {
             calls += 1
             return calls > 3
         })
-        XCTAssertEqual(late, [])
+        XCTAssertTrue(late.wasCancelled)
+        XCTAssertEqual(late.nuclei, [])
+        // Cancelled during propagation.
+        var cellCalls = 0
+        let lateCells = Segmentation.cells(nuclei: a.nuclei, cytoplasm: cytoplasm, parameters, isCancelled: {
+            cellCalls += 1
+            return cellCalls > 2
+        })
+        XCTAssertTrue(lateCells.wasCancelled)
+        XCTAssertEqual(lateCells.cells, [])
     }
 
     func testCellFromClick() {
         let scene = SyntheticCells.standard()
         let cytoplasm = Segmentation.cytoplasmImage(red: scene.red, green: scene.green)
-        // Click in the cytoplasm of the free cell 3 (centre 180, 70; nucleus radius ≤ 14).
-        guard let cell = Segmentation.cellFromClick(x: 180, y: 90, cytoplasm: cytoplasm, pixelSizeMicrons: 0.5,
-                                                    existing: [], parameters) else {
-            return XCTFail("no cell")
+        func click(_ x: Int, _ y: Int, _ existing: [CellMask], _ p: SegmentationParameters? = nil) -> CellSegmentation {
+            Segmentation.cellFromClick(x: x, y: y, cytoplasm: cytoplasm, pixelSizeMicrons: 0.5, existing: existing,
+                                       p ?? parameters)
         }
+        // Click in the cytoplasm of the free cell 3 (centre 180, 70; nucleus radius ≤ 14).
+        guard let cell = click(180, 90, []).cells.first else { return XCTFail("no cell") }
         XCTAssertEqual(cell.id, 1)
         XCTAssertGreaterThanOrEqual(segmentationIoU(cell, scene.cells[2]), 0.9)
         // Existing cells keep their pixels and the id is max + 1.
-        let existing = [CellMask(id: 4, width: 256, height: 256, bits: scene.cells[2].bits.enumerated().map { $0.offset % 256 < 180 && $0.element })]
-        let clipped = Segmentation.cellFromClick(x: 185, y: 90, cytoplasm: cytoplasm, pixelSizeMicrons: 0.5,
-                                                 existing: existing, parameters)
+        let existing = [CellMask(id: 4, width: 256, height: 256,
+                                 bits: scene.cells[2].bits.enumerated().map { $0.offset % 256 < 180 && $0.element })]
+        let clipped = click(185, 90, existing).cells.first
         XCTAssertEqual(clipped?.id, 5)
         if let clipped {
-            for i in 0..<clipped.bits.count where clipped.bits[i] { XCTAssertFalse(existing[0].bits[i]) }
+            let bits = clipped.bits, taken = existing[0].bits
+            for i in 0..<bits.count where bits[i] { XCTAssertFalse(taken[i]) }
         }
-        // Inside an existing cell, outside the image, on background → nil.
-        XCTAssertNil(Segmentation.cellFromClick(x: 172, y: 80, cytoplasm: cytoplasm, pixelSizeMicrons: 0.5,
-                                                existing: existing, parameters))
-        XCTAssertNil(Segmentation.cellFromClick(x: -1, y: 5, cytoplasm: cytoplasm, pixelSizeMicrons: 0.5,
-                                                existing: [], parameters))
-        XCTAssertNil(Segmentation.cellFromClick(x: 2, y: 2, cytoplasm: cytoplasm, pixelSizeMicrons: 0.5,
-                                                existing: [], parameters))
+        // Inside an existing cell, outside the image, on background → no cell (and not cancelled).
+        for result in [click(172, 80, existing), click(-1, 5, []), click(2, 2, [])] {
+            XCTAssertEqual(result, CellSegmentation(cells: []))
+        }
         // The radius bounds the cell.
         var small = parameters
         small.maxClickRadiusMicrons = 5   // 10 px
-        let bounded = Segmentation.cellFromClick(x: 180, y: 90, cytoplasm: cytoplasm, pixelSizeMicrons: 0.5,
-                                                 existing: [], small)
+        let bounded = click(180, 90, [], small).cells.first
         XCTAssertNotNil(bounded)
-        for i in 0..<(bounded?.bits.count ?? 0) where bounded?.bits[i] == true {
-            let dx = Double(i % 256 - 180), dy = Double(i / 256 - 90)
+        bounded?.forEachPixel { x, y in
+            let dx = Double(x - 180), dy = Double(y - 90)
             XCTAssertLessThanOrEqual(dx * dx + dy * dy, 100.0001)
         }
     }
@@ -216,6 +260,12 @@ final class SegmentationTests: XCTestCase {
         return CellMask(id: id, width: width, height: height, bits: bits)
     }
 
+    private func disjoint(_ a: CellMask, _ b: CellMask) -> Bool {
+        var overlap = false
+        a.forEachPixel { x, y in if b.contains(x: x, y: y) { overlap = true } }
+        return !overlap
+    }
+
     func testCellEditsKeepIdsStable() {
         let cells = [rect(id: 1, 0, 0, 4, 4), rect(id: 2, 6, 0, 9, 4), rect(id: 5, 0, 6, 9, 9)]
         XCTAssertEqual(CellEdit.delete([2], from: cells).map(\.id), [1, 5])
@@ -224,24 +274,63 @@ final class SegmentationTests: XCTestCase {
         let merged = CellEdit.merge([2, 5], in: cells)
         XCTAssertEqual(merged.map(\.id), [1, 2])
         XCTAssertEqual(merged[1].area, cells[1].area + cells[2].area)
+        XCTAssertEqual(merged[1].bounds, PixelRect(minX: 0, minY: 0, maxX: 10, maxY: 10))
         XCTAssertEqual(CellEdit.merge([2], in: cells), cells)
 
         // A vertical line through the bottom bar (x 0…9, y 6…9) at x = 3.5 splits it.
         let split = CellEdit.split(5, byLine: [(3.5, 5), (3.5, 11)], in: cells)
         XCTAssertEqual(split.map(\.id), [1, 2, 5, 6])
         XCTAssertEqual(split[2].area + split[3].area, cells[2].area)
-        XCTAssertGreaterThan(split[2].area, split[3].area)   // the larger piece keeps the id
-        for i in 0..<400 { XCTAssertFalse(split[2].bits[i] && split[3].bits[i]) }
-        // A line that does not cross the cell, or a single point → unchanged.
+        XCTAssertEqual(split[2].area, 24)   // the larger piece keeps the id; the line pixels joined the other
+        XCTAssertEqual(split[3].area, 16)
+        XCTAssertTrue(disjoint(split[2], split[3]))
+        // A line that does not separate the cell, misses it, or is a single point → unchanged.
         XCTAssertEqual(CellEdit.split(5, byLine: [(3.5, 6), (3.5, 7)], in: cells), cells)
+        XCTAssertEqual(CellEdit.split(5, byLine: [(15.5, 0), (15.5, 19)], in: cells), cells)
         XCTAssertEqual(CellEdit.split(5, byLine: [(3.5, 6)], in: cells), cells)
         XCTAssertEqual(CellEdit.split(99, byLine: [(0, 0), (9, 9)], in: cells), cells)
 
         let added = CellEdit.add(rect(id: 1, 3, 3, 7, 7), to: cells)
         XCTAssertEqual(added.map(\.id), [1, 2, 5, 6])
-        for other in cells { for i in 0..<400 { XCTAssertFalse(added[3].bits[i] && other.bits[i]) } }
+        for other in cells { XCTAssertTrue(disjoint(added[3], other)) }
+        XCTAssertEqual(added[3].area, 25 - 4 - 4 - 10)
         XCTAssertEqual(CellEdit.add(rect(id: 9, 0, 0, 1, 1), to: cells), cells)
         XCTAssertEqual(CellEdit.nextId([]), 1)
+    }
+
+    func testSplitOnlySeparatesWhatTheLineCuts() {
+        // A cell already in two parts (a merge of two separate rectangles).
+        let twoParts = CellEdit.merge([2, 5], in: [rect(id: 2, 6, 0, 9, 4), rect(id: 5, 0, 6, 9, 9)])
+        XCTAssertEqual(twoParts.count, 1)
+        // A line far from the cell, or through the top part without separating it → unchanged.
+        XCTAssertEqual(CellEdit.split(2, byLine: [(15.5, 0), (15.5, 19)], in: twoParts), twoParts)
+        XCTAssertEqual(CellEdit.split(2, byLine: [(5, 2.5), (8.5, 2.5)], in: twoParts), twoParts)
+        // Splitting the bottom part: only it is divided; the untouched top part stays with the id.
+        let split = CellEdit.split(2, byLine: [(3.5, 5), (3.5, 11)], in: twoParts)
+        XCTAssertEqual(split.map(\.id), [2, 3])
+        XCTAssertEqual(split[0].area, 24 + 20)
+        XCTAssertEqual(split[1].area, 16)
+        XCTAssertTrue(split[0].contains(x: 7, y: 2))
+
+        // Two blocks joined only diagonally are one 8-connected cell: a line through one block that does not
+        // separate it leaves the cell alone.
+        var bits = [Bool](repeating: false, count: 100)
+        for y in 0..<4 { for x in 0..<4 { bits[y * 10 + x] = true; bits[(y + 4) * 10 + x + 4] = true } }
+        let diagonal = [CellMask(id: 7, width: 10, height: 10, bits: bits)]
+        XCTAssertEqual(CellEdit.split(7, byLine: [(-1, 1.5), (2.5, 1.5)], in: diagonal), diagonal)
+        // A line through the diagonal joint separates the blocks.
+        let joint = CellEdit.split(7, byLine: [(0, 7.6), (7.6, 0)], in: diagonal)
+        XCTAssertEqual(joint.map(\.id), [7, 8])
+        XCTAssertEqual(joint[0].area + joint[1].area, 32)
+        XCTAssertEqual(joint[0].area, 16)
+
+        // Clipping a corner makes a sliver below the minimum piece size: unchanged.
+        let square = [rect(id: 1, 0, 0, 9, 9)]
+        XCTAssertEqual(CellEdit.split(1, byLine: [(0, 2.5), (2.5, 0)], in: square), square)
+        // A straight cut across the square splits it in two.
+        let halves = CellEdit.split(1, byLine: [(4.5, -1), (4.5, 11)], in: square)
+        XCTAssertEqual(halves.map(\.id), [1, 2])
+        XCTAssertEqual(halves.map(\.area).reduce(0, +), 100)
     }
 
     func testOutlineIsClosedOrderedAndHandlesHolesAndComponents() {
@@ -286,6 +375,9 @@ final class SegmentationTests: XCTestCase {
         let cells = segment(scene).cells
         for cell in cells {
             XCTAssertEqual(SegRaster.fill(loops: cell.outline, width: cell.width, height: cell.height), cell.bits)
+            let local = SegRaster.fillLocal(loops: cell.outline, width: cell.width, height: cell.height)
+            XCTAssertEqual(CellMask(id: cell.id, width: cell.width, height: cell.height, bounds: local.0,
+                                    localBits: local.1), cell)
         }
     }
 

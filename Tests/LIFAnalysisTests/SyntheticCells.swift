@@ -1,4 +1,4 @@
-import LIFAnalysis
+@testable import LIFAnalysis
 
 /// Deterministic synthetic nuclei + cytoplasm scenes with ground truth, for the segmentation tests (and later
 /// fixtures). Only +, −, ×, ÷ and sqrt are used, so every platform produces bit-identical images.
@@ -173,11 +173,9 @@ struct SyntheticRandom {
 
 /// Intersection over union of two masks.
 func segmentationIoU(_ a: CellMask, _ b: CellMask) -> Double {
-    var inter = 0, union = 0
-    for i in 0..<a.bits.count {
-        if a.bits[i] && b.bits[i] { inter += 1 }
-        if a.bits[i] || b.bits[i] { union += 1 }
-    }
+    var inter = 0
+    a.forEachPixel { x, y in if b.contains(x: x, y: y) { inter += 1 } }
+    let union = a.area + b.area - inter
     return union == 0 ? 0 : Double(inter) / Double(union)
 }
 
