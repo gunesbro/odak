@@ -99,7 +99,8 @@ final class ReadmeSnapshotTests: XCTestCase {
             .background(Color(nsColor: .windowBackgroundColor))
         let hosting = NSHostingView(rootView: root)
         hosting.appearance = appearance
-        if titled { hosting.sceneBridgingOptions = [.toolbars, .title] }
+        // Toolbars only: the window title is hidden in the app too (`WindowConfigurator`); the toolbar shows it.
+        if titled { hosting.sceneBridgingOptions = [.toolbars] }
         let contentSize = size ?? hosting.fittingSize
         let style: NSWindow.StyleMask = titled ? [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
                                                : [.borderless]
@@ -148,6 +149,7 @@ final class ReadmeSnapshotTests: XCTestCase {
     /// The whole window (title bar and toolbar included for a titled window) at `scale`.
     @MainActor
     private func capture(_ window: NSWindow) throws -> CGImage {
+        print("README: capturing \(window.frame), title visibility \(window.titleVisibility.rawValue)")
         let view = try XCTUnwrap(window.contentView?.superview ?? window.contentView)
         return try capture(view: view)
     }
@@ -319,7 +321,7 @@ final class ReadmeSnapshotTests: XCTestCase {
         sample.model.showInspector = true
         sample.model.inspectorTab = .channels
         sample.model.setZ(3)
-        try doc.setChannel(1, min: 6, max: 150)
+        try doc.setChannel(1, min: 2, max: 150)
         sample.model.soloChannel(1)
         doc.clippingOverlay = true
         let window = host(MainWindow(fileURL: .constant(sample.url), model: sample.model, recents: sample.recents,
@@ -444,7 +446,7 @@ final class ReadmeSnapshotTests: XCTestCase {
         tabs.tabStyle = .toolbar
         tabs.addTabViewItem(tab(l10n["General"], "gearshape", GeneralSettings()))
         tabs.addTabViewItem(tab(l10n["Agents"], "point.3.connected.trianglepath.dotted",
-                                AgentsSettings()))
+                                AgentsSettings(bridgePath: "/Applications/Odak.app/Contents/MacOS/odak-mcp")))
         tabs.addTabViewItem(tab(l10n["Export (Settings tab)"], "square.and.arrow.up", ExportSettingsTab(store: store)))
         tabs.selectedTabViewItemIndex = 1
         let window = ShotWindow(contentViewController: tabs)
@@ -452,6 +454,7 @@ final class ReadmeSnapshotTests: XCTestCase {
         window.toolbarStyle = .preference
         window.isReleasedWhenClosed = false
         window.appearance = appearance
+        window.title = l10n["Agents"]
         window.setFrameOrigin(CGPoint(x: 20, y: 20))
         window.orderFrontRegardless()
         spin(1.5)
