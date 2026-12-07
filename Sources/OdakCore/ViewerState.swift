@@ -8,6 +8,12 @@ public enum ProjectionMode: String, Codable, Sendable, CaseIterable {
     case none, max
 }
 
+/// How the canvas shows the channels: one composite, or one tile per visible channel plus the merge (split view).
+/// Per-document UI state: not saved in the sidecar and not undoable (like zoom).
+public enum ViewMode: String, Codable, Sendable, CaseIterable {
+    case composite, split
+}
+
 /// Identifies an open document; monotonically increasing per `ViewerState`.
 public struct DocumentID: Hashable, Codable, Sendable, CustomStringConvertible {
     public let raw: Int
@@ -86,6 +92,11 @@ public struct ExportSnapshot: @unchecked Sendable {
     public var visibleChannels: [Int] { request.settings.indices.filter { request.settings[$0].visible } }
 }
 
+/// `@unchecked Sendable`: `CGImage` is immutable once created.
+struct SendableCGImage: @unchecked Sendable {
+    let image: CGImage
+}
+
 /// Percentile limits computed off the main actor.
 private struct AutoLimit: Sendable {
     let channel: Int
@@ -130,6 +141,21 @@ public final class OpenDocument: ObservableObject, Identifiable {
     @Published public var clippingOverlay = false {
         didSet { if oldValue != clippingOverlay { revision &+= 1 } }
     }
+    /// Composite or split-channel view (toolbar, View ▸ Split Channels ⌥⌘G, MCP `set_view_mode`). Display only:
+    /// not saved, not undoable. Changing it re-renders.
+    @Published public var viewMode: ViewMode = .composite {
+        didSet { if oldValue != viewMode { revision &+= 1 } }
+    }
+    /// Split view: single-channel tiles in grey (the merge tile stays in colour).
+    @Published public var splitGrayscale = false {
+        didSet { if oldValue != splitGrayscale, viewMode == .split { revision &+= 1 } }
+    }
+    /// Split view: the merge tile after the channel tiles (on by default).
+    @Published public var splitShowsMerge = true {
+        didSet { if oldValue != splitShowsMerge, viewMode == .split { revision &+= 1 } }
+    }
+    /// Split view: channel names on the tiles (drawn by the view, so no re-render).
+    @Published public var splitShowsLabels = true
     /// Solo / composite-off state per series. An entry is dropped as soon as the visibility no longer shows its
     /// channel alone (a checkbox ticked by hand, `set_channel`), so it never describes something else.
     @Published public private(set) var isolation: [Int: ChannelIsolation] = [:]
@@ -187,6 +213,21 @@ public final class OpenDocument: ObservableObject, Identifiable {
 
     /// The selected series.
     public var seriesInfo: LIFSeries { file.series[selectedSeries] }
+
+    /// The split view's tiles for the current settings: the visible channels in order, then the merge tile (when
+    /// on and more than one channel is visible). Empty when every channel is hidden.
+    public var splitTiles: [SplitTile] {
+        let settings = currentSettings
+        return SplitGrid.tiles(visible: settings.indices.filter { settings[$0].visible }, merge: splitShowsMerge)
+    }
+
+    /// The panel look of "Panel (as shown)" exports: the split view's Grayscale, Merge and Labels. `channelLabels`
+    /// and `mergeLabel` are the UI's words (English by default, as agents get them).
+    public func panelStyle(channelLabels: [String]? = nil, mergeLabel: String = "Merge") -> PanelStyle {
+        PanelStyle(grayscale: splitGrayscale, merge: splitShowsMerge, labels: splitShowsLabels,
+                   channelLabels: channelLabels ?? seriesInfo.channels.indices.map { "Ch\($0 + 1)" },
+                   mergeLabel: mergeLabel)
+    }
 
     /// Settings of the selected series, one per channel. Setting goes through `mutateSettings`.
     public var currentSettings: [ChannelSettings] {
@@ -507,7 +548,8 @@ public final class OpenDocument: ObservableObject, Identifiable {
         let request = makeRequest()
         let revision = self.revision
         let rendered = try await renderService.render(request, scale: scale)
-        return RenderResult(image: rendered.image, revision: revision, clipping: rendered.clipping)
+        return RenderResult(image: rendered.image, revision: revision, clipping: rendered.clipping,
+                            tiles: rendered.tiles)
     }
 
     /// The full plane (or max projection) composited at a reduced size, longer side at most `maxPixels`
@@ -515,6 +557,40 @@ public final class OpenDocument: ObservableObject, Identifiable {
     public func renderPreview(maxPixels: Int) async throws -> RenderResult {
         let request = makeRequest()
         let revision = self.revision
+        if let split = request.split {
+            // The split view as a panel (labels, scale bar on the last tile), each tile composited small enough that
+            // the montage's longer side stays near `maxPixels` (never full resolution); the caller downscales it.
+            let grid = SplitGrid.dimensions(count: split.tiles.count)
+            let across = max(grid.columns, grid.rows, 1)
+            let tileSide = max(16, (maxPixels - 2 * (across - 1)) / across)
+            let tileImages = try await renderService.renderTilesPreview(request, tiles: split.tiles,
+                                                                        grayscale: split.grayscale,
+                                                                        maxTileSide: tileSide)
+            guard let lastTile = tileImages.last else { throw LIFRenderError.textureFailed }
+            let rendered = RenderedImage(image: lastTile.image, clipping: ClippingStats.combined(tileImages),
+                                         tiles: tileImages)
+            let style = panelStyle()
+            let settings = request.settings
+            let visible = settings.indices.filter { settings[$0].visible }
+            let tiles = rendered.tiles.map { tile in
+                PanelTile(image: tile.image, label: style.label(tile.tile),
+                          swatches: tile.tile.channel.map { [settings[$0].color] } ?? visible.map { settings[$0].color })
+            }
+            // µm per tile pixel (the tiles are smaller than the plane).
+            let pixel = request.info.pixelSizeMicrons.x * Double(request.info.width)
+                / Double(max(lastTile.image.width, 1))
+            let image = try await Self.detached { () throws -> SendableCGImage in
+                guard let montage = PanelComposer.compose(tiles, gutter: 2, labels: style.labels,
+                                                          scaleBarPixelSize: pixel > 0 ? pixel : nil,
+                                                          background: CGColor(red: 0.227, green: 0.227, blue: 0.235,
+                                                                              alpha: 1)) else {
+                    throw LIFRenderError.encodeFailed
+                }
+                return SendableCGImage(image: montage)
+            }
+            return RenderResult(image: image.image, revision: revision, clipping: rendered.clipping,
+                                tiles: rendered.tiles)
+        }
         let rendered = try await renderService.renderPreview(request, maxPixels: maxPixels)
         return RenderResult(image: rendered.image, revision: revision, clipping: rendered.clipping)
     }
@@ -530,7 +606,8 @@ public final class OpenDocument: ObservableObject, Identifiable {
         let service = renderService
         let task = Task<RenderResult, Error> {
             let rendered = try await service.render(request, scale: scale)
-            return RenderResult(image: rendered.image, revision: revision, clipping: rendered.clipping)
+            return RenderResult(image: rendered.image, revision: revision, clipping: rendered.clipping,
+                                tiles: rendered.tiles)
         }
         renderTask = task
         let outcome = await withTaskCancellationHandler {
@@ -574,6 +651,7 @@ public final class OpenDocument: ObservableObject, Identifiable {
     public func exportSnapshot() -> ExportSnapshot {
         var request = makeRequest()
         request.options = RenderOptions()   // exports never show the clipping overlay
+        request.split = nil                 // a panel export is described by `ExportOptions.panel`
         return ExportSnapshot(request: request)
     }
 
@@ -647,8 +725,14 @@ public final class OpenDocument: ObservableObject, Identifiable {
     // MARK: Helpers
 
     private func makeRequest() -> RenderRequest {
-        RenderRequest(file: file, series: selectedSeries, z: z, t: t, projection: projection,
-                      settings: currentSettings, options: RenderOptions(clippingOverlay: clippingOverlay))
+        var request = RenderRequest(file: file, series: selectedSeries, z: z, t: t, projection: projection,
+                                    settings: currentSettings, options: RenderOptions(clippingOverlay: clippingOverlay))
+        if viewMode == .split {
+            let tiles = splitTiles
+            // No visible channel: the composite path renders black and the view says why.
+            if !tiles.isEmpty { request.split = SplitRender(tiles: tiles, grayscale: splitGrayscale) }
+        }
+        return request
     }
 
     private func ensureSettings(for series: Int) {

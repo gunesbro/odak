@@ -34,6 +34,10 @@ public enum CommandID {
     // MCP-backed commands with a menu item.
     public static let maxProjection = "set_projection"
     public static let showClipping = "set_overlay"
+    public static let splitChannels = "set_view_mode"
+    public static let splitGrayscale = "view.split.grayscale"
+    public static let splitMerge = "view.split.merge"
+    public static let splitLabels = "view.split.labels"
     public static let autoContrast = "auto_contrast"
     public static let undo = "undo"
     public static let redo = "redo"
@@ -190,6 +194,21 @@ public enum AppCommands {
                keywords: ["solo", "channels"],
                isAvailable: { $0?.commandDocument?.soloedChannel != nil }) { target in
                 target.window?.exitSolo()
+            },
+            ui(CommandID.splitGrayscale, "Grayscale Tiles", "Split view: single channels in grey, the merge in colour",
+               keywords: ["split", "grey", "gray", "grayscale", "monochrome", "tiles", "gri"],
+               isAvailable: singleSeries) { target in
+                target.window?.toggleSplitGrayscale()
+            },
+            ui(CommandID.splitMerge, "Show Merge Tile", "Split view: the merged channels as the last tile",
+               keywords: ["split", "merge", "merged", "composite", "tiles", "birleşim"],
+               isAvailable: singleSeries) { target in
+                target.window?.toggleSplitMerge()
+            },
+            ui(CommandID.splitLabels, "Show Tile Labels", "Split view: channel names on the tiles",
+               keywords: ["split", "labels", "names", "tiles", "etiket"],
+               isAvailable: singleSeries) { target in
+                target.window?.toggleSplitLabels()
             },
             ui(CommandID.publicationSafePalette, "Publication-Safe Palette",
                "Colour-blind safe: magenta, green, cyan, yellow", keywords: ["palette", "colour-blind", "color"]) {
