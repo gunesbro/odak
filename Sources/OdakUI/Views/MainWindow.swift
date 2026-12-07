@@ -168,8 +168,8 @@ public struct MainWindow: View {
     /// on the column and pushed aside by the trailing controls.
     private var titleWidth: CGFloat {
         let windowControls = model.document == nil || columns == .detailOnly ? Self.windowControlsWidth : 0
-        // Until every trailing item has reported (or while one is in the overflow menu, where it reports nothing),
-        // a generous estimate, so the title never crowds the controls out of the toolbar.
+        // Until every trailing item has reported, a generous estimate, so the title never crowds the controls into
+        // the overflow menu (where they would never report). Widths are kept once known, so this cannot oscillate.
         let shown = trailingWidths.values.filter { $0 > 0 }
         let measured = Self.trailingItems.allSatisfy { (trailingWidths[$0] ?? 0) > 0 }
         let trailing = measured ? shown.reduce(0, +) + CGFloat(max(shown.count - 1, 0)) * 8
@@ -255,7 +255,6 @@ extension View {
             Color.clear
                 .onAppear { report(geometry.size.width) }
                 .onChange(of: geometry.size.width) { _, width in report(width) }
-                .onDisappear { report(0) }
         })
     }
 }
