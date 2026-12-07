@@ -2368,12 +2368,12 @@
         }
       }
     },
-    "Matched by channel number (Ch1–Ch%lld). The series themselves are not changed.": {
+    "Matched by channel number (Ch1–Ch%lld).": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kanal numarasına göre eşlenir (Kn1–Kn%lld). Serilerin kendisi değişmez."
+            "value": "Kanal numarasına göre eşlenir (Kn1–Kn%lld)."
           }
         }
       }
@@ -4088,26 +4088,6 @@
         }
       }
     },
-    "The other %lld series were exported.": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Diğer %lld seri dışa aktarıldı."
-          }
-        }
-      }
-    },
-    "The other series was exported.": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Diğer seri dışa aktarıldı."
-          }
-        }
-      }
-    },
     "The requested image isn’t in this file.": {
       "localizations": {
         "tr": {
@@ -4164,6 +4144,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Daha önce gösterilen seri"
+          }
+        }
+      }
+    },
+    "The series themselves are not changed.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serilerin kendisi değişmez."
           }
         }
       }

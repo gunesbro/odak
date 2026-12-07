@@ -179,9 +179,13 @@ public struct BatchExportSheet: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(l10n.format("Apply settings of %@ to all", model.document.seriesInfo.name))
                         .lineLimit(1).truncationMode(.middle)
-                    Text(l10n.format("Matched by channel number (Ch1–Ch%lld). The series themselves are not changed.",
-                                     channelCount))
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                    // Two short lines rather than one long one, so neither language truncates.
+                    Group {
+                        Text(l10n.format("Matched by channel number (Ch1–Ch%lld).", channelCount))
+                        Text(l10n["The series themselves are not changed."])
+                    }
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 .tag(true)
             }
@@ -191,12 +195,11 @@ public struct BatchExportSheet: View {
             .padding(.bottom, 4)
 
             ExportLabeledRow(label: l10n["Z-stacks"], labelWidth: labelWidth) {
-                Picker(l10n["Z-stacks"], selection: $model.batch.zMode) {
-                    Text(l10n["Max projection"]).tag(BatchZMode.maxProjection)
-                    Text(l10n["Current slice"]).tag(BatchZMode.currentSlice)
-                    Text(l10n["Every slice"]).tag(BatchZMode.everySlice)
+                // Segments where they fit; a pop-up where they don't (Turkish labels are wider).
+                ViewThatFits(in: .horizontal) {
+                    zModePicker.pickerStyle(.segmented)
+                    zModePicker.pickerStyle(.menu)
                 }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
                 .disabled(model.stackCount == 0)
             }
             Text(model.stackCount == 1 ? l10n["Applies to 1 Z-stack"]
@@ -205,6 +208,15 @@ public struct BatchExportSheet: View {
                 .padding(.leading, labelWidth + 10).padding(.top, -5)
             ExportOptionRows(prefs: $model.batch.preferences, sizeLabels: ["1×", "2×"], labelWidth: labelWidth)
         }
+    }
+
+    private var zModePicker: some View {
+        Picker(l10n["Z-stacks"], selection: $model.batch.zMode) {
+            Text(l10n["Max projection"]).tag(BatchZMode.maxProjection)
+            Text(l10n["Current slice"]).tag(BatchZMode.currentSlice)
+            Text(l10n["Every slice"]).tag(BatchZMode.everySlice)
+        }
+        .labelsHidden().fixedSize()
     }
 
     // MARK: Save

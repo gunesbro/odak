@@ -167,6 +167,31 @@ final class SnapshotTests: XCTestCase {
         return memcmp(pa, pb, a.bytesPerPlane) != 0
     }
 
+    /// Fails when anything is drawn in the leftmost `points` of `rep` other than full-width lines (dividers).
+    /// Content wider than its fixed frame is centred and so spills into this margin: this catches the clipping
+    /// that a too-wide language causes.
+    static func assertLeftGutterClear(_ reps: [NSBitmapImageRep], width: CGFloat, points: CGFloat, _ name: String,
+                                      file: StaticString = #filePath, line: UInt = #line) {
+        for (index, rep) in reps.enumerated() {
+            let scale = CGFloat(rep.pixelsWide) / width
+            let last = Int(points * scale)
+            var rowsWithContent = 0
+            for y in 0..<rep.pixelsHigh {
+                guard let first = rep.colorAt(x: 0, y: y)?.usingColorSpace(.sRGB) else { continue }
+                for x in 1..<last {
+                    guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                    if abs(c.redComponent - first.redComponent) + abs(c.greenComponent - first.greenComponent)
+                        + abs(c.blueComponent - first.blueComponent) > 0.06 {
+                        rowsWithContent += 1
+                        break
+                    }
+                }
+            }
+            XCTAssertEqual(rowsWithContent, 0, "\(name) variant \(index): content in the left margin (clipped layout)",
+                           file: file, line: line)
+        }
+    }
+
     private func distinctColours(_ rep: NSBitmapImageRep, limit: Int = 16) -> Int {
         var seen = Set<UInt32>()
         let stepX = max(1, rep.pixelsWide / 64), stepY = max(1, rep.pixelsHigh / 64)
@@ -435,9 +460,10 @@ extension SnapshotTests {
         try snapshot("batch-select-grid", size: CGSize(width: 900, height: 560), settle: 1.0) {
             SelectionGrid(model: model, document: doc, thumbnails: thumbnails)
         }
-        try snapshot("batch-export-sheet", size: CGSize(width: 820, height: 760), settle: 0.8) {
+        let sheet = try snapshot("batch-export-sheet", size: CGSize(width: 820, height: 760), settle: 0.8) {
             BatchExportSheet(window: model, document: doc)
         }
+        Self.assertLeftGutterClear(sheet, width: 820, points: 16, "batch-export-sheet")
 
         guard MTLCreateSystemDefaultDevice() != nil else { return closeModel(model) }
         let out = dir.appendingPathComponent("Figures — LC3 paper", isDirectory: true)
@@ -453,9 +479,10 @@ extension SnapshotTests {
             done.fulfill()
         }
         wait(for: [done], timeout: 30)
-        try snapshot("batch-done", size: CGSize(width: 380, height: 360)) {
+        let popover = try snapshot("batch-done", size: CGSize(width: 380, height: 360)) {
             BatchProgressView(record: record, viewer: model.viewer) {}
         }
+        Self.assertLeftGutterClear(popover, width: 380, points: 10, "batch-done")
         closeModel(model)
     }
 }

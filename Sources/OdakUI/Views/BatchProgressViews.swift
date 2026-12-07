@@ -111,11 +111,6 @@ struct BatchProgressView: View {
                 }
             }
             .frame(height: min(260, CGFloat(record.items.count) * 34))
-            if record.isFinished, counts.failed > 0, counts.done > 0 {
-                Text(counts.done == 1 ? l10n["The other series was exported."]
-                                      : l10n.format("The other %lld series were exported.", counts.done))
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-            }
             Divider()
             if record.isFinished {
                 finishedButtons(counts)
@@ -137,28 +132,39 @@ struct BatchProgressView: View {
         .frame(width: 380)
     }
 
+    /// Two rows so no label truncates in either language at the popover's width: the secondary actions
+    /// (Retry Failed only after failures, Copy Details) above, Show in Finder and the default Done below.
     @ViewBuilder
     private func finishedButtons(_ counts: BatchCounts) -> some View {
-        HStack(spacing: 8) {
-            Button(l10n["Copy Details"]) {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(details, forType: .string)
-            }
-            Spacer()
-            if counts.failed > 0 {
-                Button(l10n["Retry Failed"]) {
-                    viewer.retryFailed(record)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                if counts.failed > 0 {
+                    Button(l10n["Retry Failed"]) {
+                        viewer.retryFailed(record)
+                    }
+                    .fixedSize()
                 }
+                Button(l10n["Copy Details"]) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(details, forType: .string)
+                }
+                .fixedSize()
             }
-            Button(l10n["Show in Finder"]) {
-                NSWorkspace.shared.activateFileViewerSelecting(record.items.flatMap(\.written))
+            .controlSize(.small)
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                Button(l10n["Show in Finder"]) {
+                    NSWorkspace.shared.activateFileViewerSelecting(record.items.flatMap(\.written))
+                }
+                .fixedSize()
+                .disabled(counts.files == 0)
+                Button(l10n["Done"]) {
+                    viewer.jobs.dismiss(record)
+                    close()
+                }
+                .fixedSize()
+                .keyboardShortcut(.defaultAction)
             }
-            .disabled(counts.files == 0)
-            Button(l10n["Done"]) {
-                viewer.jobs.dismiss(record)
-                close()
-            }
-            .keyboardShortcut(.defaultAction)
         }
     }
 

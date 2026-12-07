@@ -232,12 +232,15 @@ struct ChannelCard: View {
     }
 
     private func rangeFields(_ s: ChannelSettings) -> some View {
-        HStack(spacing: 6) {
-            Text(l10n["Min"])
-            IntField(value: s.min, range: 0...topValue, label: l10n.format("%@ minimum", name)) {
-                try? document.setChannel(channel, min: $0)
+        // Each label is kept on one line with its field; only the spacers give way in a narrow card.
+        HStack(spacing: 0) {
+            HStack(spacing: 4) {
+                Text(l10n["Min"]).fixedSize()
+                IntField(value: s.min, range: 0...topValue, label: l10n.format("%@ minimum", name)) {
+                    try? document.setChannel(channel, min: $0)
+                }
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: 6)
             if let clip {
                 let low = ViewerFormat.percent(clip.below, locale: l10n.locale)
                 let high = ViewerFormat.percent(clip.atOrAbove, locale: l10n.locale)
@@ -247,11 +250,13 @@ struct ChannelCard: View {
                     .fixedSize()
                     .help(l10n.format("%@ of pixels below min, %@ at or above max", low, high))
                     .accessibilityLabel(l10n.format("Clipping: %@ of pixels below min, %@ at or above max", low, high))
-                Spacer(minLength: 8)
+                Spacer(minLength: 6)
             }
-            Text(l10n["Max"])
-            IntField(value: s.max, range: 0...topValue, label: l10n.format("%@ maximum", name)) {
-                try? document.setChannel(channel, max: $0)
+            HStack(spacing: 4) {
+                Text(l10n["Max"]).fixedSize()
+                IntField(value: s.max, range: 0...topValue, label: l10n.format("%@ maximum", name)) {
+                    try? document.setChannel(channel, max: $0)
+                }
             }
         }
         .font(.system(size: 11))
