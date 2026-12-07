@@ -40,7 +40,7 @@ final class PunctaTests: XCTestCase {
     func testDetectFindsSyntheticPunctaWithExpectedClasses() {
         let f = SyntheticLC3.make(seed: 7)
         let d = Puncta.detect(red: f.red, green: f.green, cells: f.cells, pixelSizeMicrons: f.pixelSizeMicrons, z: 0,
-                              parameters: PunctaParameters(), isCancelled: { false })
+                              parameters: PunctaParameters(), countOutsideCells: true, isCancelled: { false })
         XCTAssertEqual(d.spots.count, f.spots.count)
         for t in f.spots {
             let hit = d.spots.first { abs($0.x - t.x) <= 1 && abs($0.y - t.y) <= 1 }
@@ -56,11 +56,11 @@ final class PunctaTests: XCTestCase {
     func testZeroCellsGiveAnEmptyResult() {
         let f = SyntheticLC3.make(seed: 3, cells: 2, spots: 2, width: 64, height: 48)
         let d = Puncta.detect(red: f.red, green: f.green, cells: [], pixelSizeMicrons: 0.1, z: 0,
-                              parameters: PunctaParameters(), isCancelled: { false })
+                              parameters: PunctaParameters(), countOutsideCells: true, isCancelled: { false })
         XCTAssertTrue(d.spots.isEmpty)
         XCTAssertTrue(d.redMinimumByCell.isEmpty)
         XCTAssertFalse(d.wasCancelled)
-        XCTAssertGreaterThan(d.outsideCells, 0)                  // its puncta are all outside (no) cells
+        XCTAssertGreaterThan(d.outsideCells ?? 0, 0)             // its puncta are all outside (no) cells
         XCTAssertFalse(d.prominence.isNaN)
     }
 
@@ -89,7 +89,7 @@ final class PunctaTests: XCTestCase {
         let flat = Image2D<Float>(width: 32, height: 32, repeating: 0)
         let cell = CellMask(id: 1, width: 32, height: 32, bits: [Bool](repeating: true, count: 1024))
         let d = Puncta.detect(red: flat, green: flat, cells: [cell], pixelSizeMicrons: 0.1, z: 0,
-                              parameters: PunctaParameters(), isCancelled: { false })
+                              parameters: PunctaParameters(), countOutsideCells: true, isCancelled: { false })
         XCTAssertTrue(d.spots.isEmpty)
         XCTAssertEqual(d.dogStandardDeviation, 0)
         XCTAssertEqual(d.prominence, 0)
@@ -97,21 +97,100 @@ final class PunctaTests: XCTestCase {
         XCTAssertEqual(d.outsideCells, 0)
     }
 
-    func testCancellationAtEveryStage() {
-        let f = SyntheticLC3.make(seed: 11, cells: 2, spots: 3, width: 96, height: 64)
-        // Cancel after n polls, for n covering the median, blur, per-cell and whole-image stages.
-        var stages = Set<Int>()
-        for n in [0, 1, 3, 10, 30, 60, 100, 200] {
+    func testCancellationAtEveryPoll() {
+        let f = SyntheticLC3.make(seed: 11, cells: 40, spots: 2, width: 160, height: 160)
+        func run(cancelAfter n: Int) -> (DetectedSpots, polls: Int) {
             var polls = 0
             let d = Puncta.detect(red: f.red, green: f.green, cells: f.cells, pixelSizeMicrons: 0.1, z: 0,
-                                  parameters: PunctaParameters(), isCancelled: { polls += 1; return polls > n })
-            if d.wasCancelled {
-                XCTAssertTrue(d.spots.isEmpty)
-                stages.insert(n)
-            }
+                                  parameters: PunctaParameters(), countOutsideCells: true,
+                                  isCancelled: { polls += 1; return polls > n })
+            return (d, polls)
         }
-        XCTAssertTrue(stages.contains(0))
-        XCTAssertGreaterThan(stages.count, 3)
+        let (full, total) = run(cancelAfter: .max)
+        XCTAssertFalse(full.wasCancelled)
+        XCTAssertGreaterThan(total, 4)              // stages + several batches of cells
+        for n in 0..<total {
+            let (d, _) = run(cancelAfter: n)
+            XCTAssertTrue(d.wasCancelled, "cancel after \(n) polls")
+            XCTAssertTrue(d.spots.isEmpty)
+        }
+    }
+
+    func testParallelDetectionIsDeterministic() {
+        let f = SyntheticLC3.make(seed: 13, cells: 25, spots: 3, width: 200, height: 200)
+        let runs = (0..<3).map { _ in
+            Puncta.detect(red: f.red, green: f.green, cells: f.cells, pixelSizeMicrons: 0.1, z: 0,
+                          parameters: PunctaParameters(), countOutsideCells: true, isCancelled: { false })
+        }
+        XCTAssertFalse(runs[0].spots.isEmpty)
+        for r in runs.dropFirst() {
+            XCTAssertEqual(r.spots, runs[0].spots)
+            XCTAssertEqual(r.redStatisticsByCell, runs[0].redStatisticsByCell)
+            XCTAssertEqual(r.outsideCells, runs[0].outsideCells)
+        }
+        // Each cell alone (fresh workspace, serial) gives the same spots as the batched parallel run.
+        for cell in f.cells.prefix(5) {
+            let alone = Puncta.detect(red: f.red, green: f.green, cells: [cell], pixelSizeMicrons: 0.1, z: 0,
+                                      parameters: PunctaParameters(), isCancelled: { false })
+            XCTAssertEqual(alone.spots, runs[0].spots.filter { $0.cell == cell.id })
+        }
+    }
+
+    // MARK: input checks and extreme values
+
+    func testRefusedInputsGiveErrorsNotCrashes() {
+        let a = Image2D<Float>(width: 16, height: 16, repeating: 1), b = Image2D<Float>(width: 16, height: 15, repeating: 1)
+        let d = Puncta.detect(red: a, green: b, cells: [], pixelSizeMicrons: 0.1, z: 0, parameters: PunctaParameters(),
+                              isCancelled: { false })
+        XCTAssertEqual(d.failure, .channelSizeMismatch(redWidth: 16, redHeight: 16, greenWidth: 16, greenHeight: 15))
+        XCTAssertTrue(d.spots.isEmpty)
+        XCTAssertThrowsError(try Puncta.detect(red: a, green: b, cells: [], pixelWidthMicrons: 0.1, pixelHeightMicrons: 0.1,
+                                               z: 0, parameters: PunctaParameters(), isCancelled: { false }))
+        XCTAssertThrowsError(try Puncta.detect(red: a, green: a, cells: [], pixelWidthMicrons: 0.1, pixelHeightMicrons: 0.12,
+                                               z: 0, parameters: PunctaParameters(), isCancelled: { false })) {
+            XCTAssertEqual($0 as? PunctaError, .nonSquarePixels(widthMicrons: 0.1, heightMicrons: 0.12))
+            XCTAssertTrue(String(describing: $0).contains("square pixels"))
+        }
+        XCTAssertThrowsError(try Puncta.detect(red: a, green: a, cells: [], pixelWidthMicrons: 0, pixelHeightMicrons: 0,
+                                               z: 0, parameters: PunctaParameters(), isCancelled: { false }))
+        let ok = try? Puncta.detect(red: a, green: a, cells: [], pixelWidthMicrons: 0.1, pixelHeightMicrons: 0.1, z: 4,
+                                    parameters: PunctaParameters(rThresh: 3), isCancelled: { false })
+        XCTAssertEqual(ok?.parameters, PunctaParameters(rThresh: 3))
+        XCTAssertEqual(ok?.pixelSizeMicrons, 0.1)
+        XCTAssertEqual(ok?.z, 4)
+    }
+
+    func testParameterValidation() throws {
+        XCTAssertEqual(try PunctaParameters().validated(), PunctaParameters())
+        let bad: [PunctaParameters] = [
+            PunctaParameters(spotSizeMicrons: 0), PunctaParameters(spotSizeMicrons: .infinity),
+            PunctaParameters(spotSizeMicrons: 1e20), PunctaParameters(spotSizeMicrons: .nan),
+            PunctaParameters(peakNstd: -1), PunctaParameters(redMinimumSD: .infinity),
+            PunctaParameters(rThresh: 0), PunctaParameters(rThresh: -2),
+        ]
+        for p in bad { XCTAssertThrowsError(try p.validated(), "\(p)") }
+        XCTAssertNoThrow(try PunctaParameters(redMinimumSD: -1).validated())   // "mean − 1 SD" is allowed
+    }
+
+    func testHugeAndInfiniteSigmaDoNotTrap() {
+        // ImageJ's (int) casts saturate; the port clamps instead of trapping. Unvalidated entry point on purpose.
+        let f = SyntheticLC3.make(seed: 17, cells: 1, spots: 2, width: 48, height: 40)
+        for (spot, pixel) in [(1e20, 0.1), (Double.infinity, 0.1), (0.1, 1e-300), (Double.nan, 0.1), (-1, 0.1)] {
+            let d = Puncta.detect(red: f.red, green: f.green, cells: f.cells, pixelSizeMicrons: pixel, z: 0,
+                                  parameters: PunctaParameters(spotSizeMicrons: spot), countOutsideCells: true,
+                                  isCancelled: { false })
+            XCTAssertFalse(d.wasCancelled, "spotSize \(spot), pixel \(pixel)")
+        }
+        var image = Image2D<Float>(width: 20, height: 10, repeating: 3)
+        GaussianBlur.blur(&image, sigmaX: 1e300, sigmaY: .infinity)
+        GaussianBlur.blur(&image, sigmaX: .nan, sigmaY: 4e19)
+        XCTAssertEqual(GaussianBlur.makeGaussianKernel(sigma: 1e20, accuracy: 0.0002, maxRadius: 10).kernel.count, 50)
+        XCTAssertEqual(GaussianBlur.makeGaussianKernel(sigma: .nan, accuracy: 0.0002, maxRadius: 10).kernel.count, 1)
+        XCTAssertEqual(RankFilter.lineRadii(radius: .infinity).count, 2001)
+        XCTAssertEqual(RankFilter.lineRadii(radius: .nan), [0, 1, 0])   // Java: (int)NaN = 0 → r² = 1
+        XCTAssertEqual(GaussianBlur.javaInt(1e30), Int(Int32.max))
+        XCTAssertEqual(GaussianBlur.javaInt(-1e30), Int(Int32.min))
+        XCTAssertEqual(GaussianBlur.javaInt(-2.7), -2)
     }
 
     // MARK: input equivalence (Review Focus 2)

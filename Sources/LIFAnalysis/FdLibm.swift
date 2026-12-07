@@ -1,6 +1,11 @@
 /// `exp` and `log` ported from fdlibm 5.3 (`e_exp.c`, `e_log.c`; Sun Microsystems, freely redistributable;
-/// the same algorithms as Java's `StrictMath`), so the Gaussian kernel is bit-identical on Linux (glibc) and
-/// macOS (Apple libm), whose `exp`/`log` may differ in the last bit. Pure Swift, no FMA, fixed evaluation order.
+/// the algorithms of Java's `StrictMath`), so the Gaussian kernel is bit-identical on Linux (glibc) and macOS
+/// (Apple libm), whose `exp`/`log` may differ in the last bit. Pure Swift, no FMA, fixed evaluation order.
+///
+/// Note: ImageJ's `makeGaussianKernel` calls `Math.exp`/`Math.log`, which HotSpot may implement with intrinsics
+/// that differ from `StrictMath` by up to 1 ulp. The kernel value is then cast to float, which absorbs such a
+/// difference except in rare rounding-boundary cases (the golden kernels, made with `Math.exp` on JDK 21 x86_64,
+/// match). A residual risk for the Fiji equivalence gate if Fiji's JVM/architecture differs.
 enum FdLibm {
     private static func high(_ x: Double) -> Int32 { Int32(truncatingIfNeeded: x.bitPattern >> 32) }
     private static func low(_ x: Double) -> UInt32 { UInt32(truncatingIfNeeded: x.bitPattern) }

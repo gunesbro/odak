@@ -88,6 +88,38 @@ final class MaximumFinderTests: XCTestCase {
         XCTAssertEqual(find(img, 1), [P(x: 0, y: 0), P(x: 4, y: 4)])
     }
 
+    func testSortingErrorRestartsFromTheHigherPeak() {
+        // The 1e6 pixel makes the sort buckets 5e-4 wide, so 100 and 100.0001 share a bucket and are visited by
+        // decreasing offset: (3,3) = 100 first. Its flood (≥ 95) reaches 100.0001 via the 99 — higher, but within
+        // maxSortingError (5.5e-4) — so it restarts from (1,3). ImageJ 1.54f gives "0,0 1,3" (checked with Java).
+        var img = image([(1, 3, 100.0001), (2, 3, 99), (3, 3, 100)], width: 6, height: 5)
+        img[0, 0] = 1e6
+        XCTAssertEqual(find(img, 5), [P(x: 0, y: 0), P(x: 1, y: 3)])
+    }
+
+    func testReusedWorkspaceGivesFreshResults() throws {
+        // detect reuses one workspace per worker; each call must clear exactly what it marked.
+        var px = [Float](repeating: 0, count: 30 * 20)
+        var state: UInt64 = 7
+        for i in px.indices {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            px[i] = Float(state >> 40 & 0xff) / 8
+        }
+        let img = Image2D(width: 30, height: 20, pixels: px)
+        let rois: [CellMask?] = [nil, mask({ x, _ in x < 12 }, width: 30, height: 20), mask({ x, y in x > 10 && y > 5 }, width: 30, height: 20)]
+        let workspace = MaximumFinder.Workspace(count: 600)
+        for _ in 0..<2 {
+            for roi in rois {
+                for prominence in [0.5, 3.0] {
+                    let reused = try XCTUnwrap(MaximumFinder.findMaxima(img, prominence: prominence, roi: roi,
+                                                                        workspace: workspace, isCancelled: { false }))
+                    XCTAssertEqual(reused, find(img, prominence, roi: roi))
+                    XCTAssertTrue(workspace.types.allSatisfy { $0 == 0 })
+                }
+            }
+        }
+    }
+
     func testCancellation() {
         let img = image([(1, 1, 5)])
         XCTAssertNil(MaximumFinder.findMaxima(img, prominence: 1, roi: nil, isCancelled: { true }))

@@ -87,12 +87,12 @@ final class FilterTests: XCTestCase {
         }
     }
 
-    func testScaledSigmaUsesMicronsOverPixelSize() throws {
+    func testScaledSigmaUsesMicronsOverPixelSize() {
         // spotSize 0.1 µm at 0.05 µm/px → σ₁ = 2 px, σ₂ = 10 px: the DoG equals blur(2) − blur(10).
         var px = [Float](repeating: 10, count: 32 * 24)
         px[12 * 32 + 16] = 500
         let image = Image2D(width: 32, height: 24, pixels: px)
-        let dog = try XCTUnwrap(Puncta.differenceOfGaussians(image, pixelSizeMicrons: 0.05, spotSizeMicrons: 0.1))
+        let dog = Puncta.differenceOfGaussians(image, pixelSizeMicrons: 0.05, spotSizeMicrons: 0.1)
         var b1 = image, b2 = image
         let sigma1 = MacroNumber.roundTrip(0.1) / 0.05, sigma2 = MacroNumber.roundTrip(0.1 * 5) / 0.05
         XCTAssertEqual(sigma1, 2, accuracy: 1e-12)

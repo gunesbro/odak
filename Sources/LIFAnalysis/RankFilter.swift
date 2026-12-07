@@ -13,7 +13,8 @@ public enum RankFilter {
     public static func lineRadii(radius: Double) -> [Int] {
         var radius = radius
         if radius >= 1.5 && radius < 1.75 { radius = 1.75 } else if radius >= 2.5 && radius < 2.85 { radius = 2.85 }
-        let r2 = Int(radius * radius) + 1
+        // Java: (int)(radius*radius) + 1. Radii are clamped to 1000 px (ImageJ would run out of memory long before).
+        let r2 = GaussianBlur.javaInt(min(radius * radius, 1_000_000)) + 1
         let kRadius = Int((Double(r2) + 1e-10).squareRoot())
         var half = [Int](repeating: 0, count: 2 * kRadius + 1)
         half[kRadius] = kRadius

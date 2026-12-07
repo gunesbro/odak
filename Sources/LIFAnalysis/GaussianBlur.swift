@@ -49,7 +49,8 @@ public enum GaussianBlur {
         let lines = xDirection ? height : width
         let writeFrom = 0, writeTo = length
         let doDownscaling = sigma > 2 * minDownscaledSigma + 0.5
-        let reduceBy = doDownscaling ? min(Int((sigma / minDownscaledSigma).rounded(.down)), length) : 1
+        // Java: Math.min((int)Math.floor(sigma/4), length) — the cast saturates, so clamp before converting.
+        let reduceBy = doDownscaling ? min(javaInt((sigma / minDownscaledSigma).rounded(.down)), length) : 1
         let sigmaGauss = doDownscaling
             ? (sigma * sigma / Double(reduceBy * reduceBy) - 1.0 / 3.0 - 1.0 / 4.0).squareRoot()
             : sigma
@@ -181,7 +182,7 @@ public enum GaussianBlur {
             var result = input[i] * kern0
             result += kernSum[i] * first
             if i + kRadius > length { result += kernSum[length - i - 1] * last }
-            for k in 1..<max(kRadius, 1) where k < kRadius {
+            for k in stride(from: 1, to: kRadius, by: 1) {
                 var v: Float = 0
                 if i - k >= 0 { v += input[i - k] }
                 if i + k < length { v += input[i + k] }
@@ -193,7 +194,7 @@ public enum GaussianBlur {
         let iEndInside = length - kRadius < writeTo ? length - kRadius : writeTo
         while i < iEndInside {
             var result = input[i] * kern0
-            for k in 1..<max(kRadius, 1) where k < kRadius {
+            for k in stride(from: 1, to: kRadius, by: 1) {
                 result += kern[k] * (input[i - k] + input[i + k])
             }
             pixels[p] = result
@@ -203,7 +204,7 @@ public enum GaussianBlur {
             var result = input[i] * kern0
             if i < kRadius { result += kernSum[i] * first }
             if i + kRadius >= length { result += kernSum[length - i - 1] * last }
-            for k in 1..<max(kRadius, 1) where k < kRadius {
+            for k in stride(from: 1, to: kRadius, by: 1) {
                 var v: Float = 0
                 if i - k >= 0 { v += input[i - k] }
                 if i + k < length { v += input[i + k] }
@@ -216,9 +217,11 @@ public enum GaussianBlur {
 
     /// `makeGaussianKernel(sigma, accuracy, maxRadius)`: (kernel, running sum of the tail beyond each element).
     public static func makeGaussianKernel(sigma: Double, accuracy: Double, maxRadius: Int) -> (kernel: [Float], runningSum: [Float]) {
-        var kRadius = Int((sigma * (-2 * FdLibm.log(accuracy)).squareRoot()).rounded(.up)) + 1
+        // Java: (int)Math.ceil(…) + 1 with a saturating cast (NaN → 0); clamped here so huge σ cannot overflow.
         let maxRadius = maxRadius < 50 ? 50 : maxRadius
+        var kRadius = min(javaInt((sigma * (-2 * FdLibm.log(accuracy)).squareRoot()).rounded(.up)), maxRadius) + 1
         if kRadius > maxRadius { kRadius = maxRadius }
+        if kRadius < 1 { kRadius = 1 }              // σ < 0 or accuracy > 1: ImageJ throws; keep one element
         var k0 = [Float](repeating: 0, count: kRadius)
         var k1 = [Float](repeating: 0, count: kRadius)
         for i in 0..<kRadius {
@@ -241,7 +244,7 @@ public enum GaussianBlur {
         var sum: Double
         if kRadius < maxRadius {
             sum = Double(k0[0])
-            for i in 1..<max(kRadius, 1) where i < kRadius { sum += Double(2 * k0[i]) }
+            for i in stride(from: 1, to: kRadius, by: 1) { sum += Double(2 * k0[i]) }
         } else {
             sum = sigma * (2 * Double.pi).squareRoot()
         }
@@ -253,5 +256,13 @@ public enum GaussianBlur {
             k1[i] = Float(rsum)
         }
         return (k0, k1)
+    }
+
+    /// Java's `(int)` cast of a double: truncation toward zero, saturating at the Int32 range, NaN → 0.
+    static func javaInt(_ d: Double) -> Int {
+        if d.isNaN { return 0 }
+        if d >= 2_147_483_647 { return Int(Int32.max) }
+        if d <= -2_147_483_648 { return Int(Int32.min) }
+        return Int(d.rounded(.towardZero))
     }
 }

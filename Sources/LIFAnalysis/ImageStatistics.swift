@@ -41,6 +41,30 @@ public struct IJStatistics: Sendable, Codable, Equatable {
         self.init(pixelCount: n, sum: sum, sum2: sum2)
     }
 
+    /// Statistics of the pixels inside `cell` — ImageJ's ROI statistics: the cell's bounding rectangle row by row,
+    /// pixels outside its mask skipped (same order as FloatStatistics). A cell of another image size gives n = 0.
+    public init(_ image: Image2D<Float>, cell: CellMask) {
+        var n = 0
+        var sum = 0.0, sum2 = 0.0
+        let b = cell.bounds
+        if cell.width == image.width, cell.height == image.height, !b.isEmpty {
+            let boxWidth = b.width
+            image.pixels.withUnsafeBufferPointer { px in
+                cell.localBits.withUnsafeBufferPointer { bits in
+                    for y in b.minY..<b.maxY {
+                        let row = y * image.width, local = (y - b.minY) * boxWidth - b.minX
+                        for x in b.minX..<b.maxX where bits[local + x] {
+                            let v = Double(px[row + x])
+                            guard v.isFinite else { continue }
+                            n += 1; sum += v; sum2 += v * v
+                        }
+                    }
+                }
+            }
+        }
+        self.init(pixelCount: n, sum: sum, sum2: sum2)
+    }
+
     init(pixelCount n: Int, sum: Double, sum2: Double) {
         pixelCount = n
         mean = n > 0 ? sum / Double(n) : 0

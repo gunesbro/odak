@@ -29,5 +29,19 @@ public struct PunctaParameters: Sendable, Codable, Equatable {
         rThresh = (try? c.decodeIfPresent(Double.self, forKey: .rThresh)) ?? d.rThresh
     }
 
+    /// The parameters if every value is usable, else `PunctaError.invalidParameter` naming the first bad one.
+    /// Ranges: spotSizeMicrons in (0, 100]; peakNstd in (0, 1000]; redMinimumSD in [−1000, 1000] (the macro allows
+    /// "mean ± n SD"); rThresh in (0, 1e6]. All finite.
+    public func validated() throws -> PunctaParameters {
+        func check(_ name: String, _ v: Double, _ ok: (Double) -> Bool) throws {
+            guard v.isFinite, ok(v) else { throw PunctaError.invalidParameter(name: name, value: v) }
+        }
+        try check("spotSizeMicrons", spotSizeMicrons) { $0 > 0 && $0 <= 100 }
+        try check("peakNstd", peakNstd) { $0 > 0 && $0 <= 1000 }
+        try check("redMinimumSD", redMinimumSD) { $0 >= -1000 && $0 <= 1000 }
+        try check("rThresh", rThresh) { $0 > 0 && $0 <= 1e6 }
+        return self
+    }
+
     private enum CodingKeys: String, CodingKey { case spotSizeMicrons, peakNstd, redMinimumSD, rThresh }
 }

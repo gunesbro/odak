@@ -28,27 +28,16 @@ public enum MaximumFinder {
         public init(x: Int, y: Int) { self.x = x; self.y = y }
     }
 
-    /// Bounding rectangle (inclusive-exclusive) of a mask's set bits; nil if no bit is set.
-    static func bounds(of mask: CellMask) -> (x0: Int, y0: Int, x1: Int, y1: Int)? {
-        var x0 = Int.max, y0 = Int.max, x1 = -1, y1 = -1
-        for y in 0..<mask.height {
-            let row = y * mask.width
-            for x in 0..<mask.width where mask.bits[row + x] {
-                if x < x0 { x0 = x }
-                if x > x1 { x1 = x }
-                if y < y0 { y0 = y }
-                y1 = y
-            }
-        }
-        return x1 < 0 ? nil : (x0, y0, x1 + 1, y1 + 1)
-    }
-
-    /// Reusable scratch memory for repeated calls on images of one size (one per detection run; not shared
-    /// between threads).
+    /// Reusable scratch memory for repeated calls on images of one size (one per thread; never shared between
+    /// concurrent calls). `types` is all-zero between calls: each call clears only the pixels it marked.
     final class Workspace {
+        let count: Int
         var types: [UInt8]
         var pList: [Int32]
+        /// Offsets marked in `types` by the current call (candidates and flooded pixels), cleared on exit.
+        var touched: [Int32] = []
         init(count: Int) {
+            self.count = count
             types = [UInt8](repeating: 0, count: count)
             pList = [Int32](repeating: 0, count: count)
         }
@@ -69,10 +58,13 @@ public enum MaximumFinder {
                            isCancelled: () -> Bool) -> [Point]? {
         let width = image.width, height = image.height
         guard width > 0, height > 0 else { return [] }
+        precondition(workspace.count == width * height && workspace.types.count == workspace.count
+                     && workspace.pList.count == workspace.count, "workspace must match the image size")
         let rect: (x0: Int, y0: Int, x1: Int, y1: Int)
         if let roi = roi {
-            guard roi.width == width, roi.height == height, let b = bounds(of: roi) else { return [] }
-            rect = b
+            // ImageJ's ROI rectangle is the selection's bounding box: exactly `CellMask.bounds`.
+            guard roi.width == width, roi.height == height, !roi.bounds.isEmpty else { return [] }
+            rect = (roi.bounds.minX, roi.bounds.minY, roi.bounds.maxX, roi.bounds.maxY)
         } else {
             rect = (0, 0, width, height)
         }
@@ -80,8 +72,14 @@ public enum MaximumFinder {
         let px = image.pixels
         var types = workspace.types
         workspace.types = []                         // keep the buffer uniquely referenced while we mutate it
-        defer { workspace.types = types }
-        for i in 0..<types.count { types[i] = 0 }
+        var touched = workspace.touched
+        workspace.touched = []
+        defer {
+            for t in touched { types[Int(t)] = 0 }   // leave the workspace all-zero for the next call
+            touched.removeAll(keepingCapacity: true)
+            workspace.types = types
+            workspace.touched = touched
+        }
 
         // Global min/max over the ROI rectangle.
         var globalMin = Float.greatestFiniteMagnitude
@@ -116,6 +114,7 @@ public enum MaximumFinder {
                 }
                 if isMax {
                     types[i] = maximum
+                    touched.append(Int32(i))
                     maxPoints.append(Int64(i))       // value filled in below, as ImageJ does in a second pass
                 }
             }
@@ -184,6 +183,7 @@ public enum MaximumFinder {
                                         y0 = y2
                                     }
                                     pList[listLen] = Int32(offset2)
+                                    touched.append(Int32(offset2))
                                     listLen += 1
                                     types[offset2] |= listed
                                     // (edge-maximum bookkeeping only matters with "exclude edge maxima": off)

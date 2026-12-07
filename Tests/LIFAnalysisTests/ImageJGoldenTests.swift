@@ -632,7 +632,7 @@ final class ImageJGoldenTests: XCTestCase {
             let mg = try XCTUnwrap(RankFilter.median(p.green))
             XCTAssertEqual(mr.pixels, Self.shorts(medianRed), "\(p.name) median red")
             XCTAssertEqual(mg.pixels, Self.shorts(medianGreen), "\(p.name) median green")
-            let dog = try XCTUnwrap(Puncta.differenceOfGaussians(mr, pixelSizeMicrons: p.pixelSize, spotSizeMicrons: 0.1))
+            let dog = Puncta.differenceOfGaussians(mr, pixelSizeMicrons: p.pixelSize, spotSizeMicrons: 0.1)
             let expected = Self.floats(dogHex)
             let bad = Self.firstMismatch(dog.pixels, expected)
             XCTAssertNil(bad, "\(p.name) DoG first mismatch at \(bad ?? 0)")
@@ -661,8 +661,8 @@ final class ImageJGoldenTests: XCTestCase {
             let t = f.spots.map { "\($0.x),\($0.y),\($0.cell),\($0.expected.rawValue);" }.joined()
             XCTAssertEqual(t, truth)
             XCTAssertEqual(Self.fnv([f.red.pixels, f.green.pixels].map { $0.map { UInt64(UInt16($0)) } }), inputHash)
-            if let mr = RankFilter.median(f.red),
-               let dog = Puncta.differenceOfGaussians(mr, pixelSizeMicrons: f.pixelSizeMicrons, spotSizeMicrons: 0.1) {
+            if let mr = RankFilter.median(f.red) {
+                let dog = Puncta.differenceOfGaussians(mr, pixelSizeMicrons: f.pixelSizeMicrons, spotSizeMicrons: 0.1)
                 XCTAssertEqual(Self.fnv([dog.pixels.map { UInt64($0.bitPattern) }]), dogHash, "synthetic DoG")
             }
             Self.assertMatchesMacro(red: f.red, green: f.green, cells: f.cells, pixelSize: f.pixelSizeMicrons,
