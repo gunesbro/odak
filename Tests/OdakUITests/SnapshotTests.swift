@@ -26,9 +26,11 @@ final class SnapshotTests: XCTestCase {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defaultsSuite = "odak-snap-\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: defaultsSuite)
+        ActiveAppearance.begin()
     }
 
     override func tearDown() {
+        ActiveAppearance.end()
         try? FileManager.default.removeItem(at: dir)
         defaults.removePersistentDomain(forName: defaultsSuite)
         super.tearDown()
@@ -131,16 +133,22 @@ final class SnapshotTests: XCTestCase {
                 .defaultAppStorage(defaults)
                 .frame(width: size.width, height: size.height)
                 .background(Color(nsColor: .windowBackgroundColor))
+                .environment(\.controlActiveState, .key)
             let hosting = NSHostingView(rootView: root)
             hosting.frame = CGRect(origin: .zero, size: size)
             hosting.appearance = appearance
-            let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered,
-                                  defer: false)
+            // Only the hosting view is captured (no title bar), so the window stays borderless: a titled window
+            // would bridge MainWindow's toolbar out of the picture. It still draws as the active key window.
+            let window = SnapshotWindow(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered,
+                                        defer: false)
+            ActiveAppearance.tag(window)
             window.isReleasedWhenClosed = false
             window.appearance = appearance
             window.contentView = hosting
             hosting.layoutSubtreeIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(settle))
+            focusFirstList(in: window)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
             hosting.layoutSubtreeIfNeeded()
             hosting.display()
             let rep = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))

@@ -13,6 +13,7 @@ public struct SeriesList: View {
     /// A fixed status (snapshots and previews); nil follows `MCPController.shared`.
     var mcpStatus: MCPStatus?
     @Environment(\.l10n) private var l10n
+    @Environment(\.controlActiveState) private var activeState
     @State private var collapsed: Set<String> = []
 
     public init(model: WindowModel, document: OpenDocument, thumbnails: ThumbnailStore, mcpStatus: MCPStatus? = nil) {
@@ -66,6 +67,10 @@ public struct SeriesList: View {
             }
         }
         .listStyle(.sidebar)
+        // The selection is drawn by the rows (accent whenever the window is key, Main board), not by the table,
+        // which would grey it out whenever the canvas has keyboard focus.
+        .background(TableSelectionStyle(token: SelectionStyleToken(selection: model.selection,
+                                                                   search: model.searchText, collapsed: collapsed)))
         .overlay {
             if groups.isEmpty {
                 Text(l10n["No Matches"])
@@ -89,10 +94,13 @@ public struct SeriesList: View {
     private func row(_ index: Int) -> some View {
         let series = file.series[index]
         let error = file.unreadable[series.id]
+        let selected = model.selection.contains(index)
+        let emphasized = activeState == .key
         SeriesRow(series: series, index: index, error: error, thumbnails: thumbnails,
-                  settings: document.channelSettings[index])
+                  settings: document.channelSettings[index], highlight: selected ? (emphasized ? .accent : .inactive) : nil)
             .tag(index)
             .selectionDisabled(error != nil)
+            .listRowBackground(SelectionBackground(highlight: selected ? (emphasized ? .accent : .inactive) : nil))
     }
 
     private func expansion(_ group: SeriesGroup) -> Binding<Bool> {
@@ -162,7 +170,11 @@ struct SeriesRow: View {
     @ObservedObject var thumbnails: ThumbnailStore
     /// Display settings to draw the thumbnail with (nil: defaults).
     let settings: [ChannelSettings]?
+    /// How the row is selected (nil: not selected); white text on the accent fill.
+    var highlight: RowHighlight? = nil
     @Environment(\.l10n) private var l10n
+
+    private var onAccent: Bool { highlight == .accent }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -172,7 +184,8 @@ struct SeriesRow: View {
                     .fontWeight(.medium)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .foregroundStyle(error == nil ? HierarchicalShapeStyle.primary : HierarchicalShapeStyle.secondary)
+                    .foregroundStyle(onAccent ? AnyShapeStyle(Color.white)
+                                     : error == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                 if error != nil {
                     Text(l10n["Can’t read this series"])
                         .font(.subheadline)
@@ -181,7 +194,7 @@ struct SeriesRow: View {
                 } else {
                     Text(ViewerFormat.dims(series, l10n: l10n))
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(onAccent ? AnyShapeStyle(Color.white.opacity(0.85)) : AnyShapeStyle(.secondary))
                         .lineLimit(1)
                 }
             }
@@ -191,7 +204,9 @@ struct SeriesRow: View {
                     .font(.caption.monospaced())
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
-                    .background(Color.secondary.opacity(0.22), in: RoundedRectangle(cornerRadius: 4))
+                    .foregroundStyle(onAccent ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary))
+                    .background(onAccent ? Color.white.opacity(0.25) : Color.secondary.opacity(0.22),
+                                in: RoundedRectangle(cornerRadius: 4))
                     .help(l10n["Z-stack"])
                     .accessibilityLabel(l10n["Z-stack"])
             }
@@ -237,6 +252,87 @@ struct SeriesRow: View {
         case .missingBlock: return l10n["Data block missing — the file may be incomplete."]
         default: return l10n["Can’t read this series"]
         }
+    }
+}
+
+/// How a selected sidebar row is drawn: the accent fill in the key window, the neutral selection otherwise.
+enum RowHighlight: Equatable {
+    case accent, inactive
+}
+
+/// A selected row's background, inset like the system's sidebar selection.
+struct SelectionBackground: View {
+    let highlight: RowHighlight?
+
+    var body: some View {
+        if let highlight {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(highlight == .accent ? Color.accentColor
+                                           : Color(nsColor: .unemphasizedSelectedContentBackgroundColor))
+                .padding(.horizontal, 10)
+        } else {
+            Color.clear
+        }
+    }
+}
+
+/// What changes the list's rows (and may make SwiftUI reconfigure its table): the style is re-applied then.
+struct SelectionStyleToken: Equatable {
+    let selection: Set<Int>
+    let search: String
+    let collapsed: Set<String>
+}
+
+/// Turns off the table's own selection drawing for the list it is placed behind (the rows draw it). Selection,
+/// keyboard navigation and VoiceOver's selected trait are the table's as before. Re-applied whenever `token`
+/// changes; only the table of the list this view backs is touched (the scroll view whose frame it shares).
+private struct TableSelectionStyle: NSViewRepresentable {
+    let token: SelectionStyleToken
+
+    func makeNSView(context: Context) -> Finder { Finder() }
+    func updateNSView(_ nsView: Finder, context: Context) { nsView.apply() }
+
+    final class Finder: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            apply()
+            // The list's table may be added after this view: look again on the next turn.
+            Task { @MainActor [weak self] in self?.apply() }
+        }
+
+        func apply() {
+            guard let table = listTable() else { return }
+            if table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
+        }
+
+        /// The table in the nearest ancestor that has one, whose scroll view covers this view the most.
+        private func listTable() -> NSTableView? {
+            guard window != nil else { return nil }
+            let mine = convert(bounds, to: nil)
+            var ancestor = superview
+            for _ in 0..<6 {
+                guard let view = ancestor else { return nil }
+                let tables = view.scrollViews().compactMap { scroll -> (NSTableView, CGFloat)? in
+                    guard let table = scroll.documentView as? NSTableView else { return nil }
+                    let overlap = scroll.convert(scroll.bounds, to: nil).intersection(mine)
+                    return overlap.isNull ? nil : (table, overlap.width * overlap.height)
+                }
+                if let best = tables.max(by: { $0.1 < $1.1 }) { return best.0 }
+                ancestor = view.superview
+            }
+            return nil
+        }
+    }
+}
+
+private extension NSView {
+    func scrollViews() -> [NSScrollView] {
+        var out: [NSScrollView] = []
+        if let scroll = self as? NSScrollView { out.append(scroll) }
+        for sub in subviews { out += sub.scrollViews() }
+        return out
     }
 }
 

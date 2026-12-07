@@ -23,7 +23,8 @@ public struct ToolbarTitle: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .frame(minWidth: 160, maxWidth: 460)
+        // Flexible: as wide as the toolbar lets the centred item be; the text is centred in it.
+        .frame(minWidth: 120, maxWidth: .infinity)
         .accessibilityElement(children: .combine)
     }
 }
