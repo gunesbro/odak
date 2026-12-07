@@ -131,13 +131,15 @@ final class CommandRegistryTests: XCTestCase {
         let queries = ["m", "max", "exp ch", "zoom in", "spj", "series 12", "qqqq", "slice", "auto contrast",
                        "pal", "s", "metadata 9"]
         let clock = ContinuousClock()
+        // Best of 5 per measurement: a shared CI runner can deschedule the test for tens of milliseconds,
+        // which says nothing about the search itself.
+        func best(_ body: () -> Void) -> Duration { (0..<5).map { _ in clock.measure(body) }.min()! }
         var worst = Duration.zero
         for query in queries {
-            let elapsed = clock.measure { _ = registry.search(query) }
-            worst = max(worst, elapsed)
+            worst = max(worst, best { _ = registry.search(query) })
         }
         // A fresh index per query, too (the palette builds one with localised titles when it opens).
-        let build = clock.measure {
+        let build = best {
             let index = CommandSearchIndex(commands)
             _ = index.search("max")
         }
