@@ -1488,6 +1488,16 @@
         }
       }
     },
+    "Export in progress": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dışa aktarma sürüyor"
+          }
+        }
+      }
+    },
     "Export many series as a background job (export_batch)": {
       "localizations": {
         "tr": {
@@ -2954,6 +2964,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Hızlı dışa aktarma"
+          }
+        }
+      }
+    },
+    "Quit Anyway": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yine de Çık"
+          }
+        }
+      }
+    },
+    "Quitting cancels it. Files that are not finished are not written.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çıkmak onu iptal eder. Bitmemiş dosyalar yazılmaz."
           }
         }
       }

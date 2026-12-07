@@ -247,9 +247,12 @@ public enum ExportRunner {
 
     /// Pre-flight, staging, `produce` (writes the files for a base URL inside the staging folder and returns
     /// them), placement. The staging folder is removed afterwards whatever happens (success, failure or
-    /// cancellation), so a half-written file never appears under a final name.
-    static func run(plan: ExportPlan,
+    /// cancellation), so a half-written file never appears under a final name. Staging folders are registered
+    /// with `ExportStaging` (removed on quit; stale left-overs are swept by the next export into the folder).
+    static func run(plan: ExportPlan, staging registry: ExportStaging = .shared,
                     produce: @Sendable (URL) async throws -> [URL]) async throws -> ExportRunResult {
+        try registry.beginRun()
+        defer { registry.endRun() }
         let folder = plan.folder
         let defaultFolder = plan.defaultFolder
         let names = plan.names
@@ -276,14 +279,12 @@ public enum ExportRunner {
             if policy == .skip, ExportPlacement.allExist(names, fileExtension: ext, in: folder) {
                 return (nil, paths)
             }
-            let staging = folder.appendingPathComponent(".odak-export-\(UUID().uuidString)", isDirectory: true)
-            try fm.createDirectory(at: staging, withIntermediateDirectories: false)
-            return (staging, paths)
+            return (try registry.create(in: folder), paths)
         }
         guard let staging = preflight.staging else {
             return ExportRunResult(outcome: ExportOutcome(written: [], skipped: names.count), paths: preflight.paths)
         }
-        defer { Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: staging) } }
+        defer { Task.detached(priority: .utility) { registry.remove(staging) } }
         let base = staging.appendingPathComponent("export").appendingPathExtension(ext)
         let produced = try await produce(base)
         let outcome = try await detached {

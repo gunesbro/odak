@@ -49,9 +49,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Display settings are saved with a 500 ms debounce; write anything pending before the process exits.
+    /// Then, while an export or batch job runs, ask first; quitting anyway cancels it and removes its staging.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         ViewerState.shared.flushAllSidecarsNow()
-        return .terminateNow
+        let language = AppLanguage(rawValue: UserDefaults.standard.string(forKey: AppLanguage.storageKey) ?? "")
+        return QuitGuard.terminateReply(sender, viewer: .shared, l10n: L10n(language ?? .system))
     }
 
     /// Closes the MCP listener and its connections before the process exits.
