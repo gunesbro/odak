@@ -58,26 +58,33 @@ the auto-QC counter*, protocols.io, doi:10.17504/protocols.io.bnzamf2e. Referenc
 (MIT licence — Odak ports its logic with attribution in the methods text and in `THIRD-PARTY.md`).
 Read from that source (it overrides the protocol's prose where they differ):
 
-1. `Median...` **radius = 1 px** on all channels (ImageJ RankFilters circular kernel), fixed — not tied
-   to `spotSize`.
+1. `Median...` **radius = 1 px** (ImageJ RankFilters; at r = 1 the kernel is the full 3×3 square) on
+   all channels, fixed — not tied to `spotSize`. (In ImageJ this covers every channel only when the
+   image is a CompositeImage in Composite mode; the validation driver opens fixtures that way.)
 2. DoG on the **median-filtered red channel**, converted to 32-bit float: Gaussian blur σ₁ = `spotSize`
    (µm, "scaled" → px = µm / pixel size), σ₂ = `spotSize` × 5 (`DoGmultiplier`, fixed), DoG = blur₁ − blur₂.
-   ImageJ `GaussianBlur` semantics: accuracy 0.002 for float images, edge pixels extended (replicate).
+   ImageJ `GaussianBlur` semantics: accuracy **0.0002** for float images (0.002 is 8-bit/RGB only), edge
+   pixels extended (replicate). σ₁, σ₂ and the prominence pass through the macro's number → text →
+   number conversion (`IJ.d2s(x, 4, 9)`, e.g. 281.00317… → 281.0032); Odak reproduces it (`MacroNumber`).
 3. `peakThresh` = `peakNstd` × SD of the **whole DoG image** (default `peakNstd` = 2).
 4. Per cell ROI: `Find Maxima` on the DoG image restricted to the ROI, `prominence = peakThresh`,
    default options (not strict, no "exclude edge maxima", not light background), output = point
-   selection. ImageJ ≥ 1.52 prominence semantics (MaximumFinder).
+   selection. ImageJ 1.54f MaximumFinder semantics: candidates and min/max come from the ROI's
+   **bounding rectangle** (no mask), the prominence flood runs over the whole image, and only the final
+   points are filtered by the ROI mask (pixel-centre test) — not "whole-image maxima ∩ cell".
 5. `redMinimum` = mean + `redMinimumSD` × SD of the **median-filtered red channel inside that cell ROI**
    (the macro's comment says "whole image" but the ROI is selected when it measures — per-cell is what
    the code does; default `redMinimumSD` = 1).
 6. For each maximum (integer pixel) read the median-filtered red `R` and green `G`:
    `R < redMinimum` → **black**; else `R > G × rThresh` → **red-only**; else **yellow**
-   (strict `>`; `G` = 0 and `R` ≥ `redMinimum` → red-only; default `rThresh` = 2, `spotSize` = 0.1 µm).
+   (strict `>`; `G` = 0 and `R` ≥ `redMinimum` → red-only when `R` > 0, yellow when `R` = `G` = 0; default `rThresh` = 2, `spotSize` = 0.1 µm).
 7. Reported per cell: cell area (calibrated), nBlack, nRed, nYellow, and the parameters incl. the
    computed `redMinimum` — Odak's CSV keeps these column names (plus Odak's own extras).
 `rThresh` depends on acquisition settings → it is saved per **experiment preset** and kept fixed across
 images acquired with the same settings. Pixel values are the raw stored values (8/12/16-bit, no
-rescaling); all statistics are scale-free, so bit depth doesn't change classes.
+rescaling); statistics are scale-free (exactly so for power-of-two scaling, up to float ties otherwise), so bit
+rescaling doesn't change classes. Square pixels are assumed; non-square pixel sizes are refused with a
+clear message.
 
 **Equivalence gate (CI):** on the reference fixtures, Odak's spot set must equal the macro's: same
 number of maxima per cell, positions identical (integer px), classes identical — except a spot whose
