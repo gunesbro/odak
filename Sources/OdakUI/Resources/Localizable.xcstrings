@@ -3488,6 +3488,36 @@
         }
       }
     },
+    "Share": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paylaş"
+          }
+        }
+      }
+    },
+    "Share the current view as a PNG image (AirDrop, Mail, Messages…)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geçerli görünümü PNG görüntü olarak paylaş (AirDrop, Mail, Mesajlar…)"
+          }
+        }
+      }
+    },
+    "Share…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paylaş…"
+          }
+        }
+      }
+    },
     "Show .lif in Finder": {
       "localizations": {
         "tr": {

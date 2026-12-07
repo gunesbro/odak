@@ -1,5 +1,6 @@
 import XCTest
 import SwiftUI
+import ImageIO
 import LIFKit
 import LIFMCP
 import LIFRender
@@ -193,6 +194,56 @@ final class CommandPaletteTests: XCTestCase {
         await run(palette, "Show Metadata")
         XCTAssertTrue(window.showInspector)
         XCTAssertEqual(window.inspectorTab, .info)
+    }
+
+    /// File ▸ Share…: a UI-only command (⌘K finds it, agents never see it), named "Share…" / "Paylaş…", that renders
+    /// the current view as one PNG at 1× named as an export would be.
+    @MainActor
+    func testShareIsUIOnlyAndRendersTheCurrentViewAsPNG() async throws {
+        let en = L10n(code: "en"), tr = L10n(code: "tr")
+        let command = try XCTUnwrap(AppCommands.command(CommandID.share))
+        XCTAssertEqual(command.exposure, [.palette, .menu])
+        XCTAssertNil(AppCommands.registry.mcpCommands.first { $0.id == CommandID.share })
+        XCTAssertEqual(AppCommands.title(CommandID.share, en), "Share…")
+        XCTAssertEqual(AppCommands.title(CommandID.share, tr), "Paylaş…")
+        XCTAssertEqual(en["Share"], "Share")
+        XCTAssertEqual(tr["Share"], "Paylaş")
+        XCTAssertEqual(AppCommands.registry.search("share").first?.id, CommandID.share)
+        let toggle = try XCTUnwrap(AppCommands.command(CommandID.toggleInspector))
+        XCTAssertTrue(toggle.exposure.contains(.menu), "View ▸ Show or Hide Inspector is the registry's item")
+
+        let (window, doc) = try await openWindow()
+        XCTAssertTrue(window.canShare)
+        XCTAssertTrue(command.isAvailable(UICommandTarget(window: window, l10n: en)))
+        try doc.setZ(2)
+        let urls = try await window.renderShareImage(doc, scaleBar: true)
+        XCTAssertEqual(urls.count, 1)
+        let url = try XCTUnwrap(urls.first)
+        XCTAssertEqual(url.pathExtension, "png")
+        XCTAssertTrue(url.lastPathComponent.hasPrefix("Stack"), url.lastPathComponent)
+        let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        XCTAssertEqual(image.width, 32)
+        XCTAssertEqual(image.height, 32)
+        XCTAssertEqual(CGImageSourceGetType(source) as String?, "public.png")
+
+        // Another share's folder (another window's picker may still read it) survives a new share; one older
+        // than an hour is removed.
+        let young = try WindowModel.makeShareFolder()
+        var old = try WindowModel.makeShareFolder()
+        var values = URLResourceValues()
+        values.creationDate = Date().addingTimeInterval(-2 * 3600)
+        try old.setResourceValues(values)
+        _ = try WindowModel.makeShareFolder()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: young.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "the share just made is kept")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.path), "a share folder over an hour old is removed")
+
+        // Multi-select: nothing to share (the batch sheet is for several series).
+        window.setSelection([0, 1])
+        XCTAssertFalse(window.canShare)
+        XCTAssertFalse(command.isAvailable(UICommandTarget(window: window, l10n: en)))
+        await window.close()
     }
 
     @MainActor

@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import CoreGraphics
+import AppKit
 import LIFKit
 import LIFRender
 import OdakCore
@@ -477,6 +478,120 @@ public final class WindowModel: ObservableObject {
     public func showMetadata() {
         inspectorTab = .info
         showInspector = true
+    }
+
+    /// View ▸ Show or Hide Inspector (⌃⌘I).
+    public func toggleInspector() {
+        showInspector.toggle()
+    }
+
+    // MARK: Share
+
+    /// True while File ▸ Share… renders the image it shares (the toolbar button waits meanwhile).
+    @Published public private(set) var isPreparingShare = false
+    /// The toolbar's Share button, which the share picker hangs from (set by the button itself; nil while the
+    /// toolbar is hidden or the button is in the overflow menu).
+    weak var shareAnchor: NSView?
+    /// The picker on screen (kept until it closes).
+    private var sharePicker: NSSharingServicePicker?
+    /// This window's share folders (removed when the window closes).
+    private var shareFolders: [URL] = []
+    /// The window showing this model (set by the window itself), for the share picker's fallback anchor.
+    weak var hostWindow: NSWindow?
+
+    /// Whether File ▸ Share… can run: one series on screen, no share being prepared, no palette or export sheet up.
+    public var canShare: Bool { document != nil && !isMultiSelect && !isPreparingShare && !exportModalIsUp }
+
+    /// File ▸ Share… and the toolbar's Share button: the current view as a PNG at 1× (with the scale bar when the
+    /// viewer shows it, `scaleBar` nil: the View ▸ Show Scale Bar setting), rendered off the main actor through the
+    /// export path into a temporary file named as an export would be, then offered in the system share picker.
+    public func share(scaleBar: Bool? = nil, l10n: L10n) {
+        guard let doc = document, canShare else { return }
+        guard doc.currentSettings.contains(where: \.visible) else {
+            toasts.show(UserFacingError.noVisibleChannels.message(l10n))
+            return
+        }
+        isPreparingShare = true
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.isPreparingShare = false }
+            do {
+                let urls = try await self.renderShareImage(doc, scaleBar: scaleBar)
+                guard self.document === doc, !urls.isEmpty else { return }
+                self.presentSharePicker(urls)
+            } catch is CancellationError {
+            } catch {
+                Logger.ui.error("Share failed: \(String(describing: error), privacy: .public)")
+                self.toasts.show(UserFacingError(exportError: error).message(l10n))
+            }
+        }
+    }
+
+    /// Renders what File ▸ Share… shares: the view of `doc` as it is now, PNG at 1×, composite, into a new
+    /// temporary folder. The view is frozen at the call; compositing runs in the render actor, encoding and IO
+    /// detached.
+    func renderShareImage(_ doc: OpenDocument, scaleBar: Bool? = nil, date: Date = Date()) async throws -> [URL] {
+        let snapshot = doc.exportSnapshot()
+        let showsScaleBar = scaleBar ?? (UserDefaults.standard.object(forKey: "showScaleBar") as? Bool ?? true)
+        let name = ExportPlacement.names(for: snapshot, template: exporter.store.exportNamingTemplate, separate: false,
+                                         date: date, fileExtension: "png").first ?? "Odak"
+        let options = ExportOptions(format: .png, scaleBar: showsScaleBar, scale: 1, channels: .composite)
+        let folder = try await Task.detached(priority: .userInitiated) { try WindowModel.makeShareFolder() }.value
+        shareFolders.append(folder)
+        let base = folder.appendingPathComponent(name).appendingPathExtension("png")
+        return try await doc.export(snapshot, to: base, options: options)
+    }
+
+    /// Where shares are written: one folder per share under the temporary folder's "Odak Share".
+    nonisolated static var shareRoot: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("Odak Share", isDirectory: true)
+    }
+
+    /// Share folders older than this are removed when the next share starts (any window's): their pickers and
+    /// transfers have long finished. Younger ones may still be read by a picker, AirDrop or Mail.
+    nonisolated static let shareFolderLifetime: TimeInterval = 3600
+
+    /// A new folder for one share; share folders older than `shareFolderLifetime` are removed first.
+    nonisolated static func makeShareFolder(now: Date = Date()) throws -> URL {
+        let fm = FileManager.default
+        let root = shareRoot
+        if let old = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.creationDateKey]) {
+            for url in old {
+                let created = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
+                if now.timeIntervalSince(created) > shareFolderLifetime { try? fm.removeItem(at: url) }
+            }
+        }
+        let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    /// Removes every share folder (the app is quitting).
+    nonisolated public static func removeAllShareFolders() {
+        try? FileManager.default.removeItem(at: shareRoot)
+    }
+
+    /// Removes this window's share folders (the window is closing), off the main actor.
+    func removeOwnShareFolders() {
+        let folders = shareFolders
+        shareFolders = []
+        guard !folders.isEmpty else { return }
+        Task.detached(priority: .utility) {
+            for folder in folders { try? FileManager.default.removeItem(at: folder) }
+        }
+    }
+
+    private func presentSharePicker(_ urls: [URL]) {
+        let picker = NSSharingServicePicker(items: urls)
+        sharePicker = picker
+        if let anchor = shareAnchor, anchor.window != nil, !anchor.isHiddenOrHasHiddenAncestor {
+            picker.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+        } else if let content = (shareAnchor?.window ?? hostWindow)?.contentView {
+            // From the palette or the menu with no toolbar button on screen: under the window's top right corner.
+            let corner = NSRect(x: content.bounds.maxX - 60, y: content.isFlipped ? 0 : content.bounds.maxY - 1,
+                                width: 1, height: 1)
+            picker.show(relativeTo: corner, of: content, preferredEdge: .minY)
+        }
     }
 
     // MARK: Canvas

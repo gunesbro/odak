@@ -13,6 +13,7 @@ public enum CommandID {
     public static let batchExport = "file.batchExport"
     public static let showExportProgress = "file.showExportProgress"
     public static let showInFinder = "file.showInFinder"
+    public static let share = "file.share"
     public static let commandPalette = "view.commandPalette"
     public static let previousSlice = "view.previousSlice"
     public static let nextSlice = "view.nextSlice"
@@ -159,6 +160,12 @@ public enum AppCommands {
                keywords: ["save", "repeat"], shortcut: .command("e")) { target in
                 target.window?.exportAgain(l10n: target.l10n)
             },
+            // UI-only (never offered to agents): the share picker needs a person.
+            ui(CommandID.share, "Share…", "Share the current view as a PNG image (AirDrop, Mail, Messages…)",
+               keywords: ["share", "airdrop", "mail", "messages", "send", "paylaş", "gönder"],
+               isAvailable: singleSeries) { target in
+                target.window?.share(l10n: target.l10n)
+            },
             ui(CommandID.showInFinder, "Show .lif in Finder", "Reveal the open file in the Finder",
                keywords: ["reveal", "finder", "file"], shortcut: .command("r", [.shift])) { target in
                 if let url = target.window?.document?.file.url {
@@ -225,8 +232,8 @@ public enum AppCommands {
             ui(CommandID.toggleInspector, "Show or Hide Inspector", "Channels, info and export on the right",
                keywords: ["inspector", "panel"],
                shortcut: CommandShortcut(.character("i"), modifiers: [.control, .command]),
-               exposure: [.palette], isAvailable: { _ in true }) { target in
-                target.window?.showInspector.toggle()
+               isAvailable: { _ in true }) { target in
+                target.window?.toggleInspector()
             },
             ui(CommandID.toggleSidebar, "Show or Hide Sidebar", "The series list on the left",
                keywords: ["sidebar", "series"],
