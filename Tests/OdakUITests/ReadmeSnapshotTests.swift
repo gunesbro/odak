@@ -82,9 +82,12 @@ final class ReadmeSnapshotTests: XCTestCase {
 
     // MARK: Windows
 
-    /// Never moved or shrunk to fit the (possibly small) screen of a CI runner.
+    /// Never moved or shrunk to fit the (possibly small) screen of a CI runner, and drawn as the active window
+    /// (the test runner is not the active app, which would grey out the toolbar and title bar).
     private final class ShotWindow: NSWindow {
         override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+        override var isKeyWindow: Bool { true }
+        override var isMainWindow: Bool { true }
     }
 
     /// Hosts `view` in an on-screen window: titled (toolbar and title bridged from SwiftUI) or borderless.
