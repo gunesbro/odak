@@ -347,6 +347,9 @@ Changes requested (Task 9c):
   kept and drawn on the design canvas for reference.
 
 Binary size target applies to the Apple-silicon (arm64) build, stripped.
+Owner ruling (2026-12-07): the stripped arm64 `Odak` gate is raised from
+3.5 MB to 4,000,000 bytes after batch export and the final-review fixes
+(3,551,408 B at the time); UI-side targets build with `-Osize`.
 
 ## Left to the builder
 
