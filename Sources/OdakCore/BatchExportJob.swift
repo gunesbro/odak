@@ -26,7 +26,7 @@ public enum SettingsSource: Equatable, Sendable {
 }
 
 /// Where a batch writes.
-public enum BatchDestination: Codable, Equatable, Sendable {
+public enum BatchDestination: Equatable, Sendable {
     case folder(URL)
     /// Next to each item's .lif file.
     case nextToEachFile
@@ -201,7 +201,7 @@ public struct BatchCounts: Equatable, Sendable {
 /// (unless a window shows the file). Cancelling stops each running series after the plane being written (its
 /// staging folder is removed, so no partial file is left); failures never stop the batch.
 public actor BatchExportJob {
-    public enum State: String, Codable, Sendable {
+    public enum State: String, Sendable {
         case idle, running, paused, finished, cancelled
     }
 

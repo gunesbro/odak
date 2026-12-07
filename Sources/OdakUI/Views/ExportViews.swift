@@ -400,59 +400,9 @@ public struct ExportSheet: View {
     }
 
     private func options(_ series: LIFSeries) -> some View {
-        let rendered = prefs.kind == .rendered
-        return VStack(alignment: .leading, spacing: 12) {
-            Text(l10n["WHAT"]).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-            Picker(l10n["What"], selection: $prefs.kind) {
-                Text(l10n["Rendered image — what you see"]).tag(ExportPreferences.Kind.rendered)
-                Text(l10n["Raw data (TIFF) — for Fiji / QuPath"]).tag(ExportPreferences.Kind.raw)
-            }
-            .pickerStyle(.radioGroup)
-            .labelsHidden()
-
-            row(l10n["Format"]) {
-                Picker(l10n["Format"], selection: $prefs.format) {
-                    Text(verbatim: "JPEG").tag(ExportPreferences.Format.jpeg)
-                    Text(verbatim: "PNG").tag(ExportPreferences.Format.png)
-                    Text(verbatim: "TIFF").tag(ExportPreferences.Format.tiff)
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
-                .disabled(!rendered)
-            }
-            row(l10n["Quality"]) {
-                Slider(value: $prefs.quality, in: 0.5...1, step: 0.01)
-                    .disabled(!rendered || prefs.format != .jpeg)
-                    .accessibilityLabel(l10n["Quality"])
-                Text(verbatim: String(Int((prefs.quality * 100).rounded())))
-                    .font(.system(size: 11).monospacedDigit()).frame(width: 28, alignment: .trailing)
-            }
-            row(l10n["Size"]) {
-                Picker(l10n["Size"], selection: $prefs.scale) {
-                    Text(verbatim: "1× · \(series.width) px").tag(1)
-                    Text(verbatim: "2× · \(series.width * 2) px").tag(2)
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
-                .disabled(!rendered)
-            }
-            row(l10n["Channels"]) {
-                Picker(l10n["Channels"], selection: $prefs.separateChannels) {
-                    Text(l10n["Composite"]).tag(false)
-                    Text(l10n["Each separately"]).tag(true)
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                Toggle(l10n["Scale bar"], isOn: $prefs.scaleBar).disabled(!rendered)
-                Toggle(l10n["Tint separate channels with LUT"], isOn: $prefs.tintSeparate)
-                    .disabled(!rendered || !prefs.separateChannels)
-                Toggle(isOn: $prefs.embedMetadata) {
-                    Text(l10n["Embed metadata"]) + Text(verbatim: " ") +
-                        Text(l10n["objective, pixel size, channel names"]).foregroundColor(.secondary)
-                }
-                .help(l10n["Writes the series name, objective, pixel size and channel names into the file. The pixel calibration is always kept."])
-            }
-            .toggleStyle(.checkbox)
-            .padding(.leading, labelWidth + 10)
+        VStack(alignment: .leading, spacing: 12) {
+            ExportOptionRows(prefs: $prefs, sizeLabels: ["1× · \(series.width) px", "2× · \(series.width * 2) px"],
+                             labelWidth: labelWidth)
         }
         .font(.system(size: 13))
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -460,25 +410,8 @@ public struct ExportSheet: View {
 
     private func saveSection(_ series: LIFSeries) -> some View {
         let names = previewNames(series)
-        return VStack(alignment: .leading, spacing: 9) {
-            row(l10n["File name"]) {
-                TextField(l10n["File name"], text: $prefs.template.pattern)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12).monospaced())
-                    .labelsHidden()
-                Text(verbatim: "." + prefs.fileExtension).font(.system(size: 12).monospaced()).foregroundStyle(.secondary)
-            }
-            HStack(spacing: 5) {
-                Text(l10n["Insert"]).font(.system(size: 11)).foregroundStyle(.secondary)
-                ForEach(NamingTemplate.tokens, id: \.self) { token in
-                    Button { prefs.template.pattern += token } label: {
-                        Text(verbatim: token).font(.system(size: 11).monospaced())
-                    }
-                    .controlSize(.small)
-                    .help(l10n.format("Insert %@", token))
-                }
-            }
-            .padding(.leading, labelWidth + 10)
+        return ExportNamingRows(prefs: $prefs, destination: $destination, fileNameLabel: l10n["File name"],
+                                lifURL: document.file.url, store: exporter.store, labelWidth: labelWidth) {
             HStack(spacing: 6) {
                 Text(l10n["Saves as"]).foregroundStyle(.secondary)
                 Text(verbatim: names.first.map { $0 + "." + prefs.fileExtension } ?? "")
@@ -487,22 +420,6 @@ public struct ExportSheet: View {
                 if names.count > 1 {
                     Text(l10n.format("+ %lld more", names.count - 1)).foregroundStyle(.secondary)
                 }
-            }
-            .font(.system(size: 11))
-            .padding(.leading, labelWidth + 10)
-            .accessibilityElement(children: .combine)
-            row(l10n["Destination"]) {
-                DestinationPicker(selection: $destination, lifURL: document.file.url, store: exporter.store)
-                    .fixedSize()
-                Spacer(minLength: 12)
-                Text(l10n["If file exists"]).foregroundStyle(.secondary)
-                Picker(l10n["If file exists"], selection: $prefs.conflict) {
-                    Text(l10n["Add number"]).tag(ConflictPolicy.addNumber)
-                    Text(l10n["Replace"]).tag(ConflictPolicy.replace)
-                    Text(l10n["Skip"]).tag(ConflictPolicy.skip)
-                }
-                .labelsHidden()
-                .fixedSize()
             }
         }
         .font(.system(size: 13))
@@ -517,11 +434,136 @@ public struct ExportSheet: View {
                                                                z: document.z, depth: series.depth),
                                      date: Date(), fileExtension: prefs.fileExtension)
     }
+}
 
-    private func row<Content: View>(_ label: String, @ViewBuilder _ content: () -> Content) -> some View {
+// MARK: - Shared by the export sheet and the batch sheet
+
+/// A label column and its controls.
+struct ExportLabeledRow<Content: View>: View {
+    let label: String
+    let labelWidth: CGFloat
+    @ViewBuilder let content: Content
+
+    var body: some View {
         HStack(spacing: 10) {
             Text(label).frame(width: labelWidth, alignment: .leading)
-            content()
+            content
+        }
+    }
+}
+
+/// What (rendered or raw), format, quality, size, channels, scale bar, tint and metadata.
+struct ExportOptionRows: View {
+    @Binding var prefs: ExportPreferences
+    /// The Size choices' titles (1×, 2×).
+    let sizeLabels: [String]
+    let labelWidth: CGFloat
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        let rendered = prefs.kind == .rendered
+        Text(l10n["WHAT"]).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+        Picker(l10n["What"], selection: $prefs.kind) {
+            Text(l10n["Rendered image — what you see"]).tag(ExportPreferences.Kind.rendered)
+            Text(l10n["Raw data (TIFF) — for Fiji / QuPath"]).tag(ExportPreferences.Kind.raw)
+        }
+        .pickerStyle(.radioGroup)
+        .labelsHidden()
+        ExportLabeledRow(label: l10n["Format"], labelWidth: labelWidth) {
+            Picker(l10n["Format"], selection: $prefs.format) {
+                Text(verbatim: "JPEG").tag(ExportPreferences.Format.jpeg)
+                Text(verbatim: "PNG").tag(ExportPreferences.Format.png)
+                Text(verbatim: "TIFF").tag(ExportPreferences.Format.tiff)
+            }
+            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            .disabled(!rendered)
+        }
+        ExportLabeledRow(label: l10n["Quality"], labelWidth: labelWidth) {
+            Slider(value: $prefs.quality, in: 0.5...1, step: 0.01)
+                .disabled(!rendered || prefs.format != .jpeg)
+                .accessibilityLabel(l10n["Quality"])
+            Text(verbatim: String(Int((prefs.quality * 100).rounded())))
+                .font(.system(size: 11).monospacedDigit()).frame(width: 28, alignment: .trailing)
+        }
+        ExportLabeledRow(label: l10n["Size"], labelWidth: labelWidth) {
+            Picker(l10n["Size"], selection: $prefs.scale) {
+                Text(verbatim: sizeLabels[0]).tag(1)
+                Text(verbatim: sizeLabels[1]).tag(2)
+            }
+            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            .disabled(!rendered)
+        }
+        ExportLabeledRow(label: l10n["Channels"], labelWidth: labelWidth) {
+            Picker(l10n["Channels"], selection: $prefs.separateChannels) {
+                Text(l10n["Composite"]).tag(false)
+                Text(l10n["Each separately"]).tag(true)
+            }
+            .pickerStyle(.segmented).labelsHidden().fixedSize()
+        }
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle(l10n["Scale bar"], isOn: $prefs.scaleBar).disabled(!rendered)
+            Toggle(l10n["Tint separate channels with LUT"], isOn: $prefs.tintSeparate)
+                .disabled(!rendered || !prefs.separateChannels)
+            Toggle(isOn: $prefs.embedMetadata) {
+                Text(l10n["Embed metadata"]) + Text(verbatim: " ") +
+                    Text(l10n["objective, pixel size, channel names"]).foregroundColor(.secondary)
+            }
+            .help(l10n["Writes the series name, objective, pixel size and channel names into the file. The pixel calibration is always kept."])
+        }
+        .toggleStyle(.checkbox)
+        .padding(.leading, labelWidth + 10)
+    }
+}
+
+/// The file-name template with its tokens, a preview line, the Destination pop-up and "If file exists".
+struct ExportNamingRows<Preview: View>: View {
+    @Binding var prefs: ExportPreferences
+    @Binding var destination: ExportDestination
+    let fileNameLabel: String
+    let lifURL: URL?
+    let store: ExportSettingsStore
+    let labelWidth: CGFloat
+    @ViewBuilder let preview: Preview
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            ExportLabeledRow(label: fileNameLabel, labelWidth: labelWidth) {
+                TextField(fileNameLabel, text: $prefs.template.pattern)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12).monospaced())
+                    .labelsHidden()
+                Text(verbatim: "." + prefs.fileExtension).font(.system(size: 12).monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            HStack(spacing: 5) {
+                Text(l10n["Insert"]).font(.system(size: 11)).foregroundStyle(.secondary)
+                ForEach(NamingTemplate.tokens, id: \.self) { token in
+                    Button { prefs.template.pattern += token } label: {
+                        Text(verbatim: token).font(.system(size: 11).monospaced())
+                    }
+                    .controlSize(.small)
+                    .help(l10n.format("Insert %@", token))
+                }
+            }
+            .padding(.leading, labelWidth + 10)
+            preview
+                .font(.system(size: 11))
+                .padding(.leading, labelWidth + 10)
+                .accessibilityElement(children: .combine)
+            ExportLabeledRow(label: l10n["Destination"], labelWidth: labelWidth) {
+                DestinationPicker(selection: $destination, lifURL: lifURL, store: store)
+                    .fixedSize()
+                Spacer(minLength: 12)
+                Text(l10n["If file exists"]).foregroundStyle(.secondary)
+                Picker(l10n["If file exists"], selection: $prefs.conflict) {
+                    Text(l10n["Add number"]).tag(ConflictPolicy.addNumber)
+                    Text(l10n["Replace"]).tag(ConflictPolicy.replace)
+                    Text(l10n["Skip"]).tag(ConflictPolicy.skip)
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
         }
     }
 }

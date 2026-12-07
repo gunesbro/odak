@@ -171,8 +171,7 @@ public struct BatchExportSheet: View {
     // MARK: Options
 
     private var options: some View {
-        let prefs = model.batch.preferences
-        let rendered = prefs.kind == .rendered
+        let rendered = model.batch.preferences.kind == .rendered
         let channelCount = model.document.currentSettings.count
         return VStack(alignment: .leading, spacing: 10) {
             Text(l10n["Display settings"]).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
@@ -197,14 +196,7 @@ public struct BatchExportSheet: View {
             .disabled(!rendered)
             .padding(.bottom, 4)
 
-            row(l10n["What"]) {
-                Picker(l10n["What"], selection: $model.batch.preferences.kind) {
-                    Text(l10n["Rendered image"]).tag(ExportPreferences.Kind.rendered)
-                    Text(l10n["Raw TIFF"]).tag(ExportPreferences.Kind.raw)
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
-            }
-            row(l10n["Z-stacks"]) {
+            ExportLabeledRow(label: l10n["Z-stacks"], labelWidth: labelWidth) {
                 Picker(l10n["Z-stacks"], selection: $model.batch.zMode) {
                     Text(l10n["Max projection"]).tag(BatchZMode.maxProjection)
                     Text(l10n["Current slice"]).tag(BatchZMode.currentSlice)
@@ -217,107 +209,27 @@ public struct BatchExportSheet: View {
                                        : l10n.format("Applies to the %lld Z-stacks", model.stackCount))
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .padding(.leading, labelWidth + 10).padding(.top, -5)
-            row(l10n["Format"]) {
-                Picker(l10n["Format"], selection: $model.batch.preferences.format) {
-                    Text(verbatim: "JPEG").tag(ExportPreferences.Format.jpeg)
-                    Text(verbatim: "PNG").tag(ExportPreferences.Format.png)
-                    Text(verbatim: "TIFF").tag(ExportPreferences.Format.tiff)
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
-                .disabled(!rendered)
-            }
-            row(l10n["Quality"]) {
-                Slider(value: $model.batch.preferences.quality, in: 0.5...1, step: 0.01)
-                    .disabled(!rendered || prefs.format != .jpeg)
-                    .accessibilityLabel(l10n["Quality"])
-                Text(verbatim: String(Int((prefs.quality * 100).rounded())))
-                    .font(.system(size: 11).monospacedDigit()).frame(width: 28, alignment: .trailing)
-            }
-            row(l10n["Size"]) {
-                Picker(l10n["Size"], selection: $model.batch.preferences.scale) {
-                    Text(verbatim: "1×").tag(1)
-                    Text(verbatim: "2×").tag(2)
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
-                .disabled(!rendered)
-            }
-            row(l10n["Channels"]) {
-                Picker(l10n["Channels"], selection: $model.batch.preferences.separateChannels) {
-                    Text(l10n["Composite"]).tag(false)
-                    Text(l10n["Each separately"]).tag(true)
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
-            }
-            VStack(alignment: .leading, spacing: 7) {
-                Toggle(l10n["Scale bar"], isOn: $model.batch.preferences.scaleBar).disabled(!rendered)
-                Toggle(l10n["Tint separate channels with LUT"], isOn: $model.batch.preferences.tintSeparate)
-                    .disabled(!rendered || !prefs.separateChannels)
-                Toggle(isOn: $model.batch.preferences.embedMetadata) {
-                    Text(l10n["Embed metadata"]) + Text(verbatim: " ") +
-                        Text(l10n["objective, pixel size, channel names"]).foregroundColor(.secondary)
-                }
-            }
-            .toggleStyle(.checkbox)
-            .padding(.leading, labelWidth + 10)
+            ExportOptionRows(prefs: $model.batch.preferences, sizeLabels: ["1×", "2×"], labelWidth: labelWidth)
         }
     }
 
     // MARK: Save
 
     private var saveSection: some View {
-        let prefs = model.batch.preferences
         let names = model.previewNames()
         let more = model.selectedRows.count - names.count
-        return VStack(alignment: .leading, spacing: 9) {
-            row(l10n["File names"]) {
-                TextField(l10n["File names"], text: $model.batch.preferences.template.pattern)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12).monospaced())
-                    .labelsHidden()
-                    .frame(width: 240)
-                Text(verbatim: "." + prefs.fileExtension).font(.system(size: 12).monospaced()).foregroundStyle(.secondary)
-                Spacer(minLength: 8)
-                ForEach(NamingTemplate.tokens, id: \.self) { token in
-                    Button { model.batch.preferences.template.pattern += token } label: {
-                        Text(verbatim: token).font(.system(size: 11).monospaced())
-                    }
-                    .controlSize(.small)
-                    .help(l10n.format("Insert %@", token))
+        return ExportNamingRows(prefs: $model.batch.preferences, destination: $model.batch.destination,
+                                fileNameLabel: l10n["File names"], lifURL: model.document.file.url,
+                                store: model.store, labelWidth: labelWidth) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(l10n["Preview"]).foregroundStyle(.secondary)
+                    Text(verbatim: names.joined(separator: " · ")).monospaced()
+                        .lineLimit(1).truncationMode(.tail)
+                    if more > 0 { Text(l10n.format("+ %lld more", more)).foregroundStyle(.secondary) }
                 }
+                Text(l10n["{mode} becomes MIP, z03 or nothing for single planes."]).foregroundStyle(.secondary)
             }
-            HStack(spacing: 6) {
-                Text(l10n["Preview"]).foregroundStyle(.secondary)
-                Text(verbatim: names.joined(separator: " · ")).font(.system(size: 11).monospaced())
-                    .lineLimit(1).truncationMode(.tail)
-                if more > 0 { Text(l10n.format("+ %lld more", more)).foregroundStyle(.secondary) }
-            }
-            .font(.system(size: 11))
-            .padding(.leading, labelWidth + 10)
-            .accessibilityElement(children: .combine)
-            Text(l10n["{mode} becomes MIP, z03 or nothing for single planes."])
-                .font(.system(size: 11)).foregroundStyle(.secondary)
-                .padding(.leading, labelWidth + 10).padding(.top, -5)
-            row(l10n["Destination"]) {
-                DestinationPicker(selection: $model.batch.destination, lifURL: model.document.file.url,
-                                  store: model.store)
-                    .fixedSize()
-                Spacer(minLength: 12)
-                Text(l10n["If file exists"]).foregroundStyle(.secondary)
-                Picker(l10n["If file exists"], selection: $model.batch.preferences.conflict) {
-                    Text(l10n["Add number"]).tag(ConflictPolicy.addNumber)
-                    Text(l10n["Replace"]).tag(ConflictPolicy.replace)
-                    Text(l10n["Skip"]).tag(ConflictPolicy.skip)
-                }
-                .labelsHidden()
-                .fixedSize()
-            }
-        }
-    }
-
-    private func row<Content: View>(_ label: String, @ViewBuilder _ content: () -> Content) -> some View {
-        HStack(spacing: 10) {
-            Text(label).frame(width: labelWidth, alignment: .leading)
-            content()
         }
     }
 }

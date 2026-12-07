@@ -2968,16 +2968,6 @@
         }
       }
     },
-    "Raw TIFF": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ham TIFF"
-          }
-        }
-      }
-    },
     "Raw TIFF · visible channels": {
       "localizations": {
         "tr": {
@@ -3194,16 +3184,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Görüntü ayarlarını her .lif’in yanında sakla (.odak.json)"
-          }
-        }
-      }
-    },
-    "Rendered image": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "İşlenmiş görüntü"
           }
         }
       }

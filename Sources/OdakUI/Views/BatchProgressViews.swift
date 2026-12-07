@@ -325,12 +325,14 @@ struct SelectionGrid: View {
     @ObservedObject var document: OpenDocument
     let thumbnails: ThumbnailStore
     @Environment(\.l10n) private var l10n
+    static let side: CGFloat = 180
 
     var body: some View {
         let selected = model.selection.sorted()
         VStack(spacing: 18) {
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 260), spacing: 16)], spacing: 16) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.side, maximum: Self.side), spacing: 16)],
+                          spacing: 16) {
                     ForEach(selected, id: \.self) { index in tile(index) }
                 }
                 .padding(24)
@@ -348,28 +350,24 @@ struct SelectionGrid: View {
         let series = document.file.series[index]
         let focused = index == document.selectedSeries
         return VStack(alignment: .leading, spacing: 7) {
-            GeometryReader { proxy in
-                ObservedThumbnail(thumbnails: thumbnails, index: index, side: proxy.size.width,
-                                  settings: document.channelSettings[index])
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(focused ? Color.accentColor : Color.white.opacity(0.12),
-                                      lineWidth: focused ? 2 : 0.5))
-                    .overlay(alignment: .topLeading) {
-                        if series.depth > 1 {
-                            Text(verbatim: "Z")
-                                .font(.system(size: 10, weight: .semibold).monospaced())
-                                .padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(Color(white: 0.12).opacity(0.8), in: RoundedRectangle(cornerRadius: 4))
-                                .foregroundStyle(Color(white: 0.93))
-                                .padding(8)
-                                .help(l10n["Z-stack"])
-                        }
+            ObservedThumbnail(thumbnails: thumbnails, index: index, side: Self.side,
+                              settings: document.channelSettings[index])
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(focused ? Color.accentColor : Color.white.opacity(0.12), lineWidth: focused ? 2 : 0.5))
+                .overlay(alignment: .topLeading) {
+                    if series.depth > 1 {
+                        Text(verbatim: "Z")
+                            .font(.system(size: 10, weight: .semibold).monospaced())
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Color(white: 0.12).opacity(0.8), in: RoundedRectangle(cornerRadius: 4))
+                            .foregroundStyle(Color(white: 0.93))
+                            .padding(8)
                     }
-            }
-            .aspectRatio(1, contentMode: .fit)
+                }
             Text(series.name).font(.system(size: 12, weight: .medium)).foregroundStyle(Color(white: 0.93))
                 .lineLimit(1).truncationMode(.middle)
+                .frame(width: Self.side, alignment: .leading)
         }
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { model.setSelection([index]) }
