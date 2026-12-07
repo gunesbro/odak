@@ -13,7 +13,7 @@ public enum ConflictPolicy: String, Codable, CaseIterable, Sendable {
 /// the first free "name N.ext" (N ≥ 2) for `.addNumber`; nil for `.skip` when the file exists.
 /// Pure apart from existence checks; it neither creates nor removes files.
 public func resolveConflict(_ url: URL, policy: ConflictPolicy, fileManager: FileManager = .default) -> URL? {
-    guard fileManager.fileExists(atPath: url.path) else { return url }
+    guard entryExists(url) else { return url }
     switch policy {
     case .replace: return url
     case .skip: return nil
@@ -25,10 +25,16 @@ public func resolveConflict(_ url: URL, policy: ConflictPolicy, fileManager: Fil
         while true {
             var candidate = folder.appendingPathComponent("\(stem) \(n)")
             if !ext.isEmpty { candidate = candidate.appendingPathExtension(ext) }
-            if !fileManager.fileExists(atPath: candidate.path) { return candidate }
+            if !entryExists(candidate) { return candidate }
             n += 1
         }
     }
+}
+
+/// Whether any directory entry is at `url`, a dangling symbolic link included (`lstat`, not following links).
+func entryExists(_ url: URL) -> Bool {
+    var info = stat()
+    return lstat(url.path, &info) == 0
 }
 
 /// An export file-name template with the tokens `{series}`, `{channel}`, `{mode}` and `{date}`.

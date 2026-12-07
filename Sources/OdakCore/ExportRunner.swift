@@ -58,35 +58,58 @@ public enum ExportPlacement {
     /// `produced[i]` goes to `folder/names[i].ext`, resolved with `policy`. Replace swaps the file in with
     /// `replaceItemAt`, so the old file survives a failed replacement. Add number and Skip move with an exclusive
     /// rename (`RENAME_EXCL`), so a file that appears meanwhile (another export placing at the same time) is never
-    /// overwritten: Add number then takes the next number, Skip leaves it and drops the new one.
+    /// overwritten: Add number then takes the next number, Skip leaves it and drops the new one. On volumes without
+    /// exclusive renames, an existence check and a move stand in (a small race remains there). Any directory entry
+    /// counts as taken, a dangling symbolic link included. `onPlaced` hears of each file as it lands, so a caller
+    /// knows what was placed even when a later file fails or the task is cancelled.
     public static func place(_ produced: [URL], names: [String], fileExtension ext: String, in folder: URL,
-                             policy: ConflictPolicy, fileManager: FileManager = .default) throws -> ExportOutcome {
+                             policy: ConflictPolicy, fileManager: FileManager = .default,
+                             onPlaced: ((URL) -> Void)? = nil,
+                             rename: (String, String) -> Int32 = ExportPlacement.exclusiveRename) throws -> ExportOutcome {
         var outcome = ExportOutcome(written: [], skipped: 0)
         for (source, name) in zip(produced, names) {
-            try Task.checkCancellation()
             let wanted = folder.appendingPathComponent(name).appendingPathExtension(ext)
+            var placed: URL?
+            var attempts = 0
             while true {
+                try Task.checkCancellation()
+                attempts += 1
+                guard attempts <= 10_000 else { throw CocoaError(.fileWriteFileExists) }
                 guard let target = resolveConflict(wanted, policy: policy, fileManager: fileManager) else {
                     outcome.skipped += 1
                     try? fileManager.removeItem(at: source)
                     break
                 }
-                if policy == .replace, fileManager.fileExists(atPath: target.path) {
-                    outcome.written.append(try fileManager.replaceItemAt(target, withItemAt: source) ?? target)
+                if policy == .replace, entryExists(target) {
+                    placed = try fileManager.replaceItemAt(target, withItemAt: source) ?? target
                     break
                 }
-                if renamex_np(source.path, target.path, UInt32(RENAME_EXCL)) == 0 {
-                    outcome.written.append(target)
+                let code = rename(source.path, target.path)
+                if code == 0 {
+                    placed = target
                     break
                 }
-                let code = errno
-                guard code == EEXIST else {
-                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
+                if code == ENOTSUP || code == ENOSYS || code == EINVAL {
+                    // No exclusive rename on this volume: check, then move.
+                    if entryExists(target) { continue }
+                    try fileManager.moveItem(at: source, to: target)
+                    placed = target
+                    break
                 }
                 // Taken since it was resolved: resolve again (the next number, Skip, or Replace swapping it).
+                guard code == EEXIST else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(code)) }
+            }
+            if let placed {
+                outcome.written.append(placed)
+                onPlaced?(placed)
             }
         }
         return outcome
+    }
+
+    /// `renamex_np(RENAME_EXCL)`: 0, or the `errno` of the failure.
+    public static func exclusiveRename(_ from: String, _ to: String) -> Int32 {
+        renamex_np(from, to, UInt32(RENAME_EXCL)) == 0 ? 0 : errno
     }
 
     /// True when every target exists (Skip then has nothing to do).
@@ -172,6 +195,8 @@ public struct ExportPlan: Sendable {
     /// Create `folder` when it is missing (only the fallback default folder); any other missing folder fails
     /// with `ExportRunError.folderMissing`.
     public var createFolderIfMissing: Bool
+    /// Hears of each file as it is placed (batch export keeps a series' files when a later one fails).
+    var onPlaced: (@Sendable (URL) -> Void)?
     /// The default folder, resolved with the destination for the recents rule ("the default folder takes no
     /// recent slot").
     public var defaultFolder: URL
@@ -230,6 +255,7 @@ public enum ExportRunner {
         let ext = plan.fileExtension
         let policy = plan.policy
         let createIfMissing = plan.createFolderIfMissing
+        let onPlaced = plan.onPlaced
         // Checks and staging off the main actor (a network volume can stall). A missing folder is not
         // re-created: the destination was moved or deleted. Staging sits next to the targets (same volume,
         // so placing is a rename and a half-written file never carries a real name).
@@ -260,7 +286,8 @@ public enum ExportRunner {
         let base = staging.appendingPathComponent("export").appendingPathExtension(ext)
         let produced = try await produce(base)
         let outcome = try await detached {
-            try ExportPlacement.place(produced, names: names, fileExtension: ext, in: folder, policy: policy)
+            try ExportPlacement.place(produced, names: names, fileExtension: ext, in: folder, policy: policy,
+                                      onPlaced: onPlaced)
         }
         return ExportRunResult(outcome: outcome, paths: preflight.paths)
     }

@@ -488,6 +488,7 @@ public actor BatchExportJob {
             }.value
         }
         if let index { items[index].partialFiles = [] }
+        let placed = PlacedFiles()
         for view in views {
             if let itemHook { await itemHook(item) }
             // Cancellation stops between planes; a plane being written is abandoned with its staging folder.
@@ -497,9 +498,18 @@ public actor BatchExportJob {
             let snapshot = ExportSnapshot(request: request)
             let names = reserve(ExportPlacement.names(for: snapshot, template: template, separate: separate,
                                                       date: date, fileExtension: fileExtension), in: folder)
-            let plan = ExportPlan(folder: folder, names: names, fileExtension: fileExtension, policy: conflict,
+            var plan = ExportPlan(folder: folder, names: names, fileExtension: fileExtension, policy: conflict,
                                   options: options, createFolderIfMissing: false, defaultFolder: folder)
-            let run = try await ExportRunner.run(service: renderService, snapshot: snapshot, plan: plan)
+            plan.onPlaced = { placed.add($0) }
+            let run: ExportRunResult
+            do {
+                run = try await ExportRunner.run(service: renderService, snapshot: snapshot, plan: plan)
+            } catch {
+                // Keep what landed before the stop (separate channels: the channel files already placed).
+                if let index { items[index].partialFiles = result.written + placed.urls }
+                throw error
+            }
+            placed.reset()
             result.written += run.outcome.written
             result.skipped += run.outcome.skipped
             if let index { items[index].partialFiles = result.written }
@@ -565,5 +575,26 @@ public actor BatchExportJob {
             files[item.file] = nil
             sidecars[item.file] = nil
         }
+    }
+}
+
+/// Files placed by the export running now (filled from the placement's thread).
+final class PlacedFiles: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [URL] = []
+
+    var urls: [URL] {
+        lock.lock(); defer { lock.unlock() }
+        return list
+    }
+
+    func add(_ url: URL) {
+        lock.lock(); defer { lock.unlock() }
+        list.append(url)
+    }
+
+    func reset() {
+        lock.lock(); defer { lock.unlock() }
+        list.removeAll()
     }
 }

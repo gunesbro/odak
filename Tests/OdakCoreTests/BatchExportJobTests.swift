@@ -370,6 +370,72 @@ final class BatchExportJobTests: XCTestCase {
         XCTAssertEqual(one.written.map(\.lastPathComponent), ["y.jpg"])
     }
 
+    // MARK: - Placement edge cases (fix round 2)
+
+    private func staged(_ i: Int) throws -> URL {
+        let url = out.appendingPathComponent(".staged-\(i)-\(UUID().uuidString).jpg")
+        try Data("copy \(i)".utf8).write(to: url)
+        return url
+    }
+
+    func testCancelBetweenChannelFilesReportsThePlacedOnes() async throws {
+        let sources = try (1...3).map(staged)
+        let folder = out!
+        let collected = PlacedFiles()
+        let task = Task {
+            try ExportPlacement.place(sources, names: ["a_Ch1", "a_Ch2", "a_Ch3"], fileExtension: "jpg", in: folder,
+                                      policy: .addNumber, onPlaced: { collected.add($0) },
+                                      rename: { from, to in
+                                          let code = ExportPlacement.exclusiveRename(from, to)
+                                          withUnsafeCurrentTask { $0?.cancel() }   // cancel after the first file
+                                          return code
+                                      })
+        }
+        let result = await task.result
+        guard case .failure(let error) = result, error is CancellationError else {
+            return XCTFail("expected a cancellation, got \(result)")
+        }
+        XCTAssertEqual(collected.urls.map(\.lastPathComponent), ["a_Ch1.jpg"], "the placed channel file is reported")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("a_Ch1.jpg").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("a_Ch2.jpg").path))
+    }
+
+    func testPlacementFallsBackWithoutExclusiveRename() throws {
+        let folder = out!
+        try Data("original".utf8).write(to: folder.appendingPathComponent("x.jpg"))
+        for policy in [ConflictPolicy.addNumber, .skip] {
+            let outcome = try ExportPlacement.place([try staged(1)], names: ["x"], fileExtension: "jpg", in: folder,
+                                                    policy: policy, rename: { _, _ in ENOTSUP })
+            if policy == .addNumber {
+                XCTAssertEqual(outcome.written.map(\.lastPathComponent), ["x 2.jpg"])
+            } else {
+                XCTAssertEqual(outcome.skipped, 1)
+            }
+        }
+        let fresh = try ExportPlacement.place([try staged(2)], names: ["y"], fileExtension: "jpg", in: folder,
+                                              policy: .addNumber, rename: { _, _ in ENOSYS })
+        XCTAssertEqual(fresh.written.map(\.lastPathComponent), ["y.jpg"])
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent("x.jpg")), Data("original".utf8))
+        // Other errors are reported, not retried.
+        XCTAssertThrowsError(try ExportPlacement.place([try staged(3)], names: ["z"], fileExtension: "jpg",
+                                                       in: folder, policy: .addNumber, rename: { _, _ in EACCES }))
+    }
+
+    func testDanglingSymlinkAtTheTargetCountsAsTaken() throws {
+        let folder = out!
+        let link = folder.appendingPathComponent("d.jpg")
+        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "/nonexistent/odak-target")
+        XCTAssertEqual(resolveConflict(link, policy: .addNumber)?.lastPathComponent, "d 2.jpg")
+        XCTAssertNil(resolveConflict(link, policy: .skip))
+        let added = try ExportPlacement.place([try staged(1)], names: ["d"], fileExtension: "jpg", in: folder,
+                                              policy: .addNumber)
+        XCTAssertEqual(added.written.map(\.lastPathComponent), ["d 2.jpg"])
+        let skipped = try ExportPlacement.place([try staged(2)], names: ["d"], fileExtension: "jpg", in: folder,
+                                                policy: .skip)
+        XCTAssertEqual(skipped.skipped, 1)
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: link.path), "/nonexistent/odak-target")
+    }
+
     // MARK: - Atomic single export
 
     func testFailedOrCancelledExportLeavesNoFileUnderItsFinalName() async throws {
