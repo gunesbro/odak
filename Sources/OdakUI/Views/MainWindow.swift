@@ -151,9 +151,9 @@ public struct MainWindow: View {
 
     // MARK: Toolbar
 
-    /// Toolbar insets and item spacing the measurements below do not see (both ends, between the items), with
-    /// room to spare: a toolbar item wider than the space moves to the overflow menu.
-    static let toolbarChrome: CGFloat = 110
+    /// Toolbar insets and item spacing the measurements below do not see (both ends, between the items). The
+    /// title may shrink to its minimum width, so the toolbar can fit the item instead of moving it to overflow.
+    static let toolbarChrome: CGFloat = 40
     /// The traffic lights and the sidebar button, in the detail's toolbar when the sidebar is hidden (or there is
     /// no sidebar: the empty state).
     static let windowControlsWidth: CGFloat = 124

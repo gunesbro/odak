@@ -434,6 +434,10 @@ final class ReadmeSnapshotTests: XCTestCase {
             // No `.inspector` column: the inspector sits inside the detail column, under the one toolbar.
             let canvas = try XCTUnwrap(Self.find(CanvasNSView.self, in: window.contentView))
             XCTAssertLessThanOrEqual(canvas.convert(canvas.bounds, to: nil).maxX, Self.windowSize.width - 280)
+            for item in window.toolbar?.items ?? [] {
+                let frame = item.view.map { $0.convert($0.bounds, to: nil) } ?? .zero
+                print("README: toolbar item \(item.itemIdentifier.rawValue) at \(frame.integral)")
+            }
             let full = try captureWithCanvas(window, model: sample.model)
             let toolbarHeight = window.frame.height - window.contentLayoutRect.height
             XCTAssertGreaterThan(toolbarHeight, 30)
