@@ -171,6 +171,36 @@ public struct ExportPreferences: Codable, Equatable, Sendable {
     }
 }
 
+/// The batch sheet's choices besides the destination: the export choices plus how Z-stacks are exported and which
+/// display settings are used. The last used are stored (⌘E in multi-select repeats them).
+public struct BatchPreferences: Codable, Equatable, Sendable {
+    public var preferences: ExportPreferences
+    public var zMode: BatchZMode = .maxProjection
+    /// Apply the focused series' settings to all (else each series' own).
+    public var applyCurrent = false
+    public var destination: ExportDestination = .defaultFolder
+
+    public init(preferences: ExportPreferences = ExportPreferences(), zMode: BatchZMode = .maxProjection,
+                applyCurrent: Bool = false, destination: ExportDestination = .defaultFolder) {
+        self.preferences = preferences
+        self.zMode = zMode
+        self.applyCurrent = applyCurrent
+        self.destination = destination
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case preferences, zMode, applyCurrent, destination
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        preferences = (try? c.decode(ExportPreferences.self, forKey: .preferences)) ?? ExportPreferences()
+        if let v = try? c.decode(BatchZMode.self, forKey: .zMode) { zMode = v }
+        if let v = try? c.decode(Bool.self, forKey: .applyCurrent) { applyCurrent = v }
+        if let v = try? c.decode(ExportDestination.self, forKey: .destination) { destination = v }
+    }
+}
+
 /// A quick preset in the inspector's Export tab (InspectorExport board): the export defaults with the preset's
 /// own choices on top; exports at once to the Destination shown under the presets.
 public enum ExportPreset: String, CaseIterable, Sendable {
@@ -223,6 +253,7 @@ public struct ExportSettingsStore: @unchecked Sendable {
     public static let defaultFolderKey = "export.defaultFolder"
     public static let lastDestinationKey = "export.lastDestination"
     public static let recentFoldersKey = "export.recentFolders"
+    public static let lastBatchKey = "export.lastBatch"
     /// 9b keys, migrated once by `migrateLegacyKeys()` and then removed.
     public static let legacyPreferencesKey = "export.preferences"
     public static let legacyDestinationKey = "export.destination"
@@ -258,6 +289,14 @@ public struct ExportSettingsStore: @unchecked Sendable {
 
     public func saveLastUsed(_ preferences: ExportPreferences) {
         encode(preferences, Self.lastUsedKey)
+    }
+
+    /// The last batch export's choices (`export.lastBatch`), or nil before the first one.
+    public var lastBatch: BatchPreferences? {
+        get { decode(Self.lastBatchKey) }
+        nonmutating set {
+            if let newValue { encode(newValue, Self.lastBatchKey) } else { defaults.removeObject(forKey: Self.lastBatchKey) }
+        }
     }
 
     // MARK: Folders

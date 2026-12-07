@@ -10,6 +10,8 @@ public enum CommandID {
     public static let export = "file.export"
     public static let exportMaxProjection = "file.exportMaxProjection"
     public static let exportAgain = "file.exportAgain"
+    public static let batchExport = "file.batchExport"
+    public static let showExportProgress = "file.showExportProgress"
     public static let showInFinder = "file.showInFinder"
     public static let commandPalette = "view.commandPalette"
     public static let previousSlice = "view.previousSlice"
@@ -130,10 +132,21 @@ public enum AppCommands {
                shortcut: .command("o"), isAvailable: { _ in true }) { _ in
                 OpenCoordinator.shared.showOpenPanel()
             },
+            // In multi-select this is "Export N Series…" (owner decision 4): the batch sheet.
             ui(CommandID.export, "Export…", "Export the current view: format, channels, scale bar",
-               keywords: ["save", "jpeg", "png", "tiff", "kaydet"], shortcut: .command("e", [.shift]),
-               isAvailable: singleSeries) { target in
-                target.window?.showExportSheet = true
+               keywords: ["save", "jpeg", "png", "tiff", "kaydet"], shortcut: .command("e", [.shift])) { target in
+                target.window?.startExport()
+            },
+            ui(CommandID.batchExport, "Batch Export…",
+               "Export several series, or series of other .lif files, in the background",
+               keywords: ["batch", "series", "several", "folder", "toplu"]) { target in
+                target.window?.batchSheetZMode = nil
+                target.window?.showBatchExportSheet = true
+            },
+            ui(CommandID.showExportProgress, "Show Export Progress", "The running or last batch export",
+               keywords: ["batch", "progress", "job", "ilerleme"], shortcut: .command("e", [.option]),
+               isAvailable: { ($0 as? UICommandTarget)?.window?.jobs.current != nil }) { target in
+                target.window?.showExportProgress = true
             },
             ui(CommandID.exportMaxProjection, "Export Max Projection…",
                "Switch to the max projection and open the export sheet", keywords: ["save", "projection"],
@@ -146,7 +159,7 @@ public enum AppCommands {
                 window.showExportSheet = true
             },
             ui(CommandID.exportAgain, "Export Again", "Repeat the last export on the current view",
-               keywords: ["save", "repeat"], shortcut: .command("e"), isAvailable: singleSeries) { target in
+               keywords: ["save", "repeat"], shortcut: .command("e")) { target in
                 target.window?.exportAgain(l10n: target.l10n)
             },
             ui(CommandID.showInFinder, "Show .lif in Finder", "Reveal the open file in the Finder",

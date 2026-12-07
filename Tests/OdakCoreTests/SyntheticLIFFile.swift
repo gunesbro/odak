@@ -18,6 +18,9 @@ enum SyntheticLIFFile {
         var zLength = 1.0e-5
         /// When true the series' memory block is left out, so LIFKit marks it unreadable.
         var missingBlock = false
+        /// When true only half of the series' memory block is written (its XML size stays), so LIFKit marks it
+        /// truncated.
+        var truncatedBlock = false
     }
 
     /// Sample value at (c, z, x, y), masked to the series' bit depth.
@@ -63,7 +66,7 @@ enum SyntheticLIFFile {
                     }
                 }
             }
-            blocks.append((memory, block))
+            blocks.append((memory, s.truncatedBlock ? block.prefix(size / 2) : block))
         }
         let xml = "<LMSDataContainerHeader><Element Name=\"file\"><Children>\(elements)</Children></Element></LMSDataContainerHeader>"
         try container(xml: xml, blocks: blocks).write(to: url)

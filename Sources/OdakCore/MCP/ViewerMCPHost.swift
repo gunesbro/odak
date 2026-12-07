@@ -429,20 +429,10 @@ public final class ViewerMCPHost: LIFMCPHost {
         let id = try args.document()
         let rawPath = try args.requiredString("path")
         let formatName = try args.string("format") ?? "jpeg"
-        let format = try args.choice("format", ["jpeg": ExportFormat.jpeg, "png": .png, "tiff": .tiff8,
-                                                "tiff_raw": .tiffRaw]) ?? .jpeg
-        let quality = try args.int("quality", in: 1...100) ?? 90
-        let scaleBar = try args.bool("scale_bar") ?? true
-        let separate = try args.choice("channels", ["composite": false, "separate": true]) ?? false
-        let tint = try args.bool("tint_separate") ?? false
-        let scale = try args.int("scale", in: 1...2) ?? 1
-        let embed = try args.bool("embed_metadata") ?? true
-        let policy = try args.choice("if_exists", ["add_number": ConflictPolicy.addNumber, "replace": .replace,
-                                                   "skip": .skip]) ?? .addNumber
+        let (options, policy) = try Self.exportOptions(args)
+        let format = options.format
+        let separate = options.channels == .separate
         let raw = format == .tiffRaw
-        let options = ExportOptions(format: format, jpegQuality: Double(quality) / 100, scaleBar: !raw && scaleBar,
-                                    scale: raw ? 1 : scale, channels: separate ? .separate : .composite,
-                                    tintSeparateChannels: tint, embedMetadata: embed)
 
         // Where the files go (file system checks here, off the main actor).
         let target = try Self.exportTarget(rawPath, format: format, formatName: formatName)
@@ -507,6 +497,26 @@ public final class ViewerMCPHost: LIFMCPHost {
             "skipped": .int(result.outcome.skipped),
         ]
         return ToolResult(content: [.text(summary), .text(Self.text(json))])
+    }
+
+    /// The export options shared by `export_image` and `export_batch` (format, quality, scale bar, channels,
+    /// tint, scale, metadata) and the `if_exists` policy.
+    static func exportOptions(_ args: ToolArguments) throws -> (ExportOptions, ConflictPolicy) {
+        let format = try args.choice("format", ["jpeg": ExportFormat.jpeg, "png": .png, "tiff": .tiff8,
+                                                "tiff_raw": .tiffRaw]) ?? .jpeg
+        let quality = try args.int("quality", in: 1...100) ?? 90
+        let scaleBar = try args.bool("scale_bar") ?? true
+        let separate = try args.choice("channels", ["composite": false, "separate": true]) ?? false
+        let tint = try args.bool("tint_separate") ?? false
+        let scale = try args.int("scale", in: 1...2) ?? 1
+        let embed = try args.bool("embed_metadata") ?? true
+        let policy = try args.choice("if_exists", ["add_number": ConflictPolicy.addNumber, "replace": .replace,
+                                                   "skip": .skip]) ?? .addNumber
+        let raw = format == .tiffRaw
+        let options = ExportOptions(format: format, jpegQuality: Double(quality) / 100, scaleBar: !raw && scaleBar,
+                                    scale: raw ? 1 : scale, channels: separate ? .separate : .composite,
+                                    tintSeparateChannels: tint, embedMetadata: embed)
+        return (options, policy)
     }
 
     func getMetadata(_ args: ToolArguments) async throws -> ToolResult {

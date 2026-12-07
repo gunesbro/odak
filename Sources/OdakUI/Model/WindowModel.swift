@@ -37,6 +37,12 @@ public final class WindowModel: ObservableObject {
     @Published public var showInspector = false
     @Published public var inspectorTab: InspectorTab = .channels
     @Published public var showExportSheet = false
+    /// The batch export sheet (several series, other .lif files).
+    @Published public var showBatchExportSheet = false
+    /// The batch progress popover under the toolbar's progress control.
+    @Published public var showExportProgress = false
+    /// The Z-stack choice the batch sheet opens with ("Export Max Projections…"); nil: the last one used.
+    var batchSheetZMode: BatchZMode?
     /// The ⌘K command palette sheet.
     @Published public var showCommandPalette = false
     /// The command the palette chose, run once its sheet has closed (so a command that opens a sheet or a
@@ -335,8 +341,83 @@ public final class WindowModel: ObservableObject {
         return true
     }
 
-    /// File ▸ Export Again (⌘E): the last export's choices, applied to the current view.
+    /// File ▸ Export… (⇧⌘E) and the toolbar's Export button: the export sheet for one series, the batch sheet
+    /// for several (owner decision 4).
+    public func startExport() {
+        guard document != nil else { return }
+        if isMultiSelect {
+            batchSheetZMode = nil
+            showBatchExportSheet = true
+        } else {
+            showExportSheet = true
+        }
+    }
+
+    /// The batch sheet for the selection with max projections ("Export Max Projections…" on several rows).
+    public func exportMaxProjections() {
+        batchSheetZMode = .maxProjection
+        showBatchExportSheet = true
+    }
+
+    /// The jobs of this app session (the toolbar's progress control shows the newest).
+    public var jobs: BatchJobCenter { viewer.jobs }
+
+    /// Starts `spec` as a background job: checks the destination (creating the fallback default folder), records
+    /// the choices as the last batch and the folder among the recents, and opens the progress popover. Returns why
+    /// it could not start, or nil.
+    @discardableResult
+    public func startBatch(_ spec: BatchJobSpec, batch: BatchPreferences) async -> UserFacingError? {
+        let store = exporter.store
+        var paths: ResolvedFolders?
+        if case .folder(let folder) = spec.destination {
+            let defaultFolder = store.defaultFolder
+            let create = store.defaultFolderIsFallback
+                && FolderPath.normalize(folder.path) == FolderPath.normalize(defaultFolder.path)
+            let checked = await Task.detached(priority: .userInitiated) { () -> ResolvedFolders? in
+                let fm = FileManager.default
+                if create, !fm.fileExists(atPath: folder.path) {
+                    try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                }
+                var isDirectory: ObjCBool = false
+                guard fm.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+                    return nil
+                }
+                return ResolvedFolders(folder: FolderPath.resolved(folder.path),
+                                       defaultFolder: FolderPath.resolved(defaultFolder.path))
+            }.value
+            guard let checked else { return .cannotWriteFolder }
+            paths = checked
+        }
+        store.lastBatch = batch
+        if let paths, case .folder = batch.destination {
+            store.lastDestination = store.noteExportFolder(paths) ? .folder(paths.folder) : .defaultFolder
+        } else {
+            store.lastDestination = batch.destination
+        }
+        viewer.startBatch(spec)
+        showExportProgress = true
+        return nil
+    }
+
+    /// File ▸ Export Again (⌘E): the last export's choices, applied to the current view; in multi-select the last
+    /// batch's choices, applied to the selected series.
     public func exportAgain(l10n: L10n) {
+        if isMultiSelect, let doc = document {
+            guard let last = exporter.store.lastBatch else {
+                startExport()
+                return
+            }
+            let model = BatchExportModel(document: doc, selection: selection, store: exporter.store, batch: last)
+            guard model.canStart else {
+                startExport()
+                return
+            }
+            let spec = model.spec(sessionSettings: viewer.sessionSettings())
+            Task {
+                if let failure = await startBatch(spec, batch: last) { toasts.show(failure.message(l10n)) }
+            }
+            return
+        }
         guard let doc = document, let preferences = exporter.store.lastPreferences else {
             showExportSheet = true
             return

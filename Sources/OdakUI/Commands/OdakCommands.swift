@@ -47,8 +47,16 @@ public struct OdakCommands: Commands {
             RecentFilesMenu(l10n: l10n, recents: RecentFiles.shared)
         }
         CommandGroup(replacing: .importExport) {
-            // Multi-select (batch) export is Task 17: these act on the shown series only.
+            // In multi-select Export… is "Export N Series…" (the batch sheet) and ⌘E repeats the last batch.
             ExportMenuItems(l10n: l10n, window: window)
+            if let window {
+                BatchMenuItems(l10n: l10n, window: window, center: window.jobs)
+            } else {
+                Button(AppCommands.title(CommandID.batchExport, l10n)) {}.disabled(true)
+                Button(AppCommands.title(CommandID.showExportProgress, l10n)) {}
+                    .keyboardShortcut(AppCommands.shortcut(CommandID.showExportProgress))
+                    .disabled(true)
+            }
             Divider()
             Button(AppCommands.title(CommandID.showInFinder, l10n)) {
                 if let url = window?.document?.file.url { NSWorkspace.shared.activateFileViewerSelecting([url]) }
@@ -85,21 +93,41 @@ struct ExportMenuItems: View {
     let window: WindowModel?
 
     var body: some View {
-        let canExport = window?.document != nil && !(window?.isMultiSelect ?? true)
-        Button(AppCommands.title(CommandID.export, l10n)) { window?.showExportSheet = true }
+        let hasDocument = window?.document != nil
+        let multi = window?.isMultiSelect ?? false
+        Button(multi ? l10n.format("Export %lld Series…", window?.selection.count ?? 0)
+                     : AppCommands.title(CommandID.export, l10n)) { window?.startExport() }
             .keyboardShortcut(AppCommands.shortcut(CommandID.export))
-            .disabled(!canExport)
+            .disabled(!hasDocument)
         Button(AppCommands.title(CommandID.exportMaxProjection, l10n)) {
             guard let window, let doc = window.document else { return }
             doc.setProjection(.max)
             window.showExportSheet = true
         }
         .keyboardShortcut(AppCommands.shortcut(CommandID.exportMaxProjection))
-        .disabled(!canExport || (window?.document?.seriesInfo.depth ?? 1) <= 1)
+        .disabled(!hasDocument || multi || (window?.document?.seriesInfo.depth ?? 1) <= 1)
         // Before the first export there is nothing to repeat: ⌘E then opens the sheet.
         Button(AppCommands.title(CommandID.exportAgain, l10n)) { window?.exportAgain(l10n: l10n) }
             .keyboardShortcut(AppCommands.shortcut(CommandID.exportAgain))
-            .disabled(!canExport)
+            .disabled(!hasDocument)
+    }
+}
+
+/// File ▸ Batch Export… and Show Export Progress (⌥⌘E, enabled while a batch of this session is shown).
+struct BatchMenuItems: View {
+    let l10n: L10n
+    @ObservedObject var window: WindowModel
+    @ObservedObject var center: BatchJobCenter
+
+    var body: some View {
+        Button(AppCommands.title(CommandID.batchExport, l10n)) {
+            window.batchSheetZMode = nil
+            window.showBatchExportSheet = true
+        }
+        .disabled(window.document == nil)
+        Button(AppCommands.title(CommandID.showExportProgress, l10n)) { window.showExportProgress = true }
+            .keyboardShortcut(AppCommands.shortcut(CommandID.showExportProgress))
+            .disabled(center.current == nil)
     }
 }
 
@@ -131,7 +159,7 @@ struct ViewMenuItems: View {
         // ⌘K: the palette (not while another sheet is up).
         Button(AppCommands.title(CommandID.commandPalette, l10n)) { window?.showCommandPalette = true }
             .keyboardShortcut(AppCommands.shortcut(CommandID.commandPalette))
-            .disabled(window == nil || (window?.showExportSheet ?? false))
+            .disabled(window == nil || (window?.showExportSheet ?? false) || (window?.showBatchExportSheet ?? false))
         Divider()
         if let window, let document = window.document {
             DocumentViewItems(l10n: l10n, window: window, document: document, canvasHasFocus: canvasHasFocus)

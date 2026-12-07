@@ -104,5 +104,5 @@ extension ViewerMCPHost {
                 isAvailable: { $0?.commandDocument?.canRedo ?? false }) { host, args in
             try await host.redo(args)
         },
-    ]
+    ] + batchCommands
 }

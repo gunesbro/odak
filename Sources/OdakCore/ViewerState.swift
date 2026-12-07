@@ -546,8 +546,14 @@ public final class OpenDocument: ObservableObject, Identifiable {
 
     /// Exports `snapshot` (see `export(to:options:)`).
     public func export(_ snapshot: ExportSnapshot, to url: URL, options: ExportOptions) async throws -> [URL] {
-        let request = snapshot.request
-        let hook = exportWriteHook
+        try await Self.export(snapshot.request, service: renderService, to: url, options: options,
+                              hook: exportWriteHook)
+    }
+
+    /// The export path without a document (batch export): GPU compositing in `service`, writing detached.
+    nonisolated static func export(_ request: RenderRequest, service renderService: RenderService, to url: URL,
+                                   options: ExportOptions,
+                                   hook: (@Sendable () async -> Void)? = nil) async throws -> [URL] {
         if options.format == .tiffRaw {
             return try await Self.detached {
                 await hook?()
@@ -562,7 +568,7 @@ public final class OpenDocument: ObservableObject, Identifiable {
     }
 
     /// Runs `body` in a detached task, forwarding cancellation of the calling task to it.
-    private static func detached<T: Sendable>(_ body: @escaping @Sendable () async throws -> T) async throws -> T {
+    nonisolated private static func detached<T: Sendable>(_ body: @escaping @Sendable () async throws -> T) async throws -> T {
         let task = Task.detached(priority: .userInitiated, operation: body)
         return try await withTaskCancellationHandler {
             try await task.value
@@ -666,6 +672,8 @@ public final class ViewerState: ObservableObject {
     @Published public var frontmost: DocumentID?
 
     public let renderService: RenderService
+    /// Batch exports started from any window or by agents (the toolbar's progress control and MCP `get_job`).
+    public let jobs: BatchJobCenter
     private var nextID = 1
     private var closeHandlers: [@MainActor (OpenDocument) -> Void] = []
 
@@ -682,6 +690,7 @@ public final class ViewerState: ObservableObject {
     public init(renderService: RenderService = RenderService(), autoContrastOnOpen: Bool = false) {
         self.renderService = renderService
         self.autoContrastOnOpen = autoContrastOnOpen
+        self.jobs = BatchJobCenter()
     }
 
     /// Calls `handler` whenever a document is closed (after it left `documents`).

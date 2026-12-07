@@ -69,6 +69,10 @@ public final class CommandPaletteModel: ObservableObject {
             titles[command.id] = AppCommands.title(command, l10n)
             summaries[command.id] = AppCommands.summary(command, l10n)
         }
+        // Several series selected: Export… is "Export N Series…" (owner decision 4).
+        if window.isMultiSelect, titles[CommandID.export] != nil {
+            titles[CommandID.export] = l10n.format("Export %lld Series…", window.selection.count)
+        }
         // The document's series and the recent files, as commands of this palette only.
         if let doc = window.document, !window.isMultiSelect {
             for (i, series) in doc.file.series.enumerated()

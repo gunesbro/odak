@@ -195,6 +195,25 @@ public struct ExportRunResult: Sendable, Equatable {
 public enum ExportRunner {
     public static func run(_ document: OpenDocument, snapshot: ExportSnapshot,
                            plan: ExportPlan) async throws -> ExportRunResult {
+        let options = plan.options
+        return try await run(plan: plan) { base in try await document.export(snapshot, to: base, options: options) }
+    }
+
+    /// The same export without a document (batch export): `snapshot` is rendered in `service`, the shared
+    /// render actor.
+    static func run(service: RenderService, snapshot: ExportSnapshot, plan: ExportPlan) async throws -> ExportRunResult {
+        let options = plan.options
+        let request = snapshot.request
+        return try await run(plan: plan) { base in
+            try await OpenDocument.export(request, service: service, to: base, options: options)
+        }
+    }
+
+    /// Pre-flight, staging, `produce` (writes the files for a base URL inside the staging folder and returns
+    /// them), placement. The staging folder is removed afterwards whatever happens (success, failure or
+    /// cancellation), so a half-written file never appears under a final name.
+    static func run(plan: ExportPlan,
+                    produce: @Sendable (URL) async throws -> [URL]) async throws -> ExportRunResult {
         let folder = plan.folder
         let defaultFolder = plan.defaultFolder
         let names = plan.names
@@ -229,7 +248,7 @@ public enum ExportRunner {
         }
         defer { Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: staging) } }
         let base = staging.appendingPathComponent("export").appendingPathExtension(ext)
-        let produced = try await document.export(snapshot, to: base, options: plan.options)
+        let produced = try await produce(base)
         let outcome = try await detached {
             try ExportPlacement.place(produced, names: names, fileExtension: ext, in: folder, policy: policy)
         }

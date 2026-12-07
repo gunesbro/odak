@@ -298,6 +298,22 @@ public actor RenderService {
         projectionFiles[url] = nil
     }
 
+    /// Drops the cached plane textures and projections of one series of `file` (a batch export calls this after
+    /// each series of a file no window shows, so a batch never fills the caches with planes nobody looks at).
+    func release(_ ref: SendableLIFFile, series: Int) {
+        let url = ref.file.url
+        planeTextures.removeAll { $0.fileURL == url && $0.series == series }
+        projections?.invalidate(file: ref.file, series: series)
+        if var costs = projectionCosts[url] {
+            for key in costs.keys where key.series == series { costs[key] = nil }
+            projectionCosts[url] = costs
+        }
+        if projectionCosts[url]?.isEmpty ?? false {
+            projectionCosts[url] = nil
+            projectionFiles[url] = nil
+        }
+    }
+
     // MARK: - Rendering
 
     /// Composites the visible channels of the request (all planes of a max projection, or one Z plane).

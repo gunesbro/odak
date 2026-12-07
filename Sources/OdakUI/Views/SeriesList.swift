@@ -114,18 +114,24 @@ public struct SeriesList: View {
                 Button(l10n["Open"]) { model.setSelection([only]) }
             }
             Button(sorted.count > 1 ? l10n.format("Export %lld Series…", sorted.count) : l10n["Export…"]) {
-                guard sorted.count == 1, let only = sorted.first else { return }
-                model.setSelection([only])
-                model.showExportSheet = true
+                model.setSelection(items)
+                model.startExport()
             }
-            .disabled(sorted.count > 1)   // batch export: Task 17
-            Button(l10n["Export Max Projection…"]) {
-                guard sorted.count == 1, let only = sorted.first else { return }
-                model.setSelection([only])
-                model.setProjection(.max)
-                model.showExportSheet = true
+            if sorted.count > 1 {
+                Button(l10n["Export Max Projections…"]) {
+                    model.setSelection(items)
+                    model.exportMaxProjections()
+                }
+                .disabled(!sorted.contains { file.series[$0].depth > 1 })
+            } else {
+                Button(l10n["Export Max Projection…"]) {
+                    guard let only = sorted.first else { return }
+                    model.setSelection([only])
+                    model.setProjection(.max)
+                    model.showExportSheet = true
+                }
+                .disabled(sorted.first.map { file.series[$0].depth <= 1 } ?? true)
             }
-            .disabled(sorted.count > 1 || sorted.first.map { file.series[$0].depth <= 1 } ?? true)
             Divider()
             Button(sorted.count > 1 ? l10n["Copy Names"] : l10n["Copy Name"]) {
                 let names = sorted.map { file.series[$0].name }.joined(separator: "\n")

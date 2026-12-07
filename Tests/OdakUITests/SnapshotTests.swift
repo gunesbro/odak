@@ -1,6 +1,7 @@
 import XCTest
 import SwiftUI
 import AppKit
+import Metal
 import LIFKit
 import LIFRender
 import OdakCore
@@ -417,6 +418,43 @@ extension SnapshotTests {
                 .overlay(alignment: .topLeading) {
                     CanvasStatusChips(document: doc, clipping: model.clipping) {}.padding(12)
                 }
+        }
+        closeModel(model)
+    }
+}
+
+extension SnapshotTests {
+    // MARK: Task 17: batch export (BatchSelect, BatchExport, BatchDone boards)
+
+    @MainActor
+    func testBatchExport() throws {
+        let model = try openModel()
+        let doc = try XCTUnwrap(model.document)
+        model.setSelection([0, 1, 2, 5])
+        let thumbnails = try XCTUnwrap(model.thumbnails)
+        try snapshot("batch-select-grid", size: CGSize(width: 900, height: 560), settle: 1.0) {
+            SelectionGrid(model: model, document: doc, thumbnails: thumbnails)
+        }
+        try snapshot("batch-export-sheet", size: CGSize(width: 820, height: 760), settle: 0.8) {
+            BatchExportSheet(window: model, document: doc)
+        }
+
+        guard MTLCreateSystemDefaultDevice() != nil else { return closeModel(model) }
+        let out = dir.appendingPathComponent("Figures — LC3 paper", isDirectory: true)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let items = [0, 1, 6, 2].map { BatchItem(file: doc.file.url, series: $0) }
+        let record = model.viewer.startBatch(BatchJobSpec(items: items, options: ExportOptions(),
+                                                          settingsSource: .perSeries, destination: .folder(out),
+                                                          template: NamingTemplate(), conflict: .addNumber,
+                                                          zMode: .maxProjection))
+        let done = expectation(description: "batch")
+        Task { @MainActor in
+            await record.waitUntilFinished()
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 30)
+        try snapshot("batch-done", size: CGSize(width: 380, height: 360)) {
+            BatchProgressView(record: record, viewer: model.viewer) {}
         }
         closeModel(model)
     }

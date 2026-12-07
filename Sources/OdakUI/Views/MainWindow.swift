@@ -53,6 +53,14 @@ public struct MainWindow: View {
                     ExportSheet(model: model, document: doc, exporter: model.exporter).localized(l10n)
                 }
             }
+            .background {
+                // The batch sheet hangs off its own (empty) view: one sheet modifier per view.
+                Color.clear.sheet(isPresented: $model.showBatchExportSheet) {
+                    if let doc = model.document {
+                        BatchExportSheet(window: model, document: doc, zMode: model.batchSheetZMode).localized(l10n)
+                    }
+                }
+            }
             .task(id: fileURL) {
                 if let fileURL { await model.load(fileURL) }
             }
@@ -162,16 +170,18 @@ public struct MainWindow: View {
                 .help(AppCommands.help(CommandID.showMetadata, l10n))
                 .accessibilityLabel(AppCommands.title(CommandID.showMetadata, l10n))
                 .disabled(model.document == nil)
-            Button { model.showExportSheet = true } label: {
+            ExportProgressControl(window: model, center: model.jobs)
+            Button { model.startExport() } label: {
                 Label(model.isMultiSelect ? l10n.format("Export %lld Series…", model.selection.count) : l10n["Export"],
                       systemImage: "square.and.arrow.down")
                     .labelStyle(.titleAndIcon)
             }
             .buttonStyle(.borderedProminent)
-            .help(model.isMultiSelect ? l10n["Batch export arrives in a later update."]
-                                      : AppCommands.help(CommandID.export, l10n))
-            // Batch export is Task 17.
-            .disabled(model.document == nil || model.isMultiSelect)
+            .help(model.isMultiSelect
+                  ? l10n.format("%@ (%@)", l10n.format("Export %lld Series…", model.selection.count),
+                                AppCommands.command(CommandID.export)?.shortcut?.display ?? "⇧⌘E")
+                  : AppCommands.help(CommandID.export, l10n))
+            .disabled(model.document == nil)
         }
     }
 }
@@ -269,6 +279,17 @@ struct ViewerDetail: View {
 
     var body: some View {
         let series = document.seriesInfo
+        if model.isMultiSelect, let thumbnails = model.thumbnails {
+            SelectionGrid(model: model, document: document, thumbnails: thumbnails)
+                .overlay(alignment: .bottom) {
+                    ToastOverlay(toasts: model.toasts).padding(.bottom, 16)
+                }
+        } else {
+            viewport(series)
+        }
+    }
+
+    private func viewport(_ series: LIFSeries) -> some View {
         ViewportView(model: model, document: document, canvas: model.canvas, probe: model.probe,
                      pixelSizeMicrons: series.pixelSizeMicrons.x,
                      accessibilityLabel: ViewerFormat.canvasAccessibilityLabel(

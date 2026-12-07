@@ -262,6 +262,7 @@ public enum ToolCatalog {
     public static let all: [ToolSpec] = [
         listDocuments, openFile, listSeries, selectSeries, getState, setChannel, autoContrast, setZ, setProjection,
         getHistogram, getSnapshot, exportImage, getMetadata, soloChannel, setOverlay, applyPalette, undo, redo,
+        exportBatch, getJob, cancelJob,
     ]
 
     /// Argument names of a spec (its schema's `properties`).

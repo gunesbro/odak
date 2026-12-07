@@ -54,6 +54,11 @@ Odak needs macOS 14 (Sonoma) or later on an Apple silicon Mac.
 - **Zoom:** ⌘+ and ⌘−, ⌘0 to fit, ⌥⌘0 for actual size, or pinch on a trackpad. Two-finger scroll pans.
 - **Export:** ⇧⌘E opens the export sheet, ⌥⇧⌘E exports the max projection, and ⌘E repeats the last
   export with the same settings. Defaults are set in Settings ▸ Export.
+- **Batch export:** ⌘- or ⇧-click several series (or right-click a group ▸ Select All), then press ⇧⌘E or
+  click "Export N Series…". Choose each series' own settings or the current one's for all, max projection,
+  one slice or every slice per Z-stack, and add other .lif files or folders (File ▸ Batch Export…). The export
+  runs in the background, two series at a time; the toolbar ring (⌥⌘E) shows progress, and when it is done
+  offers Show in Finder and Retry Failed. ⌘E in multi-select repeats the last batch.
 - **Metadata:** ⌘I shows objective, pixel size, Z step, lasers and other acquisition details.
 - **Command palette (⌘K):** type part of any command's name (or its MCP name, e.g. `set_z`) and press ⏎; ↑↓
   move, Esc closes. Values can follow the name: `set_z 3` or "Go to Slice 3" shows slice 3 as numbered in the
@@ -124,6 +129,9 @@ work on the files you open, and on files they open with `open_file`; each gets a
 | `apply_palette` | Recolours the visible channels: `rgb`, `publication_safe` (colour-blind safe) or `grey`. |
 | `undo` | Undoes the last display-settings change of a document (the app's Edit ▸ Undo). |
 | `redo` | Redoes the change `undo` last reverted. |
+| `export_batch` | Exports many series (0-based indices or `"all"`, plus other files or folders) in the background; returns a job id. |
+| `get_job` | Progress of a batch job: counts, and per series its status, files and any error. |
+| `cancel_job` | Cancels a batch job; series already exported stay, nothing partial is left. |
 
 ## Build from source
 
@@ -184,7 +192,6 @@ Actions `macos-15` runner (Apple silicon VM, Apple Paravirtual GPU), CI run 4773
 - `.lof` files (single-image LAS X exports) are planned for v1.1.
 - Built and tested for Apple silicon only; Intel Macs are untested.
 - Ad-hoc signed and not notarized: the first launch needs the steps under [Install](#install).
-- Batch export (several series at once) is still being built.
 
 ## Licence
 

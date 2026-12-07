@@ -68,6 +68,15 @@ public final class ProjectionCache {
         entries = entries.filter { $0.key.url != file.url }
     }
 
+    /// Drops the cached projections of one series of `file` (a batch export releases each series when it is
+    /// done). Projections of `file` in flight are not cached either.
+    public func invalidate(file: LIFFile, series: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        generations[file.url, default: 0] += 1
+        entries = entries.filter { $0.key.url != file.url || $0.key.series != series }
+    }
+
     // MARK: - Projection
 
     private func project(file: LIFFile, series: Int, channel: Int, t: Int) throws -> MTLTexture {
