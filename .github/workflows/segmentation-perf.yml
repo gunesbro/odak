@@ -1,0 +1,24 @@
+name: Segmentation performance
+
+# Release-build timing of LIFAnalysis cell segmentation (1024² nuclei + cells < 400 ms, asserted on macOS).
+on:
+  push:
+    paths:
+      - 'Sources/LIFAnalysis/**'
+      - 'Tests/LIFAnalysisTests/**'
+      - '.github/workflows/segmentation-perf.yml'
+  workflow_dispatch:
+
+jobs:
+  macos-release:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: |
+          X=$(ls -d /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+      - run: swift --version
+      - name: Release test (segmentation performance)
+        run: swift test -c release -Xswiftc -enable-testing --filter SegmentationPerformanceTests
