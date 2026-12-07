@@ -296,34 +296,6 @@ final class ReadmeSnapshotTests: XCTestCase {
         try png.write(to: out.appendingPathComponent(name))
         XCTAssertGreaterThan(png.count, minBytes, name)
         print("README: wrote \(name) (\(image.width)×\(image.height) px, \(png.count) bytes)")
-        preview(image, name)
-    }
-
-    /// Review aid (the artifact store is not reachable from where the shots are reviewed): the image, at most
-    /// 1600 pixels wide (the README's size), as base64 PNG in the test log.
-    @MainActor
-    private func preview(_ image: CGImage, _ name: String) {
-        var shown = image
-        if image.width > 1600, let space = CGColorSpace(name: CGColorSpace.sRGB) {
-            let height = Int((Double(image.height) * 1600 / Double(image.width)).rounded())
-            if let ctx = CGContext(data: nil, width: 1600, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                   space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
-                ctx.interpolationQuality = .high
-                ctx.draw(image, in: CGRect(x: 0, y: 0, width: 1600, height: height))
-                shown = ctx.makeImage() ?? image
-            }
-        }
-        guard let png = NSBitmapImageRep(cgImage: shown).representation(using: .png, properties: [:]) else { return }
-        let text = png.base64EncodedString()
-        let chunk = 2000
-        let count = (text.count + chunk - 1) / chunk
-        var index = text.startIndex
-        for i in 0..<count {
-            let end = text.index(index, offsetBy: chunk, limitedBy: text.endIndex) ?? text.endIndex
-            // One write per line on stderr (unbuffered), so XCTest's own output never lands inside a chunk.
-            FileHandle.standardError.write(Data("README-PREVIEW \(name) \(i + 1)/\(count) \(text[index..<end])\n".utf8))
-            index = end
-        }
     }
 
     // MARK: Accent check
