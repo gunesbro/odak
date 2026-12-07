@@ -1,4 +1,4 @@
-// Renders Odak's app icon into an .iconset folder (16…512 pt at 1× and 2×) for `iconutil`.
+// Renders Odak's app icon into an .iconset folder (16…512 pt at 1× and 2×, so up to 1024 px) for `iconutil`.
 //
 //   swiftc -O Scripts/make-icon.swift -o /tmp/make-icon && /tmp/make-icon <AppIcon.iconset>
 //
@@ -6,7 +6,7 @@
 // soft drop shadow), three soft discs that add up like fluorescence channels (magenta, green, cyan, screen
 // blended) and a thin focus ring with four reticle ticks. Every size is rendered analytically (signed
 // distances, so edges are anti-aliased at that size), not scaled down from a master. Colours are rounded to
-// steps of 3/255 (invisible, and it keeps AppIcon.icns under 300 KB: PNG compresses the smooth glows better).
+// steps of 3/255 (invisible, and it keeps AppIcon.icns small: PNG compresses the smooth glows better).
 import CoreGraphics
 import Foundation
 import ImageIO

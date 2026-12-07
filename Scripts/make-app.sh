@@ -50,15 +50,9 @@ swiftc -O Scripts/make-icon.swift -o "$WORK/make-icon"
 "$WORK/make-icon" "$ICONSET"
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 ICON_BYTES=$(stat -f %z "$APP/Contents/Resources/AppIcon.icns")
-if [ "$ICON_BYTES" -gt 307200 ]; then
-    # Over the 300 KB budget: drop the 1024 px variant (macOS scales the 512@1x one).
-    echo "AppIcon.icns is $ICON_BYTES bytes; rebuilding without icon_512x512@2x"
-    rm "$ICONSET/icon_512x512@2x.png"
-    iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
-    ICON_BYTES=$(stat -f %z "$APP/Contents/Resources/AppIcon.icns")
-fi
 echo "AppIcon.icns: $ICON_BYTES bytes"
-test "$ICON_BYTES" -le 307200 || { echo "error: AppIcon.icns exceeds 300 KB" >&2; exit 1; }
+# The full set, 1024 px (icon_512x512@2x) included, is about 456 KB.
+test "$ICON_BYTES" -le 614400 || { echo "error: AppIcon.icns exceeds 600 KB" >&2; exit 1; }
 
 echo "==> strip"
 strip -x "$APP/Contents/MacOS/Odak"
