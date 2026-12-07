@@ -129,7 +129,7 @@ public final class InFlightCounter: @unchecked Sendable {
 public enum BridgeCommand {
     public static let drainTimeout: TimeInterval = 5
 
-    public static func main(arguments: [String] = CommandLine.arguments) -> Never {
+    public static func main(arguments: [String] = ProcessInfo.processInfo.arguments) -> Never {
         let options: BridgeOptions
         do {
             options = try BridgeOptions.parse(Array(arguments.dropFirst()))

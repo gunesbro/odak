@@ -11,13 +11,14 @@ import Foundation
 public struct AppLauncher: BridgeLauncher {
     public static let bundleIdentifier = "app.odak.Odak"
 
-    /// The running `odak-mcp` executable (symlinks resolved).
-    public let executableURL: URL
+    /// The running `odak-mcp` executable (symlinks resolved). A path, not a URL: `URL` is not `Sendable` in
+    /// every Foundation this builds with.
+    public let executablePath: String
     let openTool: String
     let log: @Sendable (String) -> Void
 
     public init(executableURL: URL, openTool: String = "/usr/bin/open", log: @escaping @Sendable (String) -> Void = { _ in }) {
-        self.executableURL = executableURL.resolvingSymlinksInPath()
+        self.executablePath = executableURL.resolvingSymlinksInPath().path
         self.openTool = openTool
         self.log = log
     }
@@ -37,7 +38,7 @@ public struct AppLauncher: BridgeLauncher {
             log("odak-mcp: launched \(Self.bundleIdentifier)")
             return
         }
-        if let app = Self.enclosingApp(of: executableURL) {
+        if let app = Self.enclosingApp(of: URL(fileURLWithPath: executablePath)) {
             if await Self.run(openTool, ["-g", app.path]) == 0 {
                 log("odak-mcp: launched \(app.path)")
                 return

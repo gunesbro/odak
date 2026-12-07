@@ -219,7 +219,8 @@ final class StdioBridgeTests: XCTestCase {
         XCTAssertEqual(wrapped["error"]?["data"]?["status"], 403)
         // Pretty-printed bodies are re-serialized onto one line; SSE bodies are unwrapped.
         transport.scripted = .success(BridgeHTTPResponse(status: 200, body: Data("{\n \"jsonrpc\": \"2.0\",\n \"id\": 9,\n \"result\": {}\n}\n".utf8)))
-        let pretty = try XCTUnwrap(await bridge.handle(line: line("ping", id: 9)))
+        let prettyReply = await bridge.handle(line: line("ping", id: 9))
+        let pretty = try XCTUnwrap(prettyReply)
         XCTAssertFalse(pretty.contains(0x0A))
         XCTAssertEqual(try json(pretty)["id"], 9)
         transport.scripted = .success(BridgeHTTPResponse(status: 200, contentType: "text/event-stream",
@@ -256,9 +257,10 @@ final class StdioBridgeTests: XCTestCase {
         let bridge = StdioBridge(transport: transport, launcher: launcher, readyTimeout: .seconds(5),
                                  pollInterval: .milliseconds(20))
         // Three requests at once share one launch.
-        async let a = bridge.handle(line: line("ping", id: 1))
-        async let b = bridge.handle(line: line("ping", id: 2))
-        async let c = bridge.handle(line: line("ping", id: 3))
+        let (l1, l2, l3) = (line("ping", id: 1), line("ping", id: 2), line("ping", id: 3))
+        async let a = bridge.handle(line: l1)
+        async let b = bridge.handle(line: l2)
+        async let c = bridge.handle(line: l3)
         let replies = try [await a, await b, await c].map { try json($0) }
         XCTAssertEqual(replies.compactMap { $0["id"]?.intValue }.sorted(), [1, 2, 3])
         XCTAssertTrue(replies.allSatisfy { $0["result"] != nil })
