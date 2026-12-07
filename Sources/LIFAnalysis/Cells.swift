@@ -6,10 +6,13 @@
 // `smooth_with_function_and_mask`). Jones T.R., Carpenter A.E., Golland P. (2005), CVBIA, LNCS 3765.
 // Click-grown and drawn cells are Odak's own (not CellProfiler).
 
+import LIFKit
+
 public extension Segmentation {
     /// (R / max R + G / max G) / 2, Gaussian σ = 1 px (edge-normalised, as CellProfiler's Smooth module).
     /// A channel whose maximum is ≤ 0 contributes 0.
     static func cytoplasmImage(red: Image2D<Float>, green: Image2D<Float>) -> Image2D<Float> {
+        HeavyWorkProbe.note("cytoplasm image")
         precondition(red.width == green.width && red.height == green.height, "channels must have the same size")
         let width = red.width, height = red.height
         guard width > 0, height > 0 else { return Image2D(width: width, height: height, pixels: []) }
@@ -82,6 +85,7 @@ public extension Segmentation {
     /// object takes the largest primary label it contains). Nil when cancelled.
     internal static func secondary(cytoplasm: Image2D<Float>, seeds: [Int32], segmented: [Int32], lambda: Double,
                                    isCancelled: () -> Bool) -> [Int32]? {
+        HeavyWorkProbe.note("segment cells")
         let width = cytoplasm.width, height = cytoplasm.height
         guard width > 0, height > 0, !isCancelled() else { return nil }
         let image = SegImage(cytoplasm)
@@ -111,6 +115,7 @@ public extension Segmentation {
     static func cellFromClick(x: Int, y: Int, cytoplasm: Image2D<Float>, pixelSizeMicrons: Double,
                               existing: [CellMask], _ p: SegmentationParameters,
                               isCancelled: () -> Bool = { false }) -> CellMask? {
+        HeavyWorkProbe.note("cell from click")
         let width = cytoplasm.width, height = cytoplasm.height
         guard x >= 0, y >= 0, x < width, y < height else { return nil }
         var taken = [Bool](repeating: false, count: width * height)

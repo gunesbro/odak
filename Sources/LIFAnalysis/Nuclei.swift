@@ -9,6 +9,8 @@
 // declumping; discard objects outside the diameter range; discard border objects (toggle).
 // References: Carpenter A.E. et al. (2006) Genome Biology 7:R100; Otsu N. (1979).
 
+import LIFKit
+
 /// Parameters of automatic cell segmentation. Diameters are in µm and converted to whole pixels per image, as
 /// CellProfiler's typical-diameter setting is an integer pixel range.
 public struct SegmentationParameters: Sendable, Codable, Equatable {
@@ -70,6 +72,7 @@ public enum Segmentation {
     /// cancelled.
     public static func segmentNuclei(_ dapi: Image2D<Float>, pixelSizeMicrons: Double, _ p: SegmentationParameters,
                                      isCancelled: () -> Bool) -> NucleiSegmentation {
+        HeavyWorkProbe.note("segment nuclei")
         let width = dapi.width, height = dapi.height
         guard width > 0, height > 0, !isCancelled() else { return .empty(width: width, height: height) }
         let image = SegImage(dapi)
