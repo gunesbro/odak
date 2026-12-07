@@ -77,7 +77,8 @@ extension ToolCatalog {
     public static let cancelJob = ToolSpec(
         name: "cancel_job",
         description: "Cancel an export job: queued series are not exported and running ones stop after the plane "
-            + "they are writing (no partial file is left). Files already written stay. Returns the job state.",
+            + "they are writing (no half-written file is left). Files already written stay complete and are listed "
+            + "in files, also for a series stopped partway. Returns the job state.",
         inputSchema: object([
             "job": string("The job id export_batch returned."),
         ], required: ["job"]))

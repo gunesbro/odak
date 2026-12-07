@@ -131,7 +131,7 @@ work on the files you open, and on files they open with `open_file`; each gets a
 | `redo` | Redoes the change `undo` last reverted. |
 | `export_batch` | Exports many series (0-based indices or `"all"`, plus other files or folders) in the background; returns a job id. |
 | `get_job` | Progress of a batch job: counts, and per series its status, files and any error. |
-| `cancel_job` | Cancels a batch job; series already exported stay, nothing partial is left. |
+| `cancel_job` | Cancels a batch job; files already written stay complete and are listed (a series stopped partway keeps the slices it finished); no half-written file is left. |
 
 ## Build from source
 

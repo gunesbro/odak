@@ -146,6 +146,9 @@ public struct BatchItem: Identifiable, Equatable, Sendable {
     public var skippedFiles = 0
     /// Bytes written for this item.
     public var bytes: Int64 = 0
+    /// Files a failed or cancelled multi-file item (every slice, separate channels) had already placed; each is
+    /// complete. A retry of the item removes them first, so it never duplicates them.
+    public var partialFiles: [URL] = []
 
     public init(id: UUID = UUID(), file: URL, series: Int, seriesName: String = "", slice: Int? = nil,
                 status: Status = .queued) {
@@ -157,10 +160,10 @@ public struct BatchItem: Identifiable, Equatable, Sendable {
         self.status = status
     }
 
-    /// The written files (none unless done).
+    /// The files written: all of them when done, those placed before the stop when failed or cancelled.
     public var written: [URL] {
         if case .done(let urls) = status { return urls }
-        return []
+        return partialFiles
     }
 }
 
@@ -183,11 +186,12 @@ public struct BatchCounts: Equatable, Sendable {
             switch item.status {
             case .queued: queued += 1
             case .running: running += 1
-            case .done(let urls): done += 1; files += urls.count
+            case .done: done += 1
             case .failed: failed += 1
             case .skipped: skipped += 1
             case .cancelled: cancelled += 1
             }
+            files += item.written.count
             bytes += item.bytes
         }
     }
@@ -199,7 +203,8 @@ public struct BatchCounts: Equatable, Sendable {
 /// A background export of many series. At most `maxConcurrent` series are in flight; each opens its file
 /// lazily (memory-mapped, through LIFKit) and its planes are released from the render caches when it is done
 /// (unless a window shows the file). Cancelling stops each running series after the plane being written (its
-/// staging folder is removed, so no partial file is left); failures never stop the batch.
+/// staging folder is removed, so no half-written file is left; the planes it already placed are complete and are
+/// reported in `BatchItem.partialFiles`); failures never stop the batch.
 public actor BatchExportJob {
     public enum State: String, Sendable {
         case idle, running, paused, finished, cancelled
@@ -239,7 +244,7 @@ public actor BatchExportJob {
     private var inFlight = 0
     /// Most series ever in flight at once (tests).
     private(set) var peakInFlight = 0
-    /// Test hook: awaited at the start of each item, while it counts as in flight.
+    /// Test hook: awaited before each plane of an item, while it counts as in flight.
     private var itemHook: (@Sendable (BatchItem) async -> Void)?
 
     func setItemHook(_ hook: (@Sendable (BatchItem) async -> Void)?) {
@@ -268,6 +273,7 @@ public actor BatchExportJob {
             var fresh = BatchItem(id: item.id, file: item.file, series: item.series, seriesName: item.seriesName,
                                   slice: item.slice)
             fresh.status = .queued
+            fresh.partialFiles = item.partialFiles
             return fresh
         }
         self.options = options
@@ -377,7 +383,6 @@ public actor BatchExportJob {
         peakInFlight = max(peakInFlight, inFlight)
         var updated = item
         do {
-            if let itemHook { await itemHook(item) }
             try Task.checkCancellation()
             let result = try await export(item)
             updated.channelMismatch = result.mismatch
@@ -396,6 +401,7 @@ public actor BatchExportJob {
         if let i = items.firstIndex(where: { $0.id == item.id }) {
             if updated.seriesName.isEmpty { updated.seriesName = items[i].seriesName }
             if updated.channelMismatch == nil { updated.channelMismatch = items[i].channelMismatch }
+            if case .done = updated.status {} else { updated.partialFiles = items[i].partialFiles }
             items[i] = updated
         }
         continuation.yield(updated)
@@ -473,7 +479,17 @@ public actor BatchExportJob {
         }
         let folder = destination.folder(for: item.file)
         let separate = options.channels == .separate
+        let index = items.firstIndex { $0.id == item.id }
+        if !item.partialFiles.isEmpty {
+            // A retry: drop the files the failed attempt left, so they are written again, not duplicated.
+            let stale = item.partialFiles
+            await Task.detached(priority: .utility) {
+                for url in stale { try? FileManager.default.removeItem(at: url) }
+            }.value
+        }
+        if let index { items[index].partialFiles = [] }
         for view in views {
+            if let itemHook { await itemHook(item) }
             // Cancellation stops between planes; a plane being written is abandoned with its staging folder.
             try Task.checkCancellation()
             let request = RenderRequest(file: lif, series: item.series, z: view.z, t: 0, projection: view.projection,
@@ -486,6 +502,7 @@ public actor BatchExportJob {
             let run = try await ExportRunner.run(service: renderService, snapshot: snapshot, plan: plan)
             result.written += run.outcome.written
             result.skipped += run.outcome.skipped
+            if let index { items[index].partialFiles = result.written }
         }
         let written = result.written
         result.bytes = await Task.detached(priority: .utility) { () -> Int64 in

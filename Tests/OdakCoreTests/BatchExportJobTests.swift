@@ -286,6 +286,90 @@ final class BatchExportJobTests: XCTestCase {
         XCTAssertEqual(v17, 4)
     }
 
+    // MARK: - Partial items (fix round 1, I2)
+
+    func testCancelMidMultiFileItemReportsItsFilesAndRetryDoesNotDuplicate() async throws {
+        try requireMetal()
+        let url = try write([S(name: "deep", width: 16, height: 16, channels: 1, depth: 5)])
+        let job = makeJob(items(url, [0]), zMode: .everySlice)
+        let gauge = Gauge()
+        await job.setItemHook { _ in
+            await gauge.enter()
+            if await gauge.started == 3 { await job.cancel() }   // before the third slice
+            await gauge.leave()
+        }
+        await job.start()
+        await job.wait()
+        let item = await job.items[0]
+        XCTAssertEqual(item.status, .cancelled)
+        XCTAssertEqual(item.partialFiles.map(\.lastPathComponent), ["deep_z1.jpg", "deep_z2.jpg"])
+        XCTAssertEqual(item.written, item.partialFiles, "listed in get_job files and Show in Finder")
+        XCTAssertEqual(BatchCounts([item]).files, 2)
+        let json = ViewerMCPHost.jobJSON(job.id, .cancelled, [item])
+        XCTAssertEqual(json["items"]?[0]?["files"]?.arrayValue?.count, 2)
+        try await assertNoStagingLeft()
+        XCTAssertEqual(try outputNames(), ["deep_z1.jpg", "deep_z2.jpg"], "complete files only")
+
+        // Retrying the item removes its earlier files first: all five slices, no "… 2.jpg".
+        var retry = BatchItem(file: url, series: 0)
+        retry.partialFiles = item.partialFiles
+        let again = makeJob([retry], zMode: .everySlice)
+        await again.start()
+        await again.wait()
+        let done = await again.items[0]
+        XCTAssertEqual(done.written.count, 5)
+        XCTAssertTrue(done.partialFiles.isEmpty)
+        XCTAssertEqual(try outputNames(), (1...5).map { "deep_z\($0).jpg" })
+    }
+
+    // MARK: - Placement under concurrency (fix round 1, I1)
+
+    func testConcurrentPlacementNeverOverwrites() async throws {
+        let original = Data("original".utf8)
+        try original.write(to: out.appendingPathComponent("x.jpg"))
+        let folder = out!
+        func stage(_ i: Int) throws -> URL {
+            let staged = folder.appendingPathComponent(".staged-\(i)-\(UUID().uuidString).jpg")
+            try Data("copy \(i)".utf8).write(to: staged)
+            return staged
+        }
+        // Add number: eight placements of "x" at once give eight distinct files; nothing is overwritten.
+        let sources = try (0..<8).map(stage)
+        let placed = try await withThrowingTaskGroup(of: [URL].self) { group in
+            for source in sources {
+                group.addTask {
+                    try ExportPlacement.place([source], names: ["x"], fileExtension: "jpg", in: folder,
+                                              policy: .addNumber).written
+                }
+            }
+            return try await group.reduce(into: [URL]()) { $0 += $1 }
+        }
+        XCTAssertEqual(Set(placed).count, 8)
+        XCTAssertFalse(placed.map(\.lastPathComponent).contains("x.jpg"))
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent("x.jpg")), original)
+        let contents = try Set(placed.map { try String(decoding: Data(contentsOf: $0), as: UTF8.self) })
+        XCTAssertEqual(contents, Set((0..<8).map { "copy \($0)" }), "each placement kept its own file")
+
+        // Skip: every placement finds the file and is skipped; the original stays.
+        let skipSources = try (10..<14).map(stage)
+        let skipped = try await withThrowingTaskGroup(of: Int.self) { group in
+            for source in skipSources {
+                group.addTask {
+                    try ExportPlacement.place([source], names: ["x"], fileExtension: "jpg", in: folder,
+                                              policy: .skip).skipped
+                }
+            }
+            return try await group.reduce(0, +)
+        }
+        XCTAssertEqual(skipped, 4)
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent("x.jpg")), original)
+
+        // Skip with a free name places the file exclusively.
+        let fresh = try stage(20)
+        let one = try ExportPlacement.place([fresh], names: ["y"], fileExtension: "jpg", in: folder, policy: .skip)
+        XCTAssertEqual(one.written.map(\.lastPathComponent), ["y.jpg"])
+    }
+
     // MARK: - Atomic single export
 
     func testFailedOrCancelledExportLeavesNoFileUnderItsFinalName() async throws {

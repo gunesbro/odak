@@ -218,7 +218,11 @@ extension ViewerState {
         }
         guard !failed.isEmpty else { return nil }
         var spec = record.spec
-        spec.items = failed.map { BatchItem(file: $0.file, series: $0.series, seriesName: $0.seriesName, slice: $0.slice) }
+        spec.items = failed.map {
+            var item = BatchItem(file: $0.file, series: $0.series, seriesName: $0.seriesName, slice: $0.slice)
+            item.partialFiles = $0.partialFiles   // removed by the retry before it writes again
+            return item
+        }
         jobs.dismiss(record)
         return startBatch(spec)
     }

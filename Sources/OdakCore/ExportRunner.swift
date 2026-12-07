@@ -56,24 +56,34 @@ public enum ExportPlacement {
     public static func fileChannelName(_ index: Int) -> String { "Ch\(index + 1)" }
 
     /// `produced[i]` goes to `folder/names[i].ext`, resolved with `policy`. Replace swaps the file in with
-    /// `replaceItemAt`, so the old file survives a failed replacement; Skip leaves it and drops the new one.
+    /// `replaceItemAt`, so the old file survives a failed replacement. Add number and Skip move with an exclusive
+    /// rename (`RENAME_EXCL`), so a file that appears meanwhile (another export placing at the same time) is never
+    /// overwritten: Add number then takes the next number, Skip leaves it and drops the new one.
     public static func place(_ produced: [URL], names: [String], fileExtension ext: String, in folder: URL,
                              policy: ConflictPolicy, fileManager: FileManager = .default) throws -> ExportOutcome {
         var outcome = ExportOutcome(written: [], skipped: 0)
         for (source, name) in zip(produced, names) {
             try Task.checkCancellation()
             let wanted = folder.appendingPathComponent(name).appendingPathExtension(ext)
-            guard let target = resolveConflict(wanted, policy: policy, fileManager: fileManager) else {
-                outcome.skipped += 1
-                try? fileManager.removeItem(at: source)
-                continue
-            }
-            if fileManager.fileExists(atPath: target.path) {
-                let result = try fileManager.replaceItemAt(target, withItemAt: source)
-                outcome.written.append(result ?? target)
-            } else {
-                try fileManager.moveItem(at: source, to: target)
-                outcome.written.append(target)
+            while true {
+                guard let target = resolveConflict(wanted, policy: policy, fileManager: fileManager) else {
+                    outcome.skipped += 1
+                    try? fileManager.removeItem(at: source)
+                    break
+                }
+                if policy == .replace, fileManager.fileExists(atPath: target.path) {
+                    outcome.written.append(try fileManager.replaceItemAt(target, withItemAt: source) ?? target)
+                    break
+                }
+                if renamex_np(source.path, target.path, UInt32(RENAME_EXCL)) == 0 {
+                    outcome.written.append(target)
+                    break
+                }
+                let code = errno
+                guard code == EEXIST else {
+                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
+                }
+                // Taken since it was resolved: resolve again (the next number, Skip, or Replace swapping it).
             }
         }
         return outcome
