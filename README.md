@@ -42,6 +42,15 @@ Odak needs macOS 14 (Sonoma) or later on an Apple silicon Mac.
   histogram, type exact values, change the colour, or set the gamma.
 - **Z:** drag the Z bar at the bottom, or press ← and → while the image has focus.
 - **Max projection:** press M (with the image focused) or use View ▸ Max Projection.
+- **Solo:** ⌥-click a channel's checkbox, click its Solo button or press ⌥⌘1…⌥⌘9 to show that channel alone;
+  do it again, click the "Solo" chip on the image or press Esc (image focused) to bring the others back.
+- **Clipping:** press S (with the image focused), click the toolbar button or use View ▸ Show Clipping to paint
+  pixels below min blue and at or above max red; the legend and channel cards show how many.
+- **Palettes:** View ▸ Palette ▸ Publication-Safe Palette recolours the visible channels magenta, green, cyan
+  (and yellow), which colour-blind readers can tell apart; RGB and greyscale are there too.
+- **Undo:** every display change (visibility, colour, contrast, gamma, solo, palette) can be undone with ⌘Z and
+  redone with ⇧⌘Z, per file. When a file opens without saved settings, its first series gets a one-time
+  auto-contrast (0.1–99.9 %).
 - **Zoom:** ⌘+ and ⌘−, ⌘0 to fit, ⌥⌘0 for actual size, or pinch on a trackpad. Two-finger scroll pans.
 - **Export:** ⇧⌘E opens the export sheet, ⌥⇧⌘E exports the max projection, and ⌘E repeats the last
   export with the same settings. Defaults are set in Settings ▸ Export.
@@ -97,7 +106,7 @@ work on the files you open, and on files they open with `open_file`; each gets a
 | `open_file` | Opens a `.lif` by absolute path and returns its series and view state. |
 | `list_series` | Lists a document's series: size, depth, frames, channels, pixel size, readability. |
 | `select_series` | Shows another series (Z goes to the middle plane, projection resets). |
-| `get_state` | Reads the view: series, Z, projection, zoom and every channel's settings. |
+| `get_state` | Reads the view: series, Z, projection, zoom, clipping overlay, solo, undo/redo and every channel's settings. |
 | `set_channel` | Changes one channel's visibility, colour, min/max or gamma. |
 | `auto_contrast` | Sets min/max from histogram percentiles of the current plane. |
 | `set_z` | Shows another Z plane (0-based). |
@@ -106,6 +115,11 @@ work on the files you open, and on files they open with `open_file`; each gets a
 | `get_snapshot` | Returns a PNG of what the viewer shows, downscaled to `max_px`. |
 | `export_image` | Exports the current view as JPEG, PNG, TIFF or raw TIFF. |
 | `get_metadata` | Returns acquisition metadata: objective, NA, pinhole, lasers, pixel size, date. |
+| `solo_channel` | Shows one channel alone; the same channel again restores the previous visibility. |
+| `set_overlay` | Turns the clipping overlay on or off (below min blue, at or above max red). |
+| `apply_palette` | Recolours the visible channels: `rgb`, `publication_safe` (colour-blind safe) or `grey`. |
+| `undo` | Undoes the last display-settings change of a document (the app's Edit ▸ Undo). |
+| `redo` | Redoes the change `undo` last reverted. |
 
 ## Build from source
 

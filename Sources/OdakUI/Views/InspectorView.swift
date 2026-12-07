@@ -26,7 +26,8 @@ public struct InspectorView: View {
             .padding(EdgeInsets(top: 10, leading: 12, bottom: 4, trailing: 12))
             switch model.inspectorTab {
             case .channels:
-                ChannelsTab(document: document, histograms: model.histograms, panel: model.channelPanel)
+                ChannelsTab(document: document, histograms: model.histograms, panel: model.channelPanel,
+                            clipping: model.clipping)
             case .info:
                 InfoTab(document: document, fileBytes: model.fileBytes)
             case .export:

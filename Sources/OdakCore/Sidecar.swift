@@ -15,7 +15,9 @@ import LIFRender
 /// (LUT from the file's XML, `max = 2^bits - 1`); an unknown LUT name falls back too; a series whose
 /// channel count does not match the file is ignored; a malformed top-level key, series entry or channel
 /// entry is ignored on its own. A file with `version` > 1 is not interpreted (`unsupportedVersion` is set,
-/// and the document then neither applies nor overwrites it). `autoApplied` is reserved (Task 14).
+/// and the document then neither applies nor overwrites it). `autoApplied` lists the series whose
+/// auto-contrast on open was applied (so it is applied once); files without it (earlier versions) decode
+/// as empty.
 /// The .lif itself is never written.
 enum Sidecar {
     static let currentVersion = 1

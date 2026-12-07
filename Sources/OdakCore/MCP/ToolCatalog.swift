@@ -105,8 +105,9 @@ public enum ToolCatalog {
     public static let getState = ToolSpec(
         name: "get_state",
         description: "Read the view state of a document: series, Z plane (0-based), depth, projection, pixel size, "
-            + "zoom, and per channel: visible, color, min, max, gamma and bit depth. zoom is the window's scale "
-            + "(screen points per image pixel; 1 = actual size), or null when no window shows the document.",
+            + "zoom, clipping overlay, solo channel, whether undo/redo is available, and per channel: visible, "
+            + "color, min, max, gamma and bit depth. zoom is the window's scale (screen points per image pixel; "
+            + "1 = actual size), or null when no window shows the document.",
         inputSchema: object(["document": document]))
 
     public static let setChannel = ToolSpec(
@@ -212,10 +213,54 @@ public enum ToolCatalog {
             "series": integer("Series index, 0-based. Optional: defaults to the series on screen.", minimum: 0),
         ]))
 
-    /// Every v1 tool, in `tools/list` order.
+    public static let soloChannel = ToolSpec(
+        name: "solo_channel",
+        description: "Show only one channel of the current series (solo), as Option-clicking its checkbox does. "
+            + "Calling it again with the same channel leaves solo and restores the visibility from before. "
+            + "get_state reports the solo channel as solo_channel. Returns the new view state.",
+        inputSchema: object([
+            "document": document,
+            "channel": channel,
+        ], required: ["channel"]))
+
+    public static let setOverlay = ToolSpec(
+        name: "set_overlay",
+        description: "Turn the clipping overlay on or off. With it on, pixels where a visible channel is below its "
+            + "min are painted blue and pixels where one is at or above its max are painted red, so you can see "
+            + "what the contrast settings cut off (get_snapshot shows it). Display only: exports never include it. "
+            + "Returns the new view state.",
+        inputSchema: object([
+            "document": document,
+            "clipping": boolean("true shows the clipping overlay, false hides it."),
+        ], required: ["clipping"]))
+
+    public static let applyPalette = ToolSpec(
+        name: "apply_palette",
+        description: "Recolour the visible channels of the current series in channel order: \"rgb\" (red, green, "
+            + "blue), \"publication_safe\" (colour-blind safe: magenta, green, cyan, yellow; one channel grey) or "
+            + "\"grey\". Hidden channels keep their colour. One undo step. Returns the new view state.",
+        inputSchema: object([
+            "document": document,
+            "palette": string("The palette to apply.", enum: ["rgb", "publication_safe", "grey"]),
+        ], required: ["palette"]))
+
+    public static let undo = ToolSpec(
+        name: "undo",
+        description: "Undo the last display-settings change of a document (channel visibility, colour, min/max, "
+            + "gamma, solo, palette, auto contrast), made in the app or by an agent, as Edit > Undo does. Raw data "
+            + "is never changed. Returns what was undone and the new view state.",
+        inputSchema: object(["document": document]))
+
+    public static let redo = ToolSpec(
+        name: "redo",
+        description: "Redo the display-settings change that undo last reverted, as Edit > Redo does. Returns what "
+            + "was redone and the new view state.",
+        inputSchema: object(["document": document]))
+
+    /// Every tool, in `tools/list` order.
     public static let all: [ToolSpec] = [
         listDocuments, openFile, listSeries, selectSeries, getState, setChannel, autoContrast, setZ, setProjection,
-        getHistogram, getSnapshot, exportImage, getMetadata,
+        getHistogram, getSnapshot, exportImage, getMetadata, soloChannel, setOverlay, applyPalette, undo, redo,
     ]
 
     /// Argument names of a spec (its schema's `properties`).

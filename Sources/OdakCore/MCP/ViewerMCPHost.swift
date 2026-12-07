@@ -85,7 +85,7 @@ public final class ViewerMCPHost: LIFMCPHost {
         self.registry = Dictionary(uniqueKeysWithValues: ordered.map { ($0.spec.name, $0) })
     }
 
-    /// The v1 tools (`ToolCatalog.all`), each paired with its handler.
+    /// The tools (`ToolCatalog.all`), each paired with its handler.
     public static let standardTools: [ViewerTool] = [
         ViewerTool(ToolCatalog.listDocuments) { host, args in try await host.listDocuments(args) },
         ViewerTool(ToolCatalog.openFile) { host, args in try await host.openFile(args) },
@@ -100,6 +100,11 @@ public final class ViewerMCPHost: LIFMCPHost {
         ViewerTool(ToolCatalog.getSnapshot) { host, args in try await host.getSnapshot(args) },
         ViewerTool(ToolCatalog.exportImage) { host, args in try await host.exportImage(args) },
         ViewerTool(ToolCatalog.getMetadata) { host, args in try await host.getMetadata(args) },
+        ViewerTool(ToolCatalog.soloChannel) { host, args in try await host.soloChannel(args) },
+        ViewerTool(ToolCatalog.setOverlay) { host, args in try await host.setOverlay(args) },
+        ViewerTool(ToolCatalog.applyPalette) { host, args in try await host.applyPalette(args) },
+        ViewerTool(ToolCatalog.undo) { host, args in try await host.undo(args) },
+        ViewerTool(ToolCatalog.redo) { host, args in try await host.redo(args) },
     ]
 
     // MARK: LIFMCPHost
@@ -534,6 +539,87 @@ public final class ViewerMCPHost: LIFMCPHost {
         return .json(json)
     }
 
+    // MARK: - Power UX (Task 14)
+
+    func soloChannel(_ args: ToolArguments) async throws -> ToolResult {
+        let id = try args.document()
+        let c = try args.requiredInt("channel", in: 0...Int.max)
+        let (summary, state) = try await MainActor.run { () throws -> (String, JSONValue) in
+            let doc = try resolve(id)
+            try Self.checkChannel(c, in: doc)
+            surface(doc)
+            doc.soloChannel(c)
+            let summary = doc.soloedChannel == c
+                ? "Channel \(c) is shown alone (solo). Call solo_channel with channel \(c) again to restore the "
+                    + "previous visibility."
+                : "Solo ended: the visibility from before the solo is restored."
+            return (summary, self.state(doc))
+        }
+        return .changed(summary, state: state)
+    }
+
+    func setOverlay(_ args: ToolArguments) async throws -> ToolResult {
+        let id = try args.document()
+        guard let clipping = try args.bool("clipping") else {
+            throw MCPError.invalidParams("set_overlay: \"clipping\" is required and must be true or false.")
+        }
+        let (summary, state) = try await MainActor.run { () throws -> (String, JSONValue) in
+            let doc = try resolve(id)
+            surface(doc)
+            doc.clippingOverlay = clipping
+            let summary = clipping
+                ? "Clipping overlay on: blue marks pixels below min, red marks pixels at or above max."
+                : "Clipping overlay off."
+            return (summary, self.state(doc))
+        }
+        return .changed(summary, state: state)
+    }
+
+    func applyPalette(_ args: ToolArguments) async throws -> ToolResult {
+        let id = try args.document()
+        let palette = try args.requiredChoice("palette", ["rgb": Palette.rgb, "publication_safe": Palette.publicationSafe,
+                                                          "grey": Palette.grey])
+        let (summary, state) = try await MainActor.run { () throws -> (String, JSONValue) in
+            let doc = try resolve(id)
+            surface(doc)
+            doc.applyPalette(palette)
+            let colours = doc.currentSettings.enumerated().filter { $0.element.visible }
+                .map { "channel \($0.offset) \($0.element.lut.rawValue)" }
+            let summary = "Applied the \(palette.mcpName) palette"
+                + (colours.isEmpty ? "." : ": " + colours.joined(separator: ", ") + ".")
+            return (summary, self.state(doc))
+        }
+        return .changed(summary, state: state)
+    }
+
+    func undo(_ args: ToolArguments) async throws -> ToolResult {
+        let id = try args.document()
+        let (summary, state) = try await MainActor.run { () throws -> (String, JSONValue) in
+            let doc = try resolve(id)
+            surface(doc)
+            guard let action = doc.undo() else {
+                throw ToolFailure("There is nothing to undo in document \(doc.id): no display settings have changed "
+                    + "since it was opened (or everything is already undone).")
+            }
+            return ("Undid \(action.rawValue).", self.state(doc))
+        }
+        return .changed(summary, state: state)
+    }
+
+    func redo(_ args: ToolArguments) async throws -> ToolResult {
+        let id = try args.document()
+        let (summary, state) = try await MainActor.run { () throws -> (String, JSONValue) in
+            let doc = try resolve(id)
+            surface(doc)
+            guard let action = doc.redo() else {
+                throw ToolFailure("There is nothing to redo in document \(doc.id): redo is only available right "
+                    + "after undo.")
+            }
+            return ("Redid \(action.rawValue).", self.state(doc))
+        }
+        return .changed(summary, state: state)
+    }
+
     // MARK: - Helpers (main actor)
 
     /// The document with `id`, or the frontmost one.
@@ -602,6 +688,10 @@ public final class ViewerMCPHost: LIFMCPHost {
             "zoom": zoom.map { JSONValue.double(Self.rounded($0)) } ?? .null,
             "pixel_size_um": .double(s.pixelSizeMicrons),
             "z_step_um": s.zStepMicrons.map(JSONValue.double) ?? .null,
+            "clipping_overlay": .bool(doc.clippingOverlay),
+            "solo_channel": doc.soloedChannel.map(JSONValue.int) ?? .null,
+            "can_undo": .bool(doc.canUndo),
+            "can_redo": .bool(doc.canRedo),
             "channels": .array(channels),
         ]
     }

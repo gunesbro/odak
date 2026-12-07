@@ -70,6 +70,7 @@ final class MCPBridgeTests: XCTestCase {
     private static let specNames = [
         "list_documents", "open_file", "list_series", "select_series", "get_state", "set_channel", "auto_contrast",
         "set_z", "set_projection", "get_histogram", "get_snapshot", "export_image", "get_metadata",
+        "solo_channel", "set_overlay", "apply_palette", "undo", "redo",
     ]
 
     /// Series 0 "Stack": 64x48, 2 channels (Green, Red), depth 5. Series 1 "Plane": 32x32, 1 channel, depth 1.
@@ -167,7 +168,7 @@ final class MCPBridgeTests: XCTestCase {
     func testToolsListMatchesSpecNames() {
         let (host, _) = makeHost()
         XCTAssertEqual(host.tools.map(\.name), Self.specNames)
-        XCTAssertEqual(Set(host.tools.map(\.name)).count, 13)
+        XCTAssertEqual(Set(host.tools.map(\.name)).count, 18)
         XCTAssertEqual(ToolCatalog.all.map(\.name), Self.specNames)
     }
 
@@ -301,6 +302,77 @@ final class MCPBridgeTests: XCTestCase {
         _ = try await openSample(host, url: url)
         let text = errorText(try await host.call(tool: "select_series", arguments: ["series": 1]))
         XCTAssertTrue(text.hasPrefix("Series 1 (\"Bad\") can't be read"), text)
+    }
+
+    // MARK: - Power UX tools (Task 14)
+
+    @MainActor
+    func testSoloChannelOverlayPaletteUndoRedo() async throws {
+        let (host, viewer) = makeHost()
+        _ = try await openSample(host)
+        let doc = try viewer.document()
+        var s = try await state(host)
+        XCTAssertEqual(s["clipping_overlay"], false)
+        XCTAssertEqual(s["solo_channel"], JSONValue.null)
+        XCTAssertEqual(s["can_undo"], false)
+        XCTAssertEqual(s["can_redo"], false)
+
+        var r = try await host.call(tool: "solo_channel", arguments: ["channel": 1])
+        XCTAssertFalse(r.isError, texts(r).joined())
+        XCTAssertTrue(texts(r)[0].contains("alone"), texts(r)[0])
+        s = try json(r, 1)
+        XCTAssertEqual(s["solo_channel"], 1)
+        XCTAssertEqual(s["channels"]?[0]?["visible"], false)
+        XCTAssertEqual(s["channels"]?[1]?["visible"], true)
+        r = try await host.call(tool: "solo_channel", arguments: ["channel": 1])
+        s = try json(r, 1)
+        XCTAssertEqual(s["solo_channel"], JSONValue.null)
+        XCTAssertEqual(s["channels"]?[0]?["visible"], true, "solo again restores")
+
+        r = try await host.call(tool: "set_overlay", arguments: ["clipping": true])
+        XCTAssertFalse(r.isError, texts(r).joined())
+        XCTAssertEqual(try json(r, 1)["clipping_overlay"], true)
+        XCTAssertTrue(doc.clippingOverlay)
+
+        r = try await host.call(tool: "apply_palette", arguments: ["palette": "publication_safe"])
+        XCTAssertFalse(r.isError, texts(r).joined())
+        s = try json(r, 1)
+        XCTAssertEqual(s["channels"]?[0]?["color"], "magenta")
+        XCTAssertEqual(s["channels"]?[1]?["color"], "green")
+
+        r = try await host.call(tool: "undo", arguments: [:])
+        XCTAssertFalse(r.isError, texts(r).joined())
+        XCTAssertEqual(texts(r)[0], "Undid Palette.")
+        s = try json(r, 1)
+        XCTAssertEqual(s["channels"]?[0]?["color"], "green")
+        XCTAssertEqual(s["can_redo"], true)
+        r = try await host.call(tool: "redo", arguments: [:])
+        XCTAssertEqual(texts(r)[0], "Redid Palette.")
+        XCTAssertEqual(try json(r, 1)["channels"]?[0]?["color"], "magenta")
+
+        // Undo back to the start, then there is nothing left: an English isError sentence, not a protocol error.
+        while doc.canUndo { _ = try await host.call(tool: "undo", arguments: [:]) }
+        let none = errorText(try await host.call(tool: "undo", arguments: [:]))
+        XCTAssertTrue(none.hasPrefix("There is nothing to undo"), none)
+        _ = try await host.call(tool: "set_channel", arguments: ["channel": 0, "gamma": 2])
+        let noRedo = errorText(try await host.call(tool: "redo", arguments: [:]))
+        XCTAssertTrue(noRedo.hasPrefix("There is nothing to redo"), noRedo)
+    }
+
+    @MainActor
+    func testPowerUXToolsRejectBadArguments() async throws {
+        let (host, _) = makeHost()
+        _ = try await openSample(host)
+        await expectInvalidParams { try await host.call(tool: "solo_channel", arguments: [:]) }
+        await expectInvalidParams { try await host.call(tool: "solo_channel", arguments: ["channel": -1]) }
+        await expectInvalidParams { try await host.call(tool: "set_overlay", arguments: [:]) }
+        await expectInvalidParams { try await host.call(tool: "set_overlay", arguments: ["clipping": "yes"]) }
+        await expectInvalidParams { try await host.call(tool: "apply_palette", arguments: ["palette": "viridis"]) }
+        await expectInvalidParams { try await host.call(tool: "undo", arguments: ["steps": 2]) }
+        let missing = errorText(try await host.call(tool: "solo_channel", arguments: ["channel": 7]))
+        XCTAssertTrue(missing.hasPrefix("Channel 7 doesn't exist"), missing)
+        let unknown = errorText(try await host.call(tool: "undo", arguments: ["document": 99]))
+        XCTAssertTrue(unknown.contains("no open document with id 99"), unknown)
     }
 
     // MARK: - State changes
@@ -858,7 +930,7 @@ final class MCPBridgeTests: XCTestCase {
         XCTAssertEqual(try JSONValue(parsing: Data(stateText.utf8))["z"], 3)
         XCTAssertEqual(doc.z, 3, "the document (and so the window) changed")
 
-        // tools/list over the same endpoint lists the 13 tools.
+        // tools/list over the same endpoint lists the 18 tools.
         var list = request
         list.httpBody = JSONValue.object([
             "jsonrpc": "2.0", "id": 8, "method": "tools/list",

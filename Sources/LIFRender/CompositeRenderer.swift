@@ -34,7 +34,14 @@ struct CompositeParams {
     var channelCount: UInt32
     var srcWidth: UInt32
     var srcHeight: UInt32
-    var pad: UInt32 = 0
+    /// Bit 0: clipping overlay (`CompositeRenderer.flagClippingOverlay`).
+    var flags: UInt32 = 0
+}
+
+/// A composite: the image and, when the clipping overlay was on, what it painted.
+public struct CompositeOutput {
+    public let image: CGImage
+    public let clipping: ClippingCounts?
 }
 
 /// Additively composites single-channel plane textures into an RGBA image on the GPU.
@@ -45,6 +52,11 @@ public final class CompositeRenderer {
     /// Maximum channels per composite (one shader pass). Extra channels are ignored.
     /// Must match `kMaxChannels` in Shaders.metal.
     public static let maxChannels = 8
+    /// `CompositeParams.flags` bit of the clipping overlay (`kFlagClippingOverlay` in Shaders.metal).
+    static let flagClippingOverlay: UInt32 = 1
+    /// Clipping counters in the shader's `counters` buffer: below and at-or-above per channel slot, then the
+    /// painted-blue and painted-red pixel counts.
+    static let clipCounterCount = 2 * maxChannels + 2
 
     public let device: MTLDevice
     // Internal (not private) so `ProjectionCache` in this module can share the queue and storage mode.
@@ -57,6 +69,8 @@ public final class CompositeRenderer {
     private var maxProjectPipelineCache: MTLComputePipelineState?
     /// Bound to unused slots of the shader's texture array.
     let placeholder: MTLTexture
+    /// Bound as the shader's counters buffer while the clipping overlay is off (never written then).
+    private let placeholderCounters: MTLBuffer
     /// `.shared` on unified-memory GPUs, `.managed` otherwise (shared textures are not
     /// available on discrete macOS GPUs).
     let cpuStorage: MTLResourceOptions
@@ -85,6 +99,11 @@ public final class CompositeRenderer {
         var zero: UInt8 = 0
         placeholder.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &zero, bytesPerRow: 1)
         self.placeholder = placeholder
+        let zeros = [UInt32](repeating: 0, count: Self.clipCounterCount)
+        guard let counters = zeros.withUnsafeBytes({ raw in
+            device.makeBuffer(bytes: raw.baseAddress!, length: raw.count, options: .storageModeShared)
+        }) else { throw LIFRenderError.textureFailed }
+        self.placeholderCounters = counters
     }
 
     /// Loads the compiled default library from the module bundle. When the package is built by
@@ -179,18 +198,31 @@ public final class CompositeRenderer {
     /// If `target` is larger than the sources it is filled by nearest-neighbour upscaling.
     /// At most `maxChannels` channels are used. `bitDepth` is the acquisition bit depth; `min`/`max`
     /// in `settings` are already in raw sample units, so it only serves as a sanity check.
-    /// Blocks until the GPU has finished.
+    /// Blocks until the GPU has finished. With `options.clippingOverlay` the overlay is painted and its counts
+    /// are returned (nil otherwise).
     /// Throws `LIFRenderError` if the GPU work cannot be encoded or fails.
+    @discardableResult
     public func composite(textures: [MTLTexture], settings: [ChannelSettings], bitDepth: Int,
-                          into target: MTLTexture) throws {
-        let commandBuffer = try encode(textures: textures, settings: settings, bitDepth: bitDepth, into: target)
-        try run(commandBuffer)
+                          into target: MTLTexture, options: RenderOptions = RenderOptions()) throws -> ClippingCounts? {
+        let encoded = try encode(textures: textures, settings: settings, bitDepth: bitDepth, into: target,
+                                 options: options)
+        try run(encoded.commandBuffer)
+        return encoded.counters.map { readCounts($0, slots: min(textures.count, Self.maxChannels),
+                                                 pixels: target.width * target.height) }
     }
 
     /// Renders the composite into a new `CGImage` of `width*scale` x `height*scale` pixels (sRGB, RGBX).
     /// `scale` is 1 or 2 (nearest-neighbour upscale). Throws `LIFRenderError` on GPU/encode failure.
     public func render(textures: [MTLTexture], settings: [ChannelSettings], bitDepth: Int,
-                       width: Int, height: Int, scale: Int = 1) throws -> CGImage {
+                       width: Int, height: Int, scale: Int = 1, options: RenderOptions = RenderOptions()) throws -> CGImage {
+        try renderComposite(textures: textures, settings: settings, bitDepth: bitDepth, width: width, height: height,
+                            scale: scale, options: options).image
+    }
+
+    /// `render`, also returning the clipping overlay's counts when `options.clippingOverlay` is set.
+    public func renderComposite(textures: [MTLTexture], settings: [ChannelSettings], bitDepth: Int,
+                                width: Int, height: Int, scale: Int = 1,
+                                options: RenderOptions = RenderOptions()) throws -> CompositeOutput {
         precondition(scale == 1 || scale == 2, "scale must be 1 or 2")
         precondition(width > 0 && height > 0, "render size must be positive")
         let outW = width * scale, outH = height * scale
@@ -203,7 +235,9 @@ public final class CompositeRenderer {
             throw LIFRenderError.textureFailed
         }
 
-        let commandBuffer = try encode(textures: textures, settings: settings, bitDepth: bitDepth, into: target)
+        let encoded = try encode(textures: textures, settings: settings, bitDepth: bitDepth, into: target,
+                                 options: options)
+        let commandBuffer = encoded.commandBuffer
         if target.storageMode == .managed {
             guard let blit = commandBuffer.makeBlitCommandEncoder() else { throw LIFRenderError.encodeFailed }
             blit.synchronize(resource: target)
@@ -220,15 +254,29 @@ public final class CompositeRenderer {
         let provider = CGDataProvider(data: bytes as CFData)!
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
         let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue)
-        return CGImage(width: outW, height: outH, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bytesPerRow,
-                       space: colorSpace, bitmapInfo: bitmapInfo, provider: provider, decode: nil,
-                       shouldInterpolate: false, intent: .defaultIntent)!
+        let image = CGImage(width: outW, height: outH, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bytesPerRow,
+                            space: colorSpace, bitmapInfo: bitmapInfo, provider: provider, decode: nil,
+                            shouldInterpolate: false, intent: .defaultIntent)!
+        let clipping = encoded.counters.map { readCounts($0, slots: min(textures.count, Self.maxChannels),
+                                                         pixels: outW * outH) }
+        return CompositeOutput(image: image, clipping: clipping)
     }
 
-    /// Encodes the compositing pass; returns the (uncommitted) command buffer.
+    /// The clipping counters after the GPU finished (shared buffer, read directly).
+    private func readCounts(_ buffer: MTLBuffer, slots: Int, pixels: Int) -> ClippingCounts {
+        let n = Self.maxChannels
+        let raw = buffer.contents().bindMemory(to: UInt32.self, capacity: Self.clipCounterCount)
+        return ClippingCounts(below: (0..<slots).map { Int(raw[$0]) },
+                              atOrAbove: (0..<slots).map { Int(raw[n + $0]) },
+                              paintedBelow: Int(raw[2 * n]), paintedAtOrAbove: Int(raw[2 * n + 1]), pixels: pixels)
+    }
+
+    /// Encodes the compositing pass; returns the (uncommitted) command buffer and, with the clipping overlay on,
+    /// the zeroed counters buffer the pass fills.
     /// Throws `encodeFailed` if Metal cannot create a command buffer or encoder.
     private func encode(textures: [MTLTexture], settings: [ChannelSettings], bitDepth: Int,
-                        into target: MTLTexture) throws -> MTLCommandBuffer {
+                        into target: MTLTexture,
+                        options: RenderOptions) throws -> (commandBuffer: MTLCommandBuffer, counters: MTLBuffer?) {
         precondition(textures.count == settings.count, "one ChannelSettings per texture is required")
         precondition(target.pixelFormat == .rgba8Unorm, "target must be .rgba8Unorm")
         assert((1...16).contains(bitDepth), "unsupported bitDepth \(bitDepth)")
@@ -259,7 +307,17 @@ public final class CompositeRenderer {
         while uniforms.count < Self.maxChannels {
             uniforms.append(ChannelUniform(colorMin: .zero, maxV: 1, invGamma: 1, sampleScale: 255, visible: 0))
         }
-        var params = CompositeParams(channelCount: UInt32(count), srcWidth: UInt32(srcW), srcHeight: UInt32(srcH))
+        var params = CompositeParams(channelCount: UInt32(count), srcWidth: UInt32(srcW), srcHeight: UInt32(srcH),
+                                     flags: options.clippingOverlay ? Self.flagClippingOverlay : 0)
+        // A fresh, zeroed counters buffer per pass (72 bytes; passes may overlap on other threads).
+        var counters: MTLBuffer?
+        if options.clippingOverlay {
+            let zeros = [UInt32](repeating: 0, count: Self.clipCounterCount)
+            counters = zeros.withUnsafeBytes { raw in
+                device.makeBuffer(bytes: raw.baseAddress!, length: raw.count, options: .storageModeShared)
+            }
+            if counters == nil { throw LIFRenderError.encodeFailed }
+        }
 
         guard let commandBuffer = makeCommandBuffer(),
               let encoder = commandBuffer.makeComputeCommandEncoder() else {
@@ -274,6 +332,7 @@ public final class CompositeRenderer {
             encoder.setBytes(raw.baseAddress!, length: raw.count, index: 0)
         }
         encoder.setBytes(&params, length: MemoryLayout<CompositeParams>.stride, index: 1)
+        encoder.setBuffer(counters ?? placeholderCounters, offset: 0, index: 2)
 
         let w = pipeline.threadExecutionWidth
         let h = max(1, pipeline.maxTotalThreadsPerThreadgroup / w)
@@ -281,6 +340,6 @@ public final class CompositeRenderer {
         let groups = MTLSize(width: (target.width + w - 1) / w, height: (target.height + h - 1) / h, depth: 1)
         encoder.dispatchThreadgroups(groups, threadsPerThreadgroup: groupSize)
         encoder.endEncoding()
-        return commandBuffer
+        return (commandBuffer, counters)
     }
 }

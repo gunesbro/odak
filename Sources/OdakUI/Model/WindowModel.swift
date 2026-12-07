@@ -46,6 +46,8 @@ public final class WindowModel: ObservableObject {
 
     /// The image, slow-render pill and render failure (observed only by the viewport).
     public let canvas = CanvasModel()
+    /// The clipping overlay's numbers for the canvas legend and the channel cards.
+    public let clipping = ClippingReadout()
     /// Whether the canvas has keyboard focus in the key window (observed by the menu bar).
     public let canvasFocus = CanvasFocus()
     public let viewport = ViewportModel()
@@ -54,7 +56,7 @@ public final class WindowModel: ObservableObject {
     public let recents: RecentFiles
     /// Channel histograms of the plane on screen (observed only by the Channels tab).
     public let histograms = HistogramStore()
-    /// Solo / composite-off state of the channel panel.
+    /// The channel panel's solo / composite-off actions (the state is the document's).
     public let channelPanel = ChannelPanelModel()
     /// Runs exports and remembers the last choices (⌘E).
     public let exporter: ExportController
@@ -128,6 +130,7 @@ public final class WindowModel: ObservableObject {
         histograms.removeAll()
         toasts.dismiss()
         canvas.reset()
+        clipping.update(nil)
         selection = []
         backStack = []
         forwardStack = []
@@ -199,6 +202,7 @@ public final class WindowModel: ObservableObject {
             let canvas = self.canvas
             if let result {
                 canvas.deliver(result.image, revision: result.revision)
+                self.clipping.update(result.clipping)
                 self.viewport.setImageSize(CGSize(width: result.image.width, height: result.image.height))
             }
             let failure = doc.lastRenderFailure.map { UserFacingError($0) }
@@ -290,6 +294,26 @@ public final class WindowModel: ObservableObject {
     public func toggleChannel(_ c: Int) {
         guard let doc = document, doc.currentSettings.indices.contains(c) else { return }
         try? doc.setChannel(c, visible: !doc.currentSettings[c].visible)
+    }
+
+    /// View ▸ Show Clipping (S, toolbar).
+    public func toggleClipping() {
+        guard let doc = document else { return }
+        doc.clippingOverlay.toggle()
+    }
+
+    /// ⌥⌘1…9, ⌥-click, the card's Solo button: solo channel `c`, or leave solo when it already is.
+    public func soloChannel(_ c: Int) {
+        guard let doc = document, !isMultiSelect else { return }
+        doc.soloChannel(c)
+    }
+
+    /// Esc on the canvas, the solo chip: leave solo. Returns false when there was no solo to leave.
+    @discardableResult
+    public func exitSolo() -> Bool {
+        guard let doc = document, doc.soloedChannel != nil else { return false }
+        doc.exitSolo()
+        return true
     }
 
     // MARK: Export

@@ -128,45 +128,34 @@ public final class HistogramStore: ObservableObject {
     }
 }
 
-/// Channel-panel state that is not document state: the solo / composite-off isolation per series
-/// (`ChannelIsolation`; Task 14 replaces it with the real solo stack and undo).
+/// The channel panel's solo / composite-off / Hide Others actions. The state lives in the document
+/// (`OpenDocument.isolation`, shared with the menu bar and MCP `solo_channel`) and every action is one undo step;
+/// this only keeps the views' call sites in one place.
 @MainActor
-public final class ChannelPanelModel: ObservableObject {
-    @Published public private(set) var isolation: [Int: ChannelIsolation] = [:]
-
+public final class ChannelPanelModel {
     public init() {}
 
-    public func isComposite(series: Int) -> Bool { isolation[series] == nil }
+    public func isComposite(in document: OpenDocument) -> Bool { document.isolation[document.selectedSeries] == nil }
 
     public func solo(_ c: Int, in document: OpenDocument) {
-        let current = document.currentSettings.map(\.visible)
-        let result = ChannelIsolation.solo(c, current: current, state: isolation[document.selectedSeries])
-        isolation[document.selectedSeries] = result.state
-        Self.apply(result.visibility, to: document)
+        document.soloChannel(c)
     }
 
     public func setComposite(_ on: Bool, in document: OpenDocument) {
-        let current = document.currentSettings.map(\.visible)
-        let result = ChannelIsolation.setComposite(on, current: current, state: isolation[document.selectedSeries])
-        isolation[document.selectedSeries] = result.state
-        Self.apply(result.visibility, to: document)
+        document.setComposite(on)
     }
 
     public func hideOthers(_ c: Int, in document: OpenDocument) {
-        isolation[document.selectedSeries] = nil
-        Self.apply(ChannelIsolation.hideOthers(c, current: document.currentSettings.map(\.visible)), to: document)
+        document.hideOthers(c)
     }
 
-    /// A checkbox was ticked by hand: the isolation no longer describes what is shown.
-    public func setVisible(_ c: Int, _ visible: Bool, in document: OpenDocument) {
-        isolation[document.selectedSeries] = nil
-        try? document.setChannel(c, visible: visible)
-    }
-
-    static func apply(_ visibility: [Bool], to document: OpenDocument) {
-        let current = document.currentSettings
-        for (c, v) in visibility.enumerated() where current.indices.contains(c) && current[c].visible != v {
-            try? document.setChannel(c, visible: v)
+    /// A checkbox was clicked: ⌥-click solos the channel, a plain click shows or hides it (which ends a solo
+    /// that no longer matches, in the document).
+    public func setVisible(_ c: Int, _ visible: Bool, in document: OpenDocument, option: Bool = false) {
+        if option {
+            document.soloChannel(c)
+        } else {
+            try? document.setChannel(c, visible: visible)
         }
     }
 }

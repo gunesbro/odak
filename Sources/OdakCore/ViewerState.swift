@@ -55,6 +55,13 @@ public enum ViewerError: Error, Equatable {
     case unknownDocument(DocumentID)
 }
 
+/// One undo step's state: the display settings and solo state of one series. Small value data (a few channels).
+struct SettingsSnapshot: Equatable {
+    let series: Int
+    let settings: [ChannelSettings]
+    let isolation: ChannelIsolation?
+}
+
 /// The selection part of a document's state, mutated only through `OpenDocument.mutateView(_:)`.
 struct ViewSelection: Equatable {
     var series: Int
@@ -115,8 +122,21 @@ public final class OpenDocument: ObservableObject, Identifiable {
     @Published public var pan: CGPoint = .zero
     /// Description of the last failed sidecar write (nil after a successful one). Settings stay in memory.
     @Published public private(set) var lastSidecarError: String? = nil
-    /// Series whose auto-contrast was applied on first view (reserved for Task 14; persisted in the sidecar).
+    /// Series whose auto-contrast was applied when the file was opened (persisted in the sidecar as
+    /// `autoApplied`, so it is applied once per file, not on every open).
     public private(set) var autoApplied: Set<Int>
+    /// Clipping overlay: pixels below min blue, at or above max red (painted by the GPU compositor). Display
+    /// only: not saved, not undoable, never exported. Changing it re-renders.
+    @Published public var clippingOverlay = false {
+        didSet { if oldValue != clippingOverlay { revision &+= 1 } }
+    }
+    /// Solo / composite-off state per series. An entry is dropped as soon as the visibility no longer shows its
+    /// channel alone (a checkbox ticked by hand, `set_channel`), so it never describes something else.
+    @Published public private(set) var isolation: [Int: ChannelIsolation] = [:]
+    /// The step Edit ▸ Undo would revert (nil: nothing to undo).
+    @Published public private(set) var undoAction: UndoAction? = nil
+    /// The step Edit ▸ Redo would apply again (nil: nothing to redo).
+    @Published public private(set) var redoAction: UndoAction? = nil
     /// Bumped by every view or settings change. A `RenderResult` carries the revision it was rendered at.
     public private(set) var revision: UInt64 = 0
     /// Description of the last genuine `requestRender` failure; nil after a successful render. A request that
@@ -129,6 +149,10 @@ public final class OpenDocument: ObservableObject, Identifiable {
     private let sidecarWriter: SidecarWriter
     /// True when the sidecar on disk has a newer schema: it is neither applied nor overwritten.
     private let sidecarLocked: Bool
+    /// Series the sidecar had settings for when the document opened.
+    private let sidecarSeries: Set<Int>
+    /// Undo history of display settings (per document, bounded to 200 steps).
+    private var undoStack = UndoStack<SettingsSnapshot>()
     /// The in-flight `requestRender` task (latest wins).
     private var renderTask: Task<RenderResult, Error>?
     private var lastDeliveredRevision: UInt64?
@@ -148,6 +172,7 @@ public final class OpenDocument: ObservableObject, Identifiable {
         self.channelSettings = sidecar?.series.filter { file.series.indices.contains($0.key) } ?? [:]
         self.autoApplied = Set(sidecar?.autoApplied ?? [])
         self.sidecarLocked = sidecar?.unsupportedVersion != nil
+        self.sidecarSeries = Set(sidecar?.series.keys.map { $0 } ?? [])
         let first = file.series.indices.first { file.unreadable[file.series[$0].id] == nil } ?? 0
         self.selectedSeries = first
         self.z = file.series.isEmpty ? 0 : file.series[first].depth / 2
@@ -173,8 +198,11 @@ public final class OpenDocument: ObservableObject, Identifiable {
 
     /// The single entry point for every settings change (undo and sidecar saving hook in here).
     /// Applies `body` to the settings of `series` (default: the selected series), clamps the result to
-    /// the channels' bit depths and schedules a debounced sidecar save when anything changed.
-    func mutateSettings(series: Int? = nil, _ body: (inout [ChannelSettings]) -> Void) {
+    /// the channels' bit depths and, when anything changed, records an undo step (named `action`, or after what
+    /// changed), drops a solo state the new visibility no longer matches and schedules a debounced sidecar save.
+    /// Changes with the same `coalescing` key in a row are one undo step. Raw data is never touched.
+    func mutateSettings(series: Int? = nil, action: UndoAction? = nil, coalescing: String? = nil,
+                        recordUndo: Bool = true, _ body: (inout [ChannelSettings]) -> Void) {
         let index = series ?? selectedSeries
         guard file.series.indices.contains(index) else { return }
         let info = file.series[index]
@@ -186,7 +214,13 @@ public final class OpenDocument: ObservableObject, Identifiable {
             if channelSettings[index] == nil { channelSettings[index] = settings }
             return
         }
+        if recordUndo {
+            undoStack.record(SettingsSnapshot(series: index, settings: before, isolation: isolation[index]),
+                             action: action ?? UndoAction.inferred(from: before, to: settings), coalescing: coalescing)
+            publishUndoState()
+        }
         channelSettings[index] = settings
+        if let current = isolation[index], !current.describes(settings.map(\.visible)) { isolation[index] = nil }
         revision &+= 1
         scheduleSidecarSave()
     }
@@ -242,11 +276,14 @@ public final class OpenDocument: ObservableObject, Identifiable {
     /// Changes the given fields of channel `c` of the selected series; nil leaves a field unchanged.
     /// Setting `lut` without `customColor` clears any custom colour. Values are clamped:
     /// `0 ≤ min < max ≤ 2^bits − 1` (min yields when they collide) and gamma to `0.1…5`.
+    /// `action` names the undo step (default: after what changed); edits with the same `coalescing` key in a
+    /// row undo as one step (a colour panel being dragged).
     public func setChannel(_ c: Int, visible: Bool? = nil, lut: LUTPreset? = nil, customColor: SIMD3<Float>? = nil,
-                           min: Int? = nil, max: Int? = nil, gamma: Float? = nil) throws {
+                           min: Int? = nil, max: Int? = nil, gamma: Float? = nil, action: UndoAction? = nil,
+                           coalescing: String? = nil) throws {
         let count = seriesInfo.channels.count
         guard c >= 0, c < count else { throw LIFError.outOfRange("channel \(c) not in 0..<\(count)") }
-        mutateSettings { s in
+        mutateSettings(action: action, coalescing: coalescing) { s in
             if let visible { s[c].visible = visible }
             if let lut {
                 s[c].lut = lut
@@ -262,6 +299,10 @@ public final class OpenDocument: ObservableObject, Identifiable {
     /// Percentile stretch of one channel (nil: every channel) at the current Z. Histograms are computed
     /// off the main actor; the result is applied to the series that was selected when the call started.
     public func autoContrast(channel: Int? = nil, low: Double = 0.1, high: Double = 99.9) async throws {
+        try await autoContrast(channel: channel, low: low, high: high, recordUndo: true)
+    }
+
+    private func autoContrast(channel: Int?, low: Double, high: Double, recordUndo: Bool) async throws {
         let info = seriesInfo
         if let channel, !info.channels.indices.contains(channel) {
             throw LIFError.outOfRange("channel \(channel) not in 0..<\(info.channels.count)")
@@ -280,12 +321,148 @@ public final class OpenDocument: ObservableObject, Identifiable {
                 return AutoLimit(channel: c, min: r.min, max: r.max)
             }
         }.value
-        mutateSettings(series: series) { s in
+        mutateSettings(series: series, action: .autoContrast, recordUndo: recordUndo) { s in
             for limit in limits {
                 s[limit.channel].min = limit.min
                 s[limit.channel].max = limit.max
             }
         }
+    }
+
+    /// Zero-friction open: a per-channel 0.1–99.9 % auto-contrast of the shown series, once per file. Skipped when
+    /// the sidecar already had settings for the series, when it was applied before (`autoApplied`, saved in the
+    /// sidecar) or when the sidecar is from a newer version. Not an undo step: it is the starting point.
+    func applyAutoContrastOnOpen() async {
+        let series = selectedSeries
+        guard !sidecarLocked, !sidecarSeries.contains(series), !autoApplied.contains(series),
+              file.series.indices.contains(series), file.unreadable[file.series[series].id] == nil else { return }
+        do {
+            try await autoContrast(channel: nil, low: 0.1, high: 99.9, recordUndo: false)
+        } catch {
+            return   // the defaults stay; nothing to report on open
+        }
+        autoApplied.insert(series)
+        scheduleSidecarSave()
+    }
+
+    // MARK: Solo and palettes
+
+    /// The channel shown alone in the selected series (solo or composite off), or nil.
+    public var soloedChannel: Int? { isolation[selectedSeries]?.channel }
+
+    /// Solo `c`: show it alone; when it already is the solo channel, restore the visibility from before the solo.
+    /// One undo step. An index outside the series' channels is ignored (callers validate).
+    public func soloChannel(_ c: Int) {
+        guard seriesInfo.channels.indices.contains(c) else { return }
+        let series = selectedSeries
+        applyIsolation(ChannelIsolation.solo(c, current: currentSettings.map(\.visible), state: isolation[series]),
+                       series: series, action: .solo)
+    }
+
+    /// Leaves solo (or composite off), restoring the visibility from before it. Nothing happens without one.
+    public func exitSolo() {
+        guard let current = isolation[selectedSeries] else { return }
+        soloChannel(current.channel)
+    }
+
+    /// Composite on: restore the visibility from before composite off. Off: the first visible channel alone.
+    public func setComposite(_ on: Bool) {
+        let series = selectedSeries
+        applyIsolation(ChannelIsolation.setComposite(on, current: currentSettings.map(\.visible),
+                                                     state: isolation[series]),
+                       series: series, action: .visibility)
+    }
+
+    /// Hides every channel but `c` (not remembered: there is nothing to restore).
+    public func hideOthers(_ c: Int) {
+        guard seriesInfo.channels.indices.contains(c) else { return }
+        let visibility = ChannelIsolation.hideOthers(c, current: currentSettings.map(\.visible))
+        mutateSettings(action: .visibility) { s in
+            for (i, v) in visibility.enumerated() where s.indices.contains(i) { s[i].visible = v }
+        }
+        isolation[selectedSeries] = nil
+    }
+
+    private func applyIsolation(_ result: (visibility: [Bool], state: ChannelIsolation?), series: Int,
+                                action: UndoAction) {
+        mutateSettings(series: series, action: action) { s in
+            for (i, v) in result.visibility.enumerated() where s.indices.contains(i) { s[i].visible = v }
+        }
+        if isolation[series] != result.state { isolation[series] = result.state }
+    }
+
+    /// Recolours the visible channels of the selected series with `palette`, in channel order (all channels
+    /// when none is visible); hidden channels keep their colour. Custom colours are replaced. One undo step.
+    public func applyPalette(_ palette: Palette) {
+        let settings = currentSettings
+        var targets = settings.indices.filter { settings[$0].visible }
+        if targets.isEmpty { targets = Array(settings.indices) }
+        let luts = palette.luts(count: targets.count)
+        mutateSettings(action: .palette) { s in
+            for (k, c) in targets.enumerated() where s.indices.contains(c) {
+                s[c].lut = luts[k]
+                s[c].customColor = nil
+            }
+        }
+    }
+
+    // MARK: Undo
+
+    public var canUndo: Bool { undoStack.canUndo }
+    public var canRedo: Bool { undoStack.canRedo }
+
+    /// Groups the settings changes until `endBatch()` into one undo step (a slider or handle drag).
+    public func beginBatch() {
+        undoStack.beginBatch()
+    }
+
+    public func endBatch() {
+        undoStack.endBatch()
+    }
+
+    /// Reverts the last display-settings step (of any series of this document; its series is shown again) and
+    /// returns what it was, or nil when there is nothing to undo.
+    @discardableResult
+    public func undo() -> UndoAction? {
+        guard let top = undoStack.undoEntries.last else { return nil }
+        guard let entry = undoStack.undo(current: currentSnapshot(series: top.state.series)) else { return nil }
+        restore(entry.state)
+        publishUndoState()
+        return entry.action
+    }
+
+    /// Re-applies the last undone step and returns what it was, or nil when there is nothing to redo.
+    @discardableResult
+    public func redo() -> UndoAction? {
+        guard let top = undoStack.redoEntries.last else { return nil }
+        guard let entry = undoStack.redo(current: currentSnapshot(series: top.state.series)) else { return nil }
+        restore(entry.state)
+        publishUndoState()
+        return entry.action
+    }
+
+    private func currentSnapshot(series: Int) -> SettingsSnapshot {
+        let settings = channelSettings[series]
+            ?? (file.series.indices.contains(series) ? Self.defaultSettings(for: file.series[series]) : [])
+        return SettingsSnapshot(series: series, settings: settings, isolation: isolation[series])
+    }
+
+    private func restore(_ snapshot: SettingsSnapshot) {
+        let index = snapshot.series
+        guard file.series.indices.contains(index) else { return }
+        if index != selectedSeries, file.unreadable[file.series[index].id] == nil {
+            let depth = file.series[index].depth
+            mutateView { $0 = ViewSelection(series: index, z: depth / 2, t: 0, projection: .none) }
+        }
+        channelSettings[index] = Self.conform(snapshot.settings, to: file.series[index])
+        if isolation[index] != snapshot.isolation { isolation[index] = snapshot.isolation }
+        revision &+= 1
+        scheduleSidecarSave()
+    }
+
+    private func publishUndoState() {
+        if undoAction != undoStack.undoAction { undoAction = undoStack.undoAction }
+        if redoAction != undoStack.redoAction { redoAction = undoStack.redoAction }
     }
 
     // MARK: Rendering and export
@@ -297,7 +474,7 @@ public final class OpenDocument: ObservableObject, Identifiable {
         let request = makeRequest()
         let revision = self.revision
         let rendered = try await renderService.render(request, scale: scale)
-        return RenderResult(image: rendered.image, revision: revision)
+        return RenderResult(image: rendered.image, revision: revision, clipping: rendered.clipping)
     }
 
     /// The full plane (or max projection) composited at a reduced size, longer side at most `maxPixels`
@@ -306,7 +483,7 @@ public final class OpenDocument: ObservableObject, Identifiable {
         let request = makeRequest()
         let revision = self.revision
         let rendered = try await renderService.renderPreview(request, maxPixels: maxPixels)
-        return RenderResult(image: rendered.image, revision: revision)
+        return RenderResult(image: rendered.image, revision: revision, clipping: rendered.clipping)
     }
 
     /// Latest-wins render for the UI: cancels this document's previous in-flight `requestRender` and
@@ -320,7 +497,7 @@ public final class OpenDocument: ObservableObject, Identifiable {
         let service = renderService
         let task = Task<RenderResult, Error> {
             let rendered = try await service.render(request, scale: scale)
-            return RenderResult(image: rendered.image, revision: revision)
+            return RenderResult(image: rendered.image, revision: revision, clipping: rendered.clipping)
         }
         renderTask = task
         let outcome = await withTaskCancellationHandler {
@@ -362,7 +539,9 @@ public final class OpenDocument: ObservableObject, Identifiable {
     /// `export(_:to:options:)` so that file names derived from it match the content even when the view
     /// changes while the export is being prepared.
     public func exportSnapshot() -> ExportSnapshot {
-        ExportSnapshot(request: makeRequest())
+        var request = makeRequest()
+        request.options = RenderOptions()   // exports never show the clipping overlay
+        return ExportSnapshot(request: request)
     }
 
     /// Exports `snapshot` (see `export(to:options:)`).
@@ -430,7 +609,7 @@ public final class OpenDocument: ObservableObject, Identifiable {
 
     private func makeRequest() -> RenderRequest {
         RenderRequest(file: file, series: selectedSeries, z: z, t: t, projection: projection,
-                      settings: currentSettings)
+                      settings: currentSettings, options: RenderOptions(clippingOverlay: clippingOverlay))
     }
 
     private func ensureSettings(for series: Int) {
@@ -480,7 +659,8 @@ public final class OpenDocument: ObservableObject, Identifiable {
 /// All open documents. State only; opening parses the file off the main actor.
 @MainActor
 public final class ViewerState: ObservableObject {
-    public static let shared = ViewerState()
+    /// The app's documents (auto-contrast on open is on).
+    public static let shared = ViewerState(autoContrastOnOpen: true)
 
     @Published public private(set) var documents: [OpenDocument] = []
     @Published public var frontmost: DocumentID?
@@ -494,9 +674,14 @@ public final class ViewerState: ObservableObject {
     /// its sidecar, so turning the switch back on cannot overwrite a sidecar it never read. Documents already
     /// open when the switch is turned off keep saving until they close.
     public var sidecarEnabled = true
+    /// Zero-friction open: a file opened without saved settings for its first series gets a per-channel
+    /// 0.1–99.9 % auto-contrast once (`OpenDocument.applyAutoContrastOnOpen`). On in the app (`shared`); off by
+    /// default so other users of the core (tests, tools) see the file's defaults.
+    public var autoContrastOnOpen: Bool
 
-    public init(renderService: RenderService = RenderService()) {
+    public init(renderService: RenderService = RenderService(), autoContrastOnOpen: Bool = false) {
         self.renderService = renderService
+        self.autoContrastOnOpen = autoContrastOnOpen
     }
 
     /// Calls `handler` whenever a document is closed (after it left `documents`).
@@ -520,6 +705,8 @@ public final class ViewerState: ObservableObject {
         nextID += 1
         let document = OpenDocument(id: id, file: loaded.file, sidecar: loaded.sidecar, renderService: renderService)
         document.sidecarEnabled = sidecarEnabled
+        // Before the document is listed, so the first frame already shows the stretched contrast.
+        if autoContrastOnOpen { await document.applyAutoContrastOnOpen() }
         documents.append(document)
         frontmost = id
         return document

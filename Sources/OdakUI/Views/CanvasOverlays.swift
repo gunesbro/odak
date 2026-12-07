@@ -1,5 +1,6 @@
 import SwiftUI
 import LIFRender
+import OdakCore
 
 /// Dark translucent chrome used by every overlay on the (always black) canvas, in both appearances.
 private struct CanvasChrome: ViewModifier {
@@ -56,6 +57,95 @@ struct ZoomCapsule: View {
         .padding(.horizontal, 2)
         .frame(height: 28)
         .canvasChrome()
+    }
+}
+
+/// Top-left status chips (ClippingSolo board): the clipping legend while the overlay is on, and "Solo · Ch2" while a
+/// channel is shown alone (click it, or press Esc on the canvas, to leave solo). Observes only the document and the
+/// clipping numbers.
+struct CanvasStatusChips: View {
+    @ObservedObject var document: OpenDocument
+    @ObservedObject var clipping: ClippingReadout
+    let onExitSolo: () -> Void
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if document.clippingOverlay, let stats = clipping.stats {
+                ClippingLegend(stats: stats)
+            }
+            if let solo = document.soloedChannel, document.currentSettings.indices.contains(solo) {
+                SoloChip(name: ViewerFormat.channelName(solo, l10n: l10n),
+                         color: Color(rgb: ViewerFormat.swatch(document.currentSettings[solo])),
+                         onExit: onExitSolo)
+            }
+        }
+    }
+}
+
+/// "Clipping ■ 2.1% low ■ 0.4% high  S".
+struct ClippingLegend: View {
+    let stats: ClippingStats
+    @Environment(\.l10n) private var l10n
+
+    static let belowColor = Color(.sRGB, red: 64 / 255, green: 120 / 255, blue: 1, opacity: 1)
+    static let aboveColor = Color(.sRGB, red: 1, green: 64 / 255, blue: 48 / 255, opacity: 1)
+
+    var body: some View {
+        let low = ViewerFormat.percent(stats.below, locale: l10n.locale)
+        let high = ViewerFormat.percent(stats.atOrAbove, locale: l10n.locale)
+        HStack(spacing: 10) {
+            Text(l10n["Clipping"]).font(.system(size: 12, weight: .semibold))
+            HStack(spacing: 5) {
+                RoundedRectangle(cornerRadius: 2).fill(Self.belowColor).frame(width: 9, height: 9)
+                Text(l10n.format("%@ low", low)).font(.system(size: 11).monospacedDigit())
+            }
+            HStack(spacing: 5) {
+                RoundedRectangle(cornerRadius: 2).fill(Self.aboveColor).frame(width: 9, height: 9)
+                Text(l10n.format("%@ high", high)).font(.system(size: 11).monospacedDigit())
+            }
+            KeyCap("S")
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 28)
+        .canvasChrome()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(l10n.format("Clipping overlay: %@ of pixels below min, %@ at or above max", low, high))
+        .help(l10n["Show Clipping (S)"])
+    }
+}
+
+/// "■ Solo · Ch2  [× Exit Solo Esc]": clicking anywhere on it leaves solo.
+struct SoloChip: View {
+    let name: String
+    let color: Color
+    let onExit: () -> Void
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        Button(action: onExit) {
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 9, height: 9)
+                Text(l10n.format("Solo · %@", name)).font(.system(size: 12))
+                HStack(spacing: 5) {
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
+                    Text(l10n["Exit Solo"]).font(.system(size: 11))
+                    KeyCap("Esc")
+                }
+                .padding(.horizontal, 7)
+                .frame(height: 22)
+                .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.12)))
+            }
+            .padding(.leading, 10)
+            .padding(.trailing, 4)
+            .frame(height: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .canvasChrome()
+        .help(l10n["Exit Solo (Esc)"])
+        .accessibilityLabel(l10n.format("Solo · %@", name))
+        .accessibilityHint(l10n["Exit Solo"])
     }
 }
 

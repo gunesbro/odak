@@ -5,7 +5,7 @@ import QuartzCore
 /// Keys the canvas handles itself while it has keyboard focus (the View menu offers the same commands and
 /// shows these single-key shortcuts only while the canvas is focused, owner decision 1).
 enum CanvasKey: Equatable {
-    case previousSlice, nextSlice, toggleProjection, zoomIn
+    case previousSlice, nextSlice, toggleProjection, zoomIn, toggleClipping, exitSolo
 
     /// Plain keys the canvas handles while it is first responder (the menu's single-key shortcuts' fallback).
     static func plainKey(keyCode: UInt16, characters: String?, flags: NSEvent.ModifierFlags) -> CanvasKey? {
@@ -14,7 +14,13 @@ enum CanvasKey: Equatable {
         switch keyCode {
         case 123: return .previousSlice
         case 124: return .nextSlice
-        default: return characters?.lowercased() == "m" ? .toggleProjection : nil
+        case 53: return .exitSolo   // Esc
+        default:
+            switch characters?.lowercased() {
+            case "m": return .toggleProjection
+            case "s": return .toggleClipping
+            default: return nil
+            }
         }
     }
 
@@ -269,7 +275,7 @@ final class CanvasNSView: NSView {
 
     // MARK: Keys
 
-    /// Fallback for ←/→/M when the menu does not claim them.
+    /// Fallback for ←/→/M/S when the menu does not claim them, and Esc (leave solo).
     override func keyDown(with event: NSEvent) {
         if let key = CanvasKey.plainKey(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers,
                                         flags: event.modifierFlags) {

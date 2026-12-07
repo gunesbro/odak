@@ -8,9 +8,13 @@ import OdakCore
 ///
 /// Shortcut notes:
 /// - ⌘1…⌘9 toggle channels, so Actual Size uses ⌥⌘0 instead of ⌘1.
-/// - The single-key shortcuts (←, →, M) are attached only while the canvas has keyboard focus in the key
+/// - The single-key shortcuts (←, →, M, S) are attached only while the canvas has keyboard focus in the key
 ///   window with no sheet attached (owner decision 1, `CanvasFocus.shortcutsEnabled`); otherwise they would
-///   steal keys from the search and slice fields, the Open panel or a sheet's text fields.
+///   steal keys from the search and slice fields, the Open panel or a sheet's text fields. Esc (leave solo) is
+///   handled by the canvas itself.
+/// - ⌥⌘1…⌥⌘9 solo a channel (⌘1…⌘9 show or hide it).
+/// - Edit ▸ Undo/Redo act on the key window's document (display settings, named per step); while a text field
+///   is being edited they go to the text field instead.
 /// - ⌘= is a hidden alias of Zoom In, handled by the canvas as a key equivalent (`CanvasKey.keyEquivalent`).
 /// - `WindowModel` changes only on selection, history and sheet state, and `CanvasFocus` only on focus changes,
 ///   so rendered frames never re-evaluate the menu bar.
@@ -51,9 +55,10 @@ public struct OdakCommands: Commands {
             .disabled(window?.document == nil)
         }
 
-        // Edit: the system Undo/Redo items stay. They follow the key window's UndoManager and are disabled
-        // while there is nothing to undo. TODO(Task 14): register display-settings changes with the window's
-        // UndoManager so they become named ("Undo Gamma Change").
+        // Edit: Undo/Redo of the document's display settings ("Undo Gamma Change").
+        CommandGroup(replacing: .undoRedo) {
+            UndoMenuItems(l10n: l10n, window: window)
+        }
 
         // View
         CommandGroup(before: .sidebar) {
@@ -129,6 +134,9 @@ struct ViewMenuItems: View {
             Button(l10n["Previous Slice"]) {}.disabled(true)
             Button(l10n["Next Slice"]) {}.disabled(true)
             Button(l10n["Max Projection"]) {}.disabled(true)
+            Divider()
+            Button(l10n["Show Clipping"]) {}.disabled(true)
+            Menu(l10n["Palette"]) {}.disabled(true)
         }
         Divider()
         Toggle(l10n["Show Scale Bar"], isOn: $showScaleBar)
@@ -172,6 +180,16 @@ struct DocumentViewItems: View {
                     set: { try? document.setChannel(c, visible: $0) }))
                     .keyboardShortcut(KeyEquivalent(Character(String(c + 1))), modifiers: .command)
             }
+            Divider()
+            ForEach(Array(settings.prefix(9).indices), id: \.self) { c in
+                Toggle(l10n.format("Solo Ch%lld", c + 1), isOn: Binding(
+                    get: { document.soloedChannel == c },
+                    set: { _ in window.soloChannel(c) }))
+                    .keyboardShortcut(KeyEquivalent(Character(String(c + 1))), modifiers: [.command, .option])
+                    .disabled(window.isMultiSelect)
+            }
+            Button(l10n["Exit Solo"]) { window.exitSolo() }
+                .disabled(document.soloedChannel == nil)
         }
         Divider()
         Button(l10n["Previous Slice"]) { window.stepZ(by: -1) }
@@ -185,9 +203,69 @@ struct DocumentViewItems: View {
             set: { document.setProjection($0 ? .max : .none) }))
             .keyboardShortcut(canvas ? KeyboardShortcut("m", modifiers: []) : nil)
             .disabled(!hasZ)
+        Divider()
+        Toggle(l10n["Show Clipping"], isOn: Binding(
+            get: { document.clippingOverlay },
+            set: { document.clippingOverlay = $0 }))
+            .keyboardShortcut(canvas ? KeyboardShortcut("s", modifiers: []) : nil)
+        Menu(l10n["Palette"]) {
+            PaletteButtons(document: document, l10n: l10n)
+        }
     }
 
     private func channelTitle(_ index: Int, _ lut: LUTPreset) -> String {
         l10n.format("Ch%lld (%@)", index + 1, ViewerFormat.lutName(lut, l10n: l10n))
+    }
+}
+
+/// Edit ▸ Undo / Redo. With a document: its display-settings history, named per step ("Undo Gamma Change"). While
+/// a text field is being edited, and in windows without a document (Settings), they go to the responder chain, so
+/// typing keeps its own undo.
+struct UndoMenuItems: View {
+    let l10n: L10n
+    let window: WindowModel?
+
+    var body: some View {
+        if let document = window?.document {
+            DocumentUndoItems(l10n: l10n, document: document)
+        } else {
+            Button(l10n["Undo"]) { TextEditingUndo.send(redo: false, onlyWhileEditing: false) }
+                .keyboardShortcut("z")
+            Button(l10n["Redo"]) { TextEditingUndo.send(redo: true, onlyWhileEditing: false) }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+        }
+    }
+}
+
+/// Observes the document so the titles and enabled states follow its history.
+struct DocumentUndoItems: View {
+    let l10n: L10n
+    @ObservedObject var document: OpenDocument
+
+    var body: some View {
+        Button(UndoTitles.undo(document.undoAction, l10n: l10n)) {
+            if !TextEditingUndo.send(redo: false, onlyWhileEditing: true) { document.undo() }
+        }
+        .keyboardShortcut("z")
+        .disabled(document.undoAction == nil)
+        Button(UndoTitles.redo(document.redoAction, l10n: l10n)) {
+            if !TextEditingUndo.send(redo: true, onlyWhileEditing: true) { document.redo() }
+        }
+        .keyboardShortcut("z", modifiers: [.command, .shift])
+        .disabled(document.redoAction == nil)
+    }
+}
+
+/// Sends undo:/redo: down the responder chain (text fields' own undo).
+@MainActor
+enum TextEditingUndo {
+    /// With `onlyWhileEditing`, only when the key window's first responder is an editable text view (a field being
+    /// edited); returns whether it was sent.
+    @discardableResult
+    static func send(redo: Bool, onlyWhileEditing: Bool) -> Bool {
+        if onlyWhileEditing {
+            guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isEditable else { return false }
+        }
+        return NSApp.sendAction(redo ? Selector(("redo:")) : Selector(("undo:")), to: nil, from: nil)
     }
 }

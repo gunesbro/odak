@@ -148,8 +148,10 @@ public struct MainWindow: View {
         ToolbarItemGroup(placement: .primaryAction) {
             if let doc = model.document {
                 ProjectionPicker(document: doc, disabled: model.isMultiSelect)
+                ClippingToggle(document: doc)
             } else {
                 ProjectionPickerDisabled()
+                ClippingToggleDisabled()
             }
             Button { model.showMetadata() } label: { Image(systemName: "info.circle") }
                 .help(l10n["Metadata (⌘I)"])
@@ -207,6 +209,36 @@ struct ProjectionPicker: View {
     }
 }
 
+/// Toolbar: Show Clipping (S), pressed while the overlay is on.
+struct ClippingToggle: View {
+    @ObservedObject var document: OpenDocument
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        Toggle(isOn: $document.clippingOverlay) {
+            Label(l10n["Show Clipping"], systemImage: "square.split.diagonal")
+        }
+        .toggleStyle(.button)
+        .labelStyle(.iconOnly)
+        .help(l10n["Show Clipping (S)"])
+        .accessibilityLabel(l10n["Show Clipping"])
+    }
+}
+
+struct ClippingToggleDisabled: View {
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        Toggle(isOn: .constant(false)) {
+            Label(l10n["Show Clipping"], systemImage: "square.split.diagonal")
+        }
+        .toggleStyle(.button)
+        .labelStyle(.iconOnly)
+        .help(l10n["Show Clipping (S)"])
+        .disabled(true)
+    }
+}
+
 struct ProjectionPickerDisabled: View {
     @Environment(\.l10n) private var l10n
 
@@ -230,7 +262,7 @@ struct ViewerDetail: View {
 
     var body: some View {
         let series = document.seriesInfo
-        ViewportView(model: model, canvas: model.canvas, probe: model.probe,
+        ViewportView(model: model, document: document, canvas: model.canvas, probe: model.probe,
                      pixelSizeMicrons: series.pixelSizeMicrons.x,
                      accessibilityLabel: ViewerFormat.canvasAccessibilityLabel(
                         name: series.name, z: document.z, depth: series.depth,
@@ -257,6 +289,8 @@ struct WindowZBar: View {
 /// the viewport; `model` is not observed here, it only receives events.
 struct ViewportView: View {
     let model: WindowModel
+    /// Not observed here: the status chips observe it themselves.
+    let document: OpenDocument
     @ObservedObject var canvas: CanvasModel
     @ObservedObject var probe: PixelProbe
     let pixelSizeMicrons: Double
@@ -272,6 +306,10 @@ struct ViewportView: View {
                     onKey: { handle($0) })
             .overlay(alignment: .topTrailing) {
                 ZoomCapsule(viewport: model.viewport).padding(12)
+            }
+            .overlay(alignment: .topLeading) {
+                CanvasStatusChips(document: document, clipping: model.clipping) { model.exitSolo() }
+                    .padding(12)
             }
             .overlay(alignment: .bottomTrailing) {
                 if showScaleBar, canvas.image != nil {
@@ -308,6 +346,8 @@ struct ViewportView: View {
         case .nextSlice: model.stepZ(by: 1)
         case .toggleProjection: model.toggleProjection()
         case .zoomIn: model.viewport.zoomIn()
+        case .toggleClipping: model.toggleClipping()
+        case .exitSolo: model.exitSolo()
         }
     }
 }

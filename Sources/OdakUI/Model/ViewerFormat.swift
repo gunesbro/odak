@@ -86,6 +86,14 @@ public enum ViewerFormat {
         scale.formatted(.percent.precision(.fractionLength(0)).locale(locale))
     }
 
+    /// A clipped fraction (0…1) with one decimal: "2.1%" ("%2,1" in Turkish). A fraction that is not zero but
+    /// rounds to it shows as "<0.1%", so a few clipped pixels are never reported as none.
+    public static func percent(_ fraction: Double, locale: Locale) -> String {
+        let style = FloatingPointFormatStyle<Double>.Percent(locale: locale).precision(.fractionLength(1))
+        if fraction > 0, fraction < 0.0005 { return "<" + 0.001.formatted(style) }
+        return max(fraction, 0).formatted(style)
+    }
+
     /// "192 MB".
     public static func fileSize(_ bytes: Int64, locale: Locale) -> String {
         bytes.formatted(.byteCount(style: .file).locale(locale))

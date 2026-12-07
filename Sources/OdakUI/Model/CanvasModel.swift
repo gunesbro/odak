@@ -97,3 +97,26 @@ public final class CanvasFocus: ObservableObject {
         if active != isActive { isActive = active }
     }
 }
+
+/// The clipping overlay's latest numbers (canvas legend, channel cards). Rounded to 0.01 % so frames that do not
+/// change what is shown publish nothing; its own object so that only the legend and the Channels tab observe it.
+@MainActor
+public final class ClippingReadout: ObservableObject {
+    @Published public private(set) var stats: ClippingStats?
+
+    public init() {}
+
+    /// The counts of a delivered frame (nil: the overlay was off).
+    func update(_ new: ClippingStats?) {
+        let rounded = new.map(Self.rounded)
+        if rounded != stats { stats = rounded }
+    }
+
+    nonisolated static func rounded(_ stats: ClippingStats) -> ClippingStats {
+        func r(_ f: Double) -> Double { (f * 10_000).rounded() / 10_000 }
+        return ClippingStats(below: r(stats.below), atOrAbove: r(stats.atOrAbove),
+                             channels: stats.channels.mapValues {
+                                 ClippingStats.Channel(below: r($0.below), atOrAbove: r($0.atOrAbove))
+                             })
+    }
+}

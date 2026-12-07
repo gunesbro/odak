@@ -11,7 +11,9 @@ import OdakCore
 struct ChannelsTab: View {
     @ObservedObject var document: OpenDocument
     @ObservedObject var histograms: HistogramStore
-    @ObservedObject var panel: ChannelPanelModel
+    let panel: ChannelPanelModel
+    /// The clipping overlay's numbers (published only when they change by 0.01 %).
+    @ObservedObject var clipping: ClippingReadout
     @AppStorage("showScaleBar") private var showScaleBar = true
     @Environment(\.l10n) private var l10n
 
@@ -24,10 +26,11 @@ struct ChannelsTab: View {
                 ForEach(series.channels.indices, id: \.self) { c in
                     ChannelCard(document: document, channel: c, bins: histograms.plane == plane ? histograms.bins[c] : nil,
                                 computingProjection: histograms.plane == plane && histograms.isComputingProjection,
-                                panel: panel)
+                                panel: panel,
+                                clip: document.clippingOverlay ? clipping.stats?.channels[c] : nil)
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    Toggle(isOn: Binding(get: { panel.isComposite(series: document.selectedSeries) },
+                    Toggle(isOn: Binding(get: { panel.isComposite(in: document) },
                                          set: { panel.setComposite($0, in: document) })) {
                         Text(l10n["Merge channels (composite)"])
                     }
@@ -69,6 +72,8 @@ struct ChannelCard: View {
     /// The max-projection histogram is still being computed (the plane's is shown meanwhile).
     var computingProjection = false
     let panel: ChannelPanelModel
+    /// Clipped fractions of this channel while the clipping overlay is on.
+    var clip: ClippingStats.Channel? = nil
     @Environment(\.l10n) private var l10n
     @State private var throttle = ChannelThrottle()
     @State private var autoRunning = false
@@ -80,62 +85,86 @@ struct ChannelCard: View {
     private var topValue: Int { (1 << min(max(info.bitDepth, 1), 16)) - 1 }
     private var name: String { ViewerFormat.channelName(channel, l10n: l10n) }
 
+    /// The solo channel when it is another one and this channel is hidden by it (the card is collapsed).
+    private var mutedBySolo: Int? {
+        guard let solo = document.soloedChannel, solo != channel, !settings.visible else { return nil }
+        return solo
+    }
+
     var body: some View {
         let s = settings
         let swatch = Color(rgb: ViewerFormat.swatch(s))
+        let muted = mutedBySolo
         VStack(alignment: .leading, spacing: 9) {
-            header(s, swatch: swatch)
-            HistogramRangeView(bins: bins, color: swatch, minValue: s.min, maxValue: s.max, topValue: topValue,
-                               channelName: name,
-                               onChange: { lo, hi in throttle.submit(ChannelEdit(document: document, series: document.selectedSeries, channel: channel,
-                                                                               min: lo, max: hi)) },
-                               onEnd: { throttle.end() },
-                               onReset: { lo, hi in try? document.setChannel(channel, min: lo, max: hi) })
-                .frame(height: 52)
-                .overlay(alignment: .topTrailing) {
-                    if computingProjection {
-                        ProgressView().controlSize(.mini).padding(4)
-                            .help(l10n["Computing the max projection histogram…"])
-                            .accessibilityLabel(l10n["Computing the max projection histogram…"])
-                    }
-                }
-            rangeFields(s)
-            gammaRow(s)
-            HStack(spacing: 6) {
-                Button(l10n["Auto"]) { runAuto() }
-                    .controlSize(.small)
-                    .disabled(autoRunning)
-                    .help(l10n["Stretch the range to the 0.1–99.9 % percentiles of this slice"])
-                Button(l10n["Reset"]) { reset() }
-                    .controlSize(.small)
-                    .buttonStyle(.borderless)
+            header(s, swatch: swatch, muted: muted != nil)
+            if let muted {
+                Text(l10n.format("Hidden while %@ is solo · Esc to exit", ViewerFormat.channelName(muted, l10n: l10n)))
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
-                    .help(l10n["Full range and gamma 1"])
-                Spacer()
-                if channel < 9 {
-                    KeyCap("⌘\(channel + 1)")
-                        .foregroundStyle(.secondary)
-                        .help(l10n.format("Show or hide %@ (⌘%lld)", name, channel + 1))
-                }
+            } else {
+                controls(s, swatch: swatch)
             }
         }
-        .padding(EdgeInsets(top: 10, leading: 12, bottom: 12, trailing: 12))
+        .padding(EdgeInsets(top: 10, leading: 12, bottom: muted != nil ? 10 : 12, trailing: 12))
         .background(CardBackground())
-        .opacity(s.visible ? 1 : 0.6)
+        .opacity(s.visible || muted != nil ? 1 : 0.6)
         .contextMenu { contextMenu(s) }
-        .onDisappear { ColourPanelBridge.shared.release(owner: colourOwner) }
+        .onDisappear {
+            throttle.end()
+            ColourPanelBridge.shared.release(owner: colourOwner)
+        }
         .onChange(of: document.selectedSeries) { ColourPanelBridge.shared.release(owner: colourOwner) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(name)
     }
 
+    @ViewBuilder
+    private func controls(_ s: ChannelSettings, swatch: Color) -> some View {
+        HistogramRangeView(bins: bins, color: swatch, minValue: s.min, maxValue: s.max, topValue: topValue,
+                           channelName: name, clippingTint: clip != nil,
+                           onChange: { lo, hi in throttle.submit(ChannelEdit(document: document, series: document.selectedSeries, channel: channel,
+                                                                           min: lo, max: hi)) },
+                           onEnd: { throttle.end() },
+                           onReset: { lo, hi in try? document.setChannel(channel, min: lo, max: hi) })
+            .frame(height: 52)
+            .overlay(alignment: .topTrailing) {
+                if computingProjection {
+                    ProgressView().controlSize(.mini).padding(4)
+                        .help(l10n["Computing the max projection histogram…"])
+                        .accessibilityLabel(l10n["Computing the max projection histogram…"])
+                }
+            }
+        rangeFields(s)
+        gammaRow(s)
+        HStack(spacing: 6) {
+            Button(l10n["Auto"]) { runAuto() }
+                .controlSize(.small)
+                .disabled(autoRunning)
+                .help(l10n["Stretch the range to the 0.1–99.9 % percentiles of this slice"])
+            Button(l10n["Reset"]) { reset() }
+                .controlSize(.small)
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help(l10n["Full range and gamma 1"])
+            Spacer()
+            if channel < 9 {
+                KeyCap("⌘\(channel + 1)")
+                    .foregroundStyle(.secondary)
+                    .help(l10n.format("Show or hide %@ (⌘%lld)", name, channel + 1))
+            }
+        }
+    }
+
     // MARK: Parts
 
-    private func header(_ s: ChannelSettings, swatch: Color) -> some View {
+    private func header(_ s: ChannelSettings, swatch: Color, muted: Bool) -> some View {
         HStack(spacing: 9) {
-            Toggle(isOn: Binding(get: { s.visible }, set: { panel.setVisible(channel, $0, in: document) })) {
+            Toggle(isOn: Binding(get: { s.visible }, set: {
+                panel.setVisible(channel, $0, in: document, option: NSEvent.modifierFlags.contains(.option))
+            })) {
                 HStack(spacing: 8) {
                     RoundedRectangle(cornerRadius: 3).fill(swatch).frame(width: 12, height: 12)
+                        .opacity(muted ? 0.45 : 1)
                         .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Color.primary.opacity(0.15), lineWidth: 0.5))
                     Text(verbatim: name).font(.system(size: 13, weight: .semibold))
                     Text(l10n.format("%lld bit", info.bitDepth))
@@ -144,10 +173,32 @@ struct ChannelCard: View {
                 }
             }
             .toggleStyle(.checkbox)
-            .help(l10n.format("Show or hide %@ (⌘%lld)", name, channel + 1))
+            .help(l10n.format("Show or hide %@ (⌘%lld); ⌥-click to solo", name, channel + 1))
             Spacer(minLength: 4)
+            soloButton
             colourMenu(s)
         }
+    }
+
+    /// Solo (pressed while this channel is the solo channel); the same as ⌥-clicking the checkbox.
+    private var soloButton: some View {
+        let soloed = document.soloedChannel == channel
+        return Button { panel.solo(channel, in: document) } label: {
+            Text(l10n["Solo"])
+                .font(.system(size: 11))
+                .padding(.horizontal, 7)
+                .frame(height: 22)
+                .foregroundStyle(soloed ? Color.white : Color.secondary)
+                .background(RoundedRectangle(cornerRadius: 5)
+                    .fill(soloed ? Color.accentColor : Color.clear))
+                .overlay(RoundedRectangle(cornerRadius: 5)
+                    .strokeBorder(soloed ? Color.clear : Color.secondary.opacity(0.5), lineWidth: 0.5))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(channel < 9 ? l10n.format("Solo Channel (⌥⌘%lld)", channel + 1) : l10n["Solo Channel"])
+        .accessibilityLabel(l10n.format("Solo %@", name))
+        .accessibilityAddTraits(soloed ? .isSelected : [])
     }
 
     private func colourMenu(_ s: ChannelSettings) -> some View {
@@ -173,6 +224,11 @@ struct ChannelCard: View {
         }
         Divider()
         Button(l10n["Custom…"]) { openColourPanel(s) }
+        Divider()
+        // Whole-series palettes (colour-blind safe first); they recolour every visible channel.
+        Section(l10n["Palettes (all visible channels)"]) {
+            PaletteButtons(document: document, l10n: l10n)
+        }
     }
 
     private func rangeFields(_ s: ChannelSettings) -> some View {
@@ -182,6 +238,17 @@ struct ChannelCard: View {
                 try? document.setChannel(channel, min: $0)
             }
             Spacer(minLength: 8)
+            if let clip {
+                let low = ViewerFormat.percent(clip.below, locale: l10n.locale)
+                let high = ViewerFormat.percent(clip.atOrAbove, locale: l10n.locale)
+                Text(verbatim: "▼ \(low)  ▲ \(high)")
+                    .font(.system(size: 11).monospacedDigit())
+                    .lineLimit(1)
+                    .fixedSize()
+                    .help(l10n.format("%@ of pixels below min, %@ at or above max", low, high))
+                    .accessibilityLabel(l10n.format("Clipping: %@ of pixels below min, %@ at or above max", low, high))
+                Spacer(minLength: 8)
+            }
             Text(l10n["Max"])
             IntField(value: s.max, range: 0...topValue, label: l10n.format("%@ maximum", name)) {
                 try? document.setChannel(channel, max: $0)
@@ -208,7 +275,8 @@ struct ChannelCard: View {
 
     @ViewBuilder
     private func contextMenu(_ s: ChannelSettings) -> some View {
-        Button(l10n["Solo"]) { panel.solo(channel, in: document) }
+        Toggle(l10n["Solo"], isOn: Binding(get: { document.soloedChannel == channel },
+                                           set: { _ in panel.solo(channel, in: document) }))
         Button(l10n["Hide Others"]) { panel.hideOthers(channel, in: document) }
         Divider()
         Button(l10n["Reset"]) { reset() }
@@ -219,7 +287,7 @@ struct ChannelCard: View {
         Button(l10n["Paste Settings"]) {
             guard let pasted = ChannelClipboard.paste() else { return }
             try? document.setChannel(channel, lut: pasted.lut, customColor: pasted.customColor,
-                                     min: pasted.min, max: pasted.max, gamma: pasted.gamma)
+                                     min: pasted.min, max: pasted.max, gamma: pasted.gamma, action: .paste)
         }
         .disabled(!ChannelClipboard.hasSettings)
     }
@@ -227,7 +295,7 @@ struct ChannelCard: View {
     // MARK: Actions
 
     private func reset() {
-        try? document.setChannel(channel, min: 0, max: topValue, gamma: 1)
+        try? document.setChannel(channel, min: 0, max: topValue, gamma: 1, action: .reset)
     }
 
     private func runAuto() {
@@ -245,9 +313,12 @@ struct ChannelCard: View {
         let series = document.selectedSeries
         ColourPanelBridge.shared.open(owner: colourOwner, document: document, initial: initial) { colour in
             guard let rgb = colour.usingColorSpace(.sRGB) else { return }
+            // The colour panel has no drag start or end: consecutive colours of this channel are one undo step.
             throttle.submit(ChannelEdit(document: document, series: series, channel: channel,
                                         customColor: SIMD3(Float(rgb.redComponent), Float(rgb.greenComponent),
-                                                           Float(rgb.blueComponent))))
+                                                           Float(rgb.blueComponent)),
+                                        coalescing: "colour-panel-\(series)-\(channel)"),
+                            batch: false)
         }
     }
 }
@@ -276,29 +347,59 @@ struct ChannelEdit {
     var max: Int? = nil
     var gamma: Float? = nil
     var customColor: SIMD3<Float>? = nil
+    /// Undo coalescing key (edits without a drag start/end, e.g. the colour panel).
+    var coalescing: String? = nil
 
     @MainActor
     func apply() {
         guard document.selectedSeries == series else { return }
-        try? document.setChannel(channel, customColor: customColor, min: min, max: max, gamma: gamma)
+        try? document.setChannel(channel, customColor: customColor, min: min, max: max, gamma: gamma,
+                                 coalescing: coalescing)
     }
 }
 
-/// Holds a card's drag throttle (at most one `setChannel` per display frame while dragging). Created
-/// non-isolated (it is a `@State` initial value); used only on the main actor.
+/// Holds a card's drag throttle (at most one `setChannel` per display frame while dragging). A drag is one undo
+/// step: the first edit opens a batch on the document (`beginBatch`) and `end()` closes it. Created non-isolated
+/// (it is a `@State` initial value); used only on the main actor.
 final class ChannelThrottle {
     private var sender: ThrottledSender<ChannelEdit>?
+    /// The document with an open undo batch (from the first edit of a drag until `end()`).
+    private var batchDocument: OpenDocument?
 
     init() {}
 
+    /// `batch: false` for edits that have no end (the colour panel); they coalesce by `ChannelEdit.coalescing`.
     @MainActor
-    func submit(_ edit: ChannelEdit) {
+    func submit(_ edit: ChannelEdit, batch: Bool = true) {
+        if batch, batchDocument == nil {
+            edit.document.beginBatch()
+            batchDocument = edit.document
+        }
         if sender == nil { sender = ThrottledSender<ChannelEdit> { $0.apply() } }
         sender?.submit(edit)
     }
 
+    /// The drag ended: deliver the held value, then close the undo batch.
     @MainActor
-    func end() { sender?.end() }
+    func end() {
+        sender?.end()
+        batchDocument?.endBatch()
+        batchDocument = nil
+    }
+}
+
+/// View ▸ Palette and the colour menu's palette items: recolour the visible channels of the shown series.
+struct PaletteButtons: View {
+    let document: OpenDocument
+    /// Passed in: the menu bar has no `\.l10n` environment.
+    let l10n: L10n
+
+    var body: some View {
+        Button(l10n["Publication-Safe Palette"]) { document.applyPalette(.publicationSafe) }
+            .help(l10n["Colour-blind safe: magenta, green, cyan, yellow"])
+        Button(l10n["RGB Palette"]) { document.applyPalette(.rgb) }
+        Button(l10n["Greyscale Palette"]) { document.applyPalette(.grey) }
+    }
 }
 
 // MARK: - Histogram with range handles
@@ -314,6 +415,8 @@ struct HistogramRangeView: View {
     /// Largest sample value of the channel's bit depth.
     let topValue: Int
     let channelName: String
+    /// Clipping overlay on: the excluded ranges are tinted blue (below min) and red (above max), as on the canvas.
+    var clippingTint = false
     /// A handle moved (live, throttled by the caller).
     let onChange: (_ min: Int?, _ max: Int?) -> Void
     let onEnd: () -> Void
@@ -326,6 +429,8 @@ struct HistogramRangeView: View {
     @Environment(\.l10n) private var l10n
 
     private static let barCount = 64
+    private static let belowTint = Color(.sRGB, red: 64 / 255, green: 120 / 255, blue: 1, opacity: 0.42)
+    private static let aboveTint = Color(.sRGB, red: 1, green: 64 / 255, blue: 48 / 255, opacity: 0.45)
 
     var body: some View {
         GeometryReader { geo in
@@ -337,9 +442,10 @@ struct HistogramRangeView: View {
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.08))
                 bars(width: width, height: geo.size.height, loX: loX, hiX: hiX)
-                // Dim the excluded ranges.
-                Rectangle().fill(Color.black.opacity(0.35)).frame(width: max(loX, 0))
-                Rectangle().fill(Color.black.opacity(0.35)).frame(width: max(geo.size.width - hiX, 0))
+                // Dim the excluded ranges (tinted like the overlay while it is on).
+                Rectangle().fill(clippingTint ? Self.belowTint : Color.black.opacity(0.35)).frame(width: max(loX, 0))
+                Rectangle().fill(clippingTint ? Self.aboveTint : Color.black.opacity(0.35))
+                    .frame(width: max(geo.size.width - hiX, 0))
                     .offset(x: hiX)
                 handle(.min, x: loX, height: geo.size.height, value: lo)
                 handle(.max, x: hiX, height: geo.size.height, value: hi)

@@ -24,8 +24,50 @@ struct RenderRequest: @unchecked Sendable {
     let projection: ProjectionMode
     /// One entry per channel of the series.
     let settings: [ChannelSettings]
+    /// Display-only options (the clipping overlay). Exports ignore them.
+    var options = RenderOptions()
 
     var info: LIFSeries { file.series[series] }
+}
+
+/// The clipping overlay's counts as fractions of the image, per channel index of the series. Pure value data.
+public struct ClippingStats: Equatable, Sendable {
+    public struct Channel: Equatable, Sendable {
+        /// Fraction (0…1) of pixels whose sample is below min.
+        public var below: Double
+        /// Fraction (0…1) of pixels whose sample is at or above max.
+        public var atOrAbove: Double
+
+        public init(below: Double, atOrAbove: Double) {
+            self.below = below
+            self.atOrAbove = atOrAbove
+        }
+    }
+
+    /// Fraction of pixels the overlay paints blue (some visible channel below min, none at or above max).
+    public var below: Double
+    /// Fraction of pixels the overlay paints red (some visible channel at or above max).
+    public var atOrAbove: Double
+    /// Per visible channel (series channel index).
+    public var channels: [Int: Channel]
+
+    public init(below: Double, atOrAbove: Double, channels: [Int: Channel]) {
+        self.below = below
+        self.atOrAbove = atOrAbove
+        self.channels = channels
+    }
+
+    /// Fractions from GPU counts; `channels[i]` is the series channel index of composited texture `i`.
+    init(_ counts: ClippingCounts, channels: [Int]) {
+        let total = Double(max(counts.pixels, 1))
+        var perChannel: [Int: Channel] = [:]
+        for (slot, c) in channels.enumerated() where slot < counts.below.count {
+            perChannel[c] = Channel(below: Double(counts.below[slot]) / total,
+                                    atOrAbove: Double(counts.atOrAbove[slot]) / total)
+        }
+        self.init(below: Double(counts.paintedBelow) / total, atOrAbove: Double(counts.paintedAtOrAbove) / total,
+                  channels: perChannel)
+    }
 }
 
 /// A rendered image handed back to the main actor.
@@ -33,6 +75,8 @@ struct RenderRequest: @unchecked Sendable {
 /// `@unchecked Sendable`: `CGImage` is immutable once created.
 struct RenderedImage: @unchecked Sendable {
     let image: CGImage
+    /// The clipping overlay's counts (nil when it was off).
+    var clipping: ClippingStats? = nil
 }
 
 /// A rendered view of a document, tagged with the document `revision` its request was taken at.
@@ -41,10 +85,13 @@ struct RenderedImage: @unchecked Sendable {
 public struct RenderResult: @unchecked Sendable {
     public let image: CGImage
     public let revision: UInt64
+    /// What the clipping overlay painted, when it was on (nil otherwise).
+    public let clipping: ClippingStats?
 
-    public init(image: CGImage, revision: UInt64) {
+    public init(image: CGImage, revision: UInt64, clipping: ClippingStats? = nil) {
         self.image = image
         self.revision = revision
+        self.clipping = clipping
     }
 }
 
@@ -259,8 +306,10 @@ public actor RenderService {
         try validate(scale: scale)
         var visible = request.settings.indices.filter { request.settings[$0].visible }
         if visible.isEmpty { visible = [0] }   // nothing visible: render black (channel 0, visible = false)
-        return RenderedImage(image: try composite(request, channels: visible,
-                                                  settings: visible.map { request.settings[$0] }, scale: scale))
+        let output = try composite(request, channels: visible, settings: visible.map { request.settings[$0] },
+                                   scale: scale, options: request.options)
+        return RenderedImage(image: output.image,
+                             clipping: output.clipping.map { ClippingStats($0, channels: visible) })
     }
 
     /// Largest plane side the viewer shows in one piece (Metal's texture limit on Apple GPUs; no tiling yet).
@@ -292,8 +341,8 @@ public actor RenderService {
         desc.usage = [.shaderWrite, .shaderRead]
         desc.resourceOptions = device.hasUnifiedMemory ? .storageModeShared : .storageModeManaged
         guard let target = device.makeTexture(descriptor: desc) else { throw LIFRenderError.textureFailed }
-        try renderer.composite(textures: textures, settings: visible.map { request.settings[$0] },
-                               bitDepth: min(max(bitDepth, 1), 16), into: target)
+        let counts = try renderer.composite(textures: textures, settings: visible.map { request.settings[$0] },
+                                            bitDepth: min(max(bitDepth, 1), 16), into: target, options: request.options)
         if target.storageMode == .managed {
             // Discrete GPUs: copy the result back to the CPU side before reading it.
             if previewQueue == nil { previewQueue = device.makeCommandQueue() }
@@ -318,7 +367,7 @@ public actor RenderService {
                                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
                                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
         else { throw LIFRenderError.encodeFailed }
-        return RenderedImage(image: image)
+        return RenderedImage(image: image, clipping: counts.map { ClippingStats($0, channels: visible) })
     }
 
     /// Composites the image(s) of a rendered export (`.jpeg`, `.png`, `.tiff8`) on the GPU. Scale bars,
@@ -345,7 +394,9 @@ public actor RenderService {
             jobs.append((urls[0], visible, visible.map { request.settings[$0] }, names))
         }
         return try jobs.map { job -> RenderedExport in
-            let image = try composite(request, channels: job.channels, settings: job.settings, scale: options.scale)
+            // Exports never show the clipping overlay.
+            let image = try composite(request, channels: job.channels, settings: job.settings, scale: options.scale,
+                                      options: RenderOptions()).image
             let description = ExportDescription(seriesName: info.name, objective: info.metadata.objective,
                                                 pixelSizeMicrons: scaledPixel, zStepMicrons: zStep,
                                                 channelNames: job.names)
@@ -375,7 +426,7 @@ public actor RenderService {
     }
 
     private func composite(_ request: RenderRequest, channels: [Int], settings: [ChannelSettings],
-                           scale: Int) throws -> CGImage {
+                           scale: Int, options: RenderOptions) throws -> CompositeOutput {
         let renderer = try makeRenderer()
         let info = request.info
         let textures = try channels.map { channel -> MTLTexture in
@@ -385,8 +436,9 @@ public actor RenderService {
         }
         let bitDepth = channels.map { info.channels[$0].bitDepth }.max() ?? 8
         try Task.checkCancellation()
-        return try renderer.render(textures: textures, settings: settings, bitDepth: min(max(bitDepth, 1), 16),
-                                   width: info.width, height: info.height, scale: scale)
+        return try renderer.renderComposite(textures: textures, settings: settings,
+                                            bitDepth: min(max(bitDepth, 1), 16), width: info.width,
+                                            height: info.height, scale: scale, options: options)
     }
 
     private func texture(_ request: RenderRequest, channel: Int) throws -> MTLTexture {

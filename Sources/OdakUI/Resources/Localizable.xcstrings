@@ -31,12 +31,32 @@
         }
       }
     },
+    "%@ high": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ üst"
+          }
+        }
+      }
+    },
     "%@ histogram": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
             "value": "%@ histogramı"
+          }
+        }
+      }
+    },
+    "%@ low": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ alt"
           }
         }
       }
@@ -57,6 +77,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ minimumu"
+          }
+        }
+      }
+    },
+    "%@ of pixels below min, %@ at or above max": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Min altında %@, maks veya üstünde %@ piksel"
           }
         }
       }
@@ -491,6 +521,36 @@
         }
       }
     },
+    "Clipping": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kırpılma"
+          }
+        }
+      }
+    },
+    "Clipping overlay: %@ of pixels below min, %@ at or above max": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kırpılma katmanı: min altında %@, maks veya üstünde %@ piksel"
+          }
+        }
+      }
+    },
+    "Clipping: %@ of pixels below min, %@ at or above max": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kırpılma: min altında %@, maks veya üstünde %@ piksel"
+          }
+        }
+      }
+    },
     "Close": {
       "localizations": {
         "tr": {
@@ -507,6 +567,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Renk"
+          }
+        }
+      }
+    },
+    "Colour-blind safe: magenta, green, cyan, yellow": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renk körlüğüne uygun: macenta, yeşil, camgöbeği, sarı"
           }
         }
       }
@@ -881,6 +951,26 @@
         }
       }
     },
+    "Exit Solo": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solodan Çık"
+          }
+        }
+      }
+    },
+    "Exit Solo (Esc)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solodan Çık (Esc)"
+          }
+        }
+      }
+    },
     "Export": {
       "localizations": {
         "tr": {
@@ -1184,6 +1274,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gri"
+          }
+        }
+      }
+    },
+    "Greyscale Palette": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gri Tonlama Paleti"
+          }
+        }
+      }
+    },
+    "Hidden while %@ is solo · Esc to exit": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ solo iken gizli · çıkmak için Esc"
           }
         }
       }
@@ -1798,6 +1908,26 @@
         }
       }
     },
+    "Palette": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Palet"
+          }
+        }
+      }
+    },
+    "Palettes (all visible channels)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paletler (tüm görünür kanallar)"
+          }
+        }
+      }
+    },
     "Part of the file is damaged.": {
       "localizations": {
         "tr": {
@@ -1898,6 +2028,16 @@
         }
       }
     },
+    "Publication-Safe Palette": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yayına Uygun Palet"
+          }
+        }
+      }
+    },
     "Quality": {
       "localizations": {
         "tr": {
@@ -1914,6 +2054,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Hızlı dışa aktarma"
+          }
+        }
+      }
+    },
+    "RGB Palette": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RGB Paleti"
           }
         }
       }
@@ -1984,6 +2134,116 @@
           "stringUnit": {
             "state": "translated",
             "value": "Kırmızı"
+          }
+        }
+      }
+    },
+    "Redo": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yinele"
+          }
+        }
+      }
+    },
+    "Redo Auto Contrast": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otomatik Kontrastı Yinele"
+          }
+        }
+      }
+    },
+    "Redo Channel Visibility": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kanal Görünürlüğünü Yinele"
+          }
+        }
+      }
+    },
+    "Redo Colour Change": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renk Değişikliğini Yinele"
+          }
+        }
+      }
+    },
+    "Redo Contrast Change": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontrast Değişikliğini Yinele"
+          }
+        }
+      }
+    },
+    "Redo Display Settings Change": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Görüntü Ayarları Değişikliğini Yinele"
+          }
+        }
+      }
+    },
+    "Redo Gamma Change": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gama Değişikliğini Yinele"
+          }
+        }
+      }
+    },
+    "Redo Palette": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paleti Yinele"
+          }
+        }
+      }
+    },
+    "Redo Paste Settings": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ayarları Yapıştırmayı Yinele"
+          }
+        }
+      }
+    },
+    "Redo Reset": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sıfırlamayı Yinele"
+          }
+        }
+      }
+    },
+    "Redo Solo": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Soloyu Yinele"
           }
         }
       }
@@ -2178,6 +2438,26 @@
         }
       }
     },
+    "Show Clipping": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kırpılmayı Göster"
+          }
+        }
+      }
+    },
+    "Show Clipping (S)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kırpılmayı Göster (S)"
+          }
+        }
+      }
+    },
     "Show Metadata": {
       "localizations": {
         "tr": {
@@ -2224,6 +2504,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ göster/gizle (⌘%lld)"
+          }
+        }
+      }
+    },
+    "Show or hide %@ (⌘%lld); ⌥-click to solo": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ göster/gizle (⌘%lld); solo için ⌥-tıklayın"
           }
         }
       }
@@ -2304,6 +2594,56 @@
           "stringUnit": {
             "state": "translated",
             "value": "Solo"
+          }
+        }
+      }
+    },
+    "Solo %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ Solo"
+          }
+        }
+      }
+    },
+    "Solo Ch%lld": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kn%lld Solo"
+          }
+        }
+      }
+    },
+    "Solo Channel": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kanalı Solo Göster"
+          }
+        }
+      }
+    },
+    "Solo Channel (⌥⌘%lld)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kanalı Solo Göster (⌥⌘%lld)"
+          }
+        }
+      }
+    },
+    "Solo · %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solo · %@"
           }
         }
       }
@@ -2554,6 +2894,116 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dışa aktarmak için en az bir kanalı açın."
+          }
+        }
+      }
+    },
+    "Undo": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geri Al"
+          }
+        }
+      }
+    },
+    "Undo Auto Contrast": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otomatik Kontrastı Geri Al"
+          }
+        }
+      }
+    },
+    "Undo Channel Visibility": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kanal Görünürlüğünü Geri Al"
+          }
+        }
+      }
+    },
+    "Undo Colour Change": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renk Değişikliğini Geri Al"
+          }
+        }
+      }
+    },
+    "Undo Contrast Change": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontrast Değişikliğini Geri Al"
+          }
+        }
+      }
+    },
+    "Undo Display Settings Change": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Görüntü Ayarları Değişikliğini Geri Al"
+          }
+        }
+      }
+    },
+    "Undo Gamma Change": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gama Değişikliğini Geri Al"
+          }
+        }
+      }
+    },
+    "Undo Palette": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paleti Geri Al"
+          }
+        }
+      }
+    },
+    "Undo Paste Settings": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ayarları Yapıştırmayı Geri Al"
+          }
+        }
+      }
+    },
+    "Undo Reset": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sıfırlamayı Geri Al"
+          }
+        }
+      }
+    },
+    "Undo Solo": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Soloyu Geri Al"
           }
         }
       }

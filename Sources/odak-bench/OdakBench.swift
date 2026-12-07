@@ -38,7 +38,7 @@ enum OdakBench {
         row("LIFFile init", ms(since: t))
         row("Series", "\(probe.series.count)")
 
-        let viewer = ViewerState()
+        let viewer = ViewerState(autoContrastOnOpen: true)   // as the app (zero-friction open)
         viewer.sidecarEnabled = false
         t = now()
         let doc = try await viewer.open(url: url)
