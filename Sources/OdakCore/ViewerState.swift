@@ -698,7 +698,8 @@ public final class OpenDocument: ObservableObject, Identifiable {
 /// All open documents. State only; opening parses the file off the main actor.
 @MainActor
 public final class ViewerState: ObservableObject {
-    /// The app's documents. Auto contrast on open starts on (the Settings default); the app layer syncs the setting.
+    /// The app's documents. Auto contrast on open starts on (the Settings default); the app applies the stored
+    /// setting in `OdakApp.init`, before any document can open, and keeps it in sync with Settings.
     public static let shared = ViewerState(autoContrastOnOpen: true)
 
     @Published public private(set) var documents: [OpenDocument] = []

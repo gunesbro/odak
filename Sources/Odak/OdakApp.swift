@@ -12,6 +12,14 @@ struct OdakApp: App {
     /// Settings ▸ General ▸ Language. Changing it re-renders without a relaunch.
     @AppStorage(AppLanguage.storageKey) private var language: AppLanguage = .system
 
+    /// Runs before any window, restored or opened from Finder, can open a document: the stored auto contrast
+    /// and sidecar switches must already be in effect then. The appearance follows in `applicationDidFinishLaunching`.
+    @MainActor
+    init() {
+        AppSettings.registerDefaults()
+        AppSettings.apply(appearance: false)
+    }
+
     var body: some Scene {
         let l10n = L10n(language)
         WindowGroup(id: "viewer", for: URL.self) { $url in
@@ -31,7 +39,7 @@ struct OdakApp: App {
 /// AppKit hooks SwiftUI does not cover: saving sidecars on quit and files opened from Finder or the Dock.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    /// Applies the stored appearance, sidecar switch and GPU budget before the first window opens, then
+    /// Applies the stored settings again, now with the appearance (`OdakApp.init` applied the others), then
     /// starts the MCP server (Settings ▸ Agents) once the first window is on screen.
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppSettings.registerDefaults()
