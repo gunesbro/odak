@@ -34,21 +34,30 @@ public struct LIFContainer {
             guard xmlChars >= 0 else { throw LIFError.badBlockHeader(at: r.pos - 4) }
             let xml = try r.readUTF16(codeUnits: Int(xmlChars))
 
+            // A file cut short (an interrupted copy) keeps every block before the cut: an incomplete trailing
+            // block header ends the list, and a payload that runs past the end is recorded with the bytes that
+            // are there, so `LIFFile` reports only the affected series as truncated (Review Focus 4).
             var blocks: [String: LIFMemoryBlock] = [:]
-            while r.pos < raw.count {
+            scan: while r.pos < raw.count {
                 let start = r.pos
-                guard try r.readInt32() == Int32(magic) else { throw LIFError.badBlockHeader(at: start) }
-                _ = try r.readInt32()  // block length (unused)
-                guard try r.readByte() == marker else { throw LIFError.badBlockHeader(at: start) }
-                let size = try r.readInt64()
-                guard size >= 0, size <= Int64(Int.max) else { throw LIFError.badBlockHeader(at: start) }
-                guard try r.readByte() == marker else { throw LIFError.badBlockHeader(at: start) }
-                let nameChars = try r.readInt32()
-                guard nameChars >= 0 else { throw LIFError.badBlockHeader(at: start) }
-                let name = try r.readUTF16(codeUnits: Int(nameChars))
+                let name: String, size: Int64
+                do {
+                    guard try r.readInt32() == Int32(magic) else { throw LIFError.badBlockHeader(at: start) }
+                    _ = try r.readInt32()  // block length (unused)
+                    guard try r.readByte() == marker else { throw LIFError.badBlockHeader(at: start) }
+                    size = try r.readInt64()
+                    guard size >= 0, size <= Int64(Int.max) else { throw LIFError.badBlockHeader(at: start) }
+                    guard try r.readByte() == marker else { throw LIFError.badBlockHeader(at: start) }
+                    let nameChars = try r.readInt32()
+                    guard nameChars >= 0 else { throw LIFError.badBlockHeader(at: start) }
+                    name = try r.readUTF16(codeUnits: Int(nameChars))
+                } catch LIFError.truncated(at: _) {
+                    break scan
+                }
                 let payloadOffset = r.pos
-                try r.skip(Int(size))
-                blocks[name] = LIFMemoryBlock(name: name, offset: payloadOffset, size: Int(size))
+                let present = min(Int(size), raw.count - payloadOffset)
+                r.pos += present
+                blocks[name] = LIFMemoryBlock(name: name, offset: payloadOffset, size: present)
             }
             return LIFContainer(headerXML: xml, blocks: blocks)
         }
@@ -102,10 +111,5 @@ private struct Reader {
         }
         pos += codeUnits * 2
         return String(decoding: units, as: UTF16.self)
-    }
-
-    mutating func skip(_ n: Int) throws {
-        try need(n)
-        pos += n
     }
 }

@@ -34,13 +34,27 @@ final class LIFContainerTests: XCTestCase {
         }
     }
 
-    func testTruncatedBlockReported() {
+    /// An interrupted copy keeps the blocks before the cut (Review Focus 4).
+    func testTruncatedTrailingHeaderKeepsEarlierBlocks() throws {
         let data = sample()
-        let cut = data.prefix(data.count - 5)
-        XCTAssertThrowsError(try LIFContainer.parse(Data(cut))) { error in
-            guard case LIFError.truncated = error else {
-                return XCTFail("expected truncated, got \(error)")
-            }
+        let c = try LIFContainer.parse(Data(data.prefix(data.count - 5)))  // inside MemBlock_2's header
+        XCTAssertEqual(c.headerXML, xml)
+        XCTAssertEqual(c.blocks.count, 1)
+        XCTAssertEqual(c.blocks["MemBlock_1"]?.size, 16)
+    }
+
+    func testTruncatedPayloadRecordsPresentBytes() throws {
+        let one = SyntheticLIF.make(xml: xml, blocks: [(name: "MemBlock_1", bytes: Data((0..<16).map { UInt8($0) }))])
+        let c = try LIFContainer.parse(Data(one.prefix(one.count - 6)))  // mid-payload
+        let b = try XCTUnwrap(c.blocks["MemBlock_1"])
+        XCTAssertEqual(b.size, 10)
+        XCTAssertEqual(b.offset + b.size, one.count - 6)
+    }
+
+    func testTruncatedHeaderXMLReported() {
+        let data = sample()
+        XCTAssertThrowsError(try LIFContainer.parse(Data(data.prefix(20)))) { error in
+            guard case LIFError.truncated = error else { return XCTFail("expected truncated, got \(error)") }
         }
     }
 

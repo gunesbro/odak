@@ -94,6 +94,26 @@ final class LIFFileTests: XCTestCase {
         XCTAssertEqual(try f.plane(series: 1, channel: 0, z: 0).sample(x: 0, y: 0), 2)
     }
 
+    /// A file cut mid-payload (an interrupted copy) opens: intact series read, the cut one is truncated,
+    /// and the one whose block never arrived is missing.
+    func testFileCutMidBlockOpensIntactSeries() throws {
+        let s = { (name: String, mem: String) in
+            X.series(name: name, memory: mem, size: 12, channels: [.init(bits: 8, inc: 0)],
+                     dims: [.init(id: 1, count: 4, inc: 1), .init(id: 2, count: 3, inc: 4)])
+        }
+        let full = SyntheticLIF.make(xml: X.document(s("a", "M1"), s("b", "M2"), s("c", "M3")), blocks: [
+            ("M1", Data(repeating: 1, count: 12)), ("M2", Data(repeating: 2, count: 12)),
+            ("M3", Data(repeating: 3, count: 12))])
+        let blockTail = 4 + 4 + 1 + 8 + 1 + 4 + 2 * 2 + 12   // one whole "M3" block
+        let f = try LIFFile(url: write(Data(full.prefix(full.count - blockTail - 5))))  // 5 bytes into M2's payload
+        XCTAssertEqual(f.series.count, 3)
+        XCTAssertNil(f.unreadable[0])
+        XCTAssertEqual(try f.plane(series: 0, channel: 0, z: 0).sample(x: 3, y: 2), 1)
+        guard case .truncated = f.unreadable[1] else { return XCTFail("\(String(describing: f.unreadable[1]))") }
+        XCTAssertEqual(f.unreadable[2], .missingBlock("M3"))
+        XCTAssertThrowsError(try f.plane(series: 1, channel: 0, z: 0))
+    }
+
     func testHostileSizesDoNotTrap() throws {
         let xml = X.document(X.series(name: "evil", memory: "M1", size: 24,
             channels: [.init(bits: 16, inc: 0)],
