@@ -42,6 +42,12 @@ for target in targets {
     target.swiftSettings = (target.swiftSettings ?? []) + [.enableExperimentalFeature("StrictConcurrency")]
 }
 
+// Release builds of the UI-side targets optimise for size (binary budget, owner ruling 2026-12-07); the hot paths
+// in LIFKit and LIFRender keep -O. `unsafeFlags` is fine here: Odak is a root package, never a dependency.
+for target in targets where ["OdakCore", "OdakUI", "Odak"].contains(target.name) {
+    target.swiftSettings = (target.swiftSettings ?? []) + [.unsafeFlags(["-Osize"], .when(configuration: .release))]
+}
+
 let package = Package(
     name: "Odak",
     defaultLocalization: "en",
