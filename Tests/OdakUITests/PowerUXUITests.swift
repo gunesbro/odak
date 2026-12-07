@@ -138,3 +138,56 @@ final class PowerUXUITests: XCTestCase {
         await model.close()
     }
 }
+
+/// Fix round 1 (I-1): Edit ▸ Undo/Redo follow a text field being edited, and the document otherwise.
+final class UndoMenuRoutingTests: XCTestCase {
+    func testTextEditingRoutesToTheTextWithPlainTitles() {
+        let en = L10n(code: "en"), tr = L10n(code: "tr")
+        // Editing, document has no history: still enabled from the text's undo manager (no swallowed ⌘Z).
+        var menu = UndoMenuState.make(text: TextUndoState(canUndo: true, canRedo: false), undo: nil, redo: nil, l10n: en)
+        XCTAssertTrue(menu.routesToText)
+        XCTAssertEqual(menu.undoTitle, "Undo")
+        XCTAssertTrue(menu.undoEnabled)
+        XCTAssertEqual(menu.redoTitle, "Redo")
+        XCTAssertFalse(menu.redoEnabled)
+        // Editing, document has history: the text still wins and the title is not the document's step.
+        menu = UndoMenuState.make(text: TextUndoState(canUndo: false, canRedo: true), undo: .gamma, redo: .solo, l10n: tr)
+        XCTAssertTrue(menu.routesToText)
+        XCTAssertEqual(menu.undoTitle, "Geri Al")
+        XCTAssertFalse(menu.undoEnabled)
+        XCTAssertEqual(menu.redoTitle, "Yinele")
+        XCTAssertTrue(menu.redoEnabled)
+    }
+
+    func testNotEditingRoutesToTheDocumentWithNamedTitles() {
+        let en = L10n(code: "en")
+        var menu = UndoMenuState.make(text: nil, undo: .gamma, redo: .palette, l10n: en)
+        XCTAssertFalse(menu.routesToText)
+        XCTAssertEqual(menu.undoTitle, "Undo Gamma Change")
+        XCTAssertTrue(menu.undoEnabled)
+        XCTAssertEqual(menu.redoTitle, "Redo Palette")
+        XCTAssertTrue(menu.redoEnabled)
+        menu = UndoMenuState.make(text: nil, undo: nil, redo: nil, l10n: en)
+        XCTAssertEqual(menu.undoTitle, "Undo")
+        XCTAssertFalse(menu.undoEnabled)
+        XCTAssertFalse(menu.redoEnabled)
+    }
+
+    /// The monitor sees a field being edited (its field editor is first responder) and nothing otherwise.
+    @MainActor
+    func testFieldEditorIsDetected() throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let field = NSTextField(frame: CGRect(x: 10, y: 10, width: 200, height: 24))
+        window.contentView?.addSubview(field)
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        XCTAssertNil(TextUndoMonitor.state(for: window), "no text editor: document undo")
+        XCTAssertTrue(window.makeFirstResponder(field))
+        XCTAssertTrue(window.firstResponder is NSTextView, "a field being edited has its field editor in front")
+        XCTAssertNotNil(TextUndoMonitor.state(for: window), "text editor: text undo")
+        XCTAssertNil(TextUndoMonitor.state(for: nil))
+        window.close()
+    }
+}

@@ -218,54 +218,70 @@ struct DocumentViewItems: View {
     }
 }
 
-/// Edit ▸ Undo / Redo. With a document: its display-settings history, named per step ("Undo Gamma Change"). While
-/// a text field is being edited, and in windows without a document (Settings), they go to the responder chain, so
-/// typing keeps its own undo.
+/// Edit ▸ Undo / Redo. While a text editor (a field being edited: search, Min/Max/Gamma, the export template) is
+/// the key window's first responder, they are the text's own Undo/Redo: plain titles, enabled from the editor's
+/// undo manager, sent down the responder chain. Otherwise they are the document's display-settings history, named
+/// per step ("Undo Gamma Change"). `UndoMenuState.make` decides; `TextUndoMonitor` tracks the editor.
 struct UndoMenuItems: View {
     let l10n: L10n
     let window: WindowModel?
 
     var body: some View {
         if let document = window?.document {
-            DocumentUndoItems(l10n: l10n, document: document)
+            DocumentUndoItems(l10n: l10n, document: document, text: TextUndoMonitor.shared)
         } else {
-            Button(l10n["Undo"]) { TextEditingUndo.send(redo: false, onlyWhileEditing: false) }
-                .keyboardShortcut("z")
-            Button(l10n["Redo"]) { TextEditingUndo.send(redo: true, onlyWhileEditing: false) }
-                .keyboardShortcut("z", modifiers: [.command, .shift])
+            NoDocumentUndoItems(l10n: l10n, text: TextUndoMonitor.shared)
         }
     }
 }
 
-/// Observes the document so the titles and enabled states follow its history.
+/// Observes the document and the text editor so titles and enabled states follow both.
 struct DocumentUndoItems: View {
     let l10n: L10n
     @ObservedObject var document: OpenDocument
+    @ObservedObject var text: TextUndoMonitor
 
     var body: some View {
-        Button(UndoTitles.undo(document.undoAction, l10n: l10n)) {
-            if !TextEditingUndo.send(redo: false, onlyWhileEditing: true) { document.undo() }
-        }
-        .keyboardShortcut("z")
-        .disabled(document.undoAction == nil)
-        Button(UndoTitles.redo(document.redoAction, l10n: l10n)) {
-            if !TextEditingUndo.send(redo: true, onlyWhileEditing: true) { document.redo() }
-        }
-        .keyboardShortcut("z", modifiers: [.command, .shift])
-        .disabled(document.redoAction == nil)
+        UndoButtons(menu: UndoMenuState.make(text: text.state, undo: document.undoAction, redo: document.redoAction,
+                                             l10n: l10n),
+                    undoDocument: { document.undo() }, redoDocument: { document.redo() })
     }
 }
 
-/// Sends undo:/redo: down the responder chain (text fields' own undo).
+/// Windows without a document (Settings): only text undo.
+struct NoDocumentUndoItems: View {
+    let l10n: L10n
+    @ObservedObject var text: TextUndoMonitor
+
+    var body: some View {
+        UndoButtons(menu: UndoMenuState.make(text: text.state, undo: nil, redo: nil, l10n: l10n),
+                    undoDocument: {}, redoDocument: {})
+    }
+}
+
+private struct UndoButtons: View {
+    let menu: UndoMenuState
+    let undoDocument: () -> Void
+    let redoDocument: () -> Void
+
+    var body: some View {
+        Button(menu.undoTitle) {
+            if menu.routesToText { TextEditingUndo.send(redo: false) } else { undoDocument() }
+        }
+        .keyboardShortcut("z")
+        .disabled(!menu.undoEnabled)
+        Button(menu.redoTitle) {
+            if menu.routesToText { TextEditingUndo.send(redo: true) } else { redoDocument() }
+        }
+        .keyboardShortcut("z", modifiers: [.command, .shift])
+        .disabled(!menu.redoEnabled)
+    }
+}
+
+/// Sends undo:/redo: down the responder chain (the text editor's own undo manager).
 @MainActor
 enum TextEditingUndo {
-    /// With `onlyWhileEditing`, only when the key window's first responder is an editable text view (a field being
-    /// edited); returns whether it was sent.
-    @discardableResult
-    static func send(redo: Bool, onlyWhileEditing: Bool) -> Bool {
-        if onlyWhileEditing {
-            guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isEditable else { return false }
-        }
-        return NSApp.sendAction(redo ? Selector(("redo:")) : Selector(("undo:")), to: nil, from: nil)
+    static func send(redo: Bool) {
+        NSApp.sendAction(redo ? Selector(("redo:")) : Selector(("undo:")), to: nil, from: nil)
     }
 }
