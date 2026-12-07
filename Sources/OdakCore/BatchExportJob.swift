@@ -395,6 +395,7 @@ public actor BatchExportJob {
         inFlight -= 1
         if let i = items.firstIndex(where: { $0.id == item.id }) {
             if updated.seriesName.isEmpty { updated.seriesName = items[i].seriesName }
+            if updated.channelMismatch == nil { updated.channelMismatch = items[i].channelMismatch }
             items[i] = updated
         }
         continuation.yield(updated)
@@ -441,8 +442,11 @@ public actor BatchExportJob {
         case .applyCurrent(let current):
             settings = OpenDocument.conform(current, to: info)
             if current.count != info.channels.count {
-                result.mismatch = BatchItem.ChannelMismatch(sourceChannels: current.count,
-                                                            seriesChannels: info.channels.count)
+                let mismatch = BatchItem.ChannelMismatch(sourceChannels: current.count,
+                                                         seriesChannels: info.channels.count)
+                result.mismatch = mismatch
+                // Kept also when the item then fails (flagged either way).
+                if let i = items.firstIndex(where: { $0.id == item.id }) { items[i].channelMismatch = mismatch }
             }
         case .perSeries:
             let saved = await savedSettings(item.file, series: item.series, lif: lif)
