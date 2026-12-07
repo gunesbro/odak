@@ -7,14 +7,16 @@ import OdakCore
 @testable import OdakUI
 
 /// Screenshots for the README, rendered from the real views over `ReadmeSample` (synthetic fluorescent cells):
-/// English, dark (the batch sheet light), 1280 × 800 points at 2×. They go to the `readme` folder of
+/// English, dark (the batch sheet light), at 2×: the main window 1280 points wide (1280 × 800 content plus the
+/// toolbar), the batch sheet and Settings at their natural size. They go to the `readme` folder of
 /// `SnapshotTests.outputDirectory`, so CI uploads them with the other snapshots (`ui-snapshots` artifact).
 ///
 /// Unlike `SnapshotTests` these host the views in titled windows on screen and capture the window frame, so
 /// the title bar and the SwiftUI toolbar are in the picture. Two things `cacheDisplay` cannot draw are
 /// composited in from the same window: the canvas (a Core Animation layer whose contents is the rendered
 /// `CGImage`; drawn with the "lighten" blend so the SwiftUI overlays on the black canvas stay on top) and an
-/// attached sheet (its own window, drawn at its frame with a shadow).
+/// attached sheet (its own window, drawn at its frame with a shadow). The test runner cannot become the active
+/// app on CI, so the windows are drawn as inactive (dimmed toolbar and traffic lights).
 final class ReadmeSnapshotTests: XCTestCase {
     static let windowSize = CGSize(width: 1280, height: 800)
     static let scale: CGFloat = 2
@@ -37,9 +39,6 @@ final class ReadmeSnapshotTests: XCTestCase {
     }
 
     override func tearDown() {
-        if let policy = savedActivationPolicy {
-            MainActor.assumeIsolated { _ = NSApplication.shared.setActivationPolicy(policy) }
-        }
         try? FileManager.default.removeItem(at: dir)
         defaults.removePersistentDomain(forName: defaultsSuite)
         super.tearDown()
@@ -88,28 +87,9 @@ final class ReadmeSnapshotTests: XCTestCase {
     /// Never moved or shrunk to fit the (possibly small) screen of a CI runner.
     private final class ShotWindow: NSWindow {
         override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
-        override var canBecomeKey: Bool { true }
-        override var canBecomeMain: Bool { true }
     }
 
-    private var savedActivationPolicy: NSApplication.ActivationPolicy?
-
-    /// Makes the test runner the active app with `window` key, so the toolbar and title bar are not drawn
-    /// greyed out as in a background window. Undone in `tearDown`.
-    @MainActor
-    private func activate(_ window: NSWindow) {
-        let app = NSApplication.shared
-        if savedActivationPolicy == nil {
-            savedActivationPolicy = app.activationPolicy()
-            _ = app.setActivationPolicy(.regular)
-        }
-        app.activate()
-        window.makeKeyAndOrderFront(nil)
-        spin(0.5) { app.isActive && window.isKeyWindow }
-        print("README: app active \(app.isActive), key \(window.isKeyWindow)")
-    }
-
-    /// Hosts `view` in an on-screen window: titled (toolbar and title bridged from SwiftUI) or borderless.
+    /// Hosts `view` in an on-screen window: titled (with the SwiftUI toolbar) or borderless.
     /// `size` nil uses the view's natural (fitting) size.
     @MainActor
     private func host<V: View>(_ view: V, size: CGSize?, dark: Bool, titled: Bool) -> NSWindow {
@@ -133,7 +113,6 @@ final class ReadmeSnapshotTests: XCTestCase {
         window.contentView = hosting
         window.setFrame(CGRect(origin: CGPoint(x: 20, y: 20), size: contentSize), display: true)
         window.orderFrontRegardless()
-        activate(window)
         return window
     }
 
@@ -174,7 +153,6 @@ final class ReadmeSnapshotTests: XCTestCase {
     /// The whole window (title bar and toolbar included for a titled window) at `scale`.
     @MainActor
     private func capture(_ window: NSWindow) throws -> CGImage {
-        print("README: capturing \(window.frame), title visibility \(window.titleVisibility.rawValue)")
         let view = try XCTUnwrap(window.contentView?.superview ?? window.contentView)
         return try capture(view: view)
     }
@@ -244,7 +222,6 @@ final class ReadmeSnapshotTests: XCTestCase {
                                                           view: canvas.bounds.size)
         // Clip to the canvas: draw the image inside it, offset into window coordinates.
         let frame = fit.offsetBy(dx: rect.minX, dy: rect.minY)
-        print("README: canvas \(rect) image \(image.width)×\(image.height) at \(frame) (layer frame: \(String(describing: shown)))")
         return try Layer(image: clipped(image, frame: frame, to: rect), frame: rect, lighten: true)
     }
 
@@ -280,38 +257,6 @@ final class ReadmeSnapshotTests: XCTestCase {
         try png.write(to: out.appendingPathComponent(name))
         XCTAssertGreaterThan(png.count, 20_000, name)
         print("README: wrote \(name) (\(image.width)×\(image.height) px, \(png.count) bytes)")
-        preview(image, name)
-    }
-
-    /// Debug aid while the shots are tuned: a small JPEG of `image` (and a full-resolution crop) as base64 in the
-    /// test log, since the artifact is not reachable from where the shots are reviewed.
-    @MainActor
-    private func preview(_ image: CGImage, _ name: String) {
-        func emit(_ image: CGImage, _ tag: String) {
-            guard let jpeg = NSBitmapImageRep(cgImage: image)
-                .representation(using: .jpeg, properties: [.compressionFactor: 0.6]) else { return }
-            let text = jpeg.base64EncodedString()
-            let chunk = 3000
-            let count = (text.count + chunk - 1) / chunk
-            var index = text.startIndex
-            for i in 0..<count {
-                let end = text.index(index, offsetBy: chunk, limitedBy: text.endIndex) ?? text.endIndex
-                print("README-PREVIEW \(tag) \(i + 1)/\(count) \(text[index..<end])")
-                index = end
-            }
-        }
-        let width = 960, height = Int(Double(image.height) * 960 / Double(image.width))
-        if let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                               space: CGColorSpaceCreateDeviceRGB(),
-                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
-            ctx.interpolationQuality = .high
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-            if let small = ctx.makeImage() { emit(small, name + ".small") }
-        }
-        if let crop = image.cropping(to: CGRect(x: 0, y: 0, width: min(900, image.width),
-                                                height: min(560, image.height))) {
-            emit(crop, name + ".crop")
-        }
     }
 
     // MARK: Shots
@@ -328,7 +273,6 @@ final class ReadmeSnapshotTests: XCTestCase {
         let window = host(MainWindow(fileURL: .constant(sample.url), model: sample.model, recents: sample.recents,
                                        coordinator: OpenCoordinator()),
                             size: Self.windowSize, dark: true, titled: true)
-        print("README: backing scale \(window.backingScaleFactor), screen \(String(describing: window.screen?.frame)), window \(window.frame)")
         settle(sample, window: window)
         let image = try compose(capture(window), [canvasLayer(in: window, model: sample.model)])
         try save(image, "readme-main-dark.png")
@@ -383,13 +327,11 @@ final class ReadmeSnapshotTests: XCTestCase {
             try type("max", in: sheet.contentView)
             spin(0.8)
             let frame = sheet.frame.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY)
-            print("README: palette sheet at \(frame)")
             try layers.append(Layer(image: capture(sheet), frame: frame, shadow: true))
         } else {
             // No sheet in this session: the palette's own view, placed where the sheet hangs.
-            print("README: no attached sheet; compositing the palette view")
             let palette = host(CommandPalette(window: sample.model, l10n: l10n), size: nil, dark: true,
-                                      titled: false)
+                               titled: false)
             standalone = palette
             spin(0.5)
             try type("max", in: palette.contentView)
@@ -443,7 +385,6 @@ final class ReadmeSnapshotTests: XCTestCase {
             started.fulfill()
         }
         wait(for: [started], timeout: 20)
-        print("README: MCP status \(controller.status)")
     }
 
     @MainActor
@@ -482,9 +423,7 @@ final class ReadmeSnapshotTests: XCTestCase {
         window.title = l10n["Agents"]
         window.setFrameOrigin(CGPoint(x: 20, y: 20))
         window.orderFrontRegardless()
-        activate(window)
         spin(1.5)
-        print("README: settings window \(window.frame), title \(window.title)")
         try save(capture(window), "readme-agents-dark.png")
         dispose(window)
     }
