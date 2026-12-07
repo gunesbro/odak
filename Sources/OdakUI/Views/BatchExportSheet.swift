@@ -23,12 +23,6 @@ public struct BatchExportSheet: View {
                                                             store: window.exporter.store, zMode: zMode))
     }
 
-    @MainActor
-    init(window: WindowModel, model: BatchExportModel) {
-        self.window = window
-        _model = StateObject(wrappedValue: model)
-    }
-
     private let labelWidth: CGFloat = 92
 
     public var body: some View {
