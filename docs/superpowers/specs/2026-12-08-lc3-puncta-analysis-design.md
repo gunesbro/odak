@@ -1,6 +1,6 @@
 # Odak — LC3 puncta analysis (v1.1) — design
 
-Status: builder-checked; owner questions answered; awaiting design boards + owner approval · 2026-12-08 · extends `2026-12-06-lif-viewer-design.md` (all of its
+Status: approved by owner 2026-12-08 (spec + analysis boards); SplitView board pending · 2026-12-08 · extends `2026-12-06-lif-viewer-design.md` (all of its
 global constraints still bind: macOS 14+, Apple silicon, en default + tr, no MainActor blocking,
 StrictConcurrency, command registry = menus = ⌘K = MCP, design deviations go to the owner first).
 
@@ -197,6 +197,29 @@ Results CSV…, Delete/Merge/Split Cell, Toggle Analysis Overlay.
    confirmation is stored in the preset.
 3. **Size gate raised to 5,000,000 B** stripped arm64 for v1.1 (analysis code + UI + strings,
    estimated +300–500 KB over ~3.65 MB).
+
+## Split-channel view (owner request 2026-12-08, ships first in v1.1)
+
+Show every visible channel in its own tile at the same time, plus a merged tile — the "Split View" of
+ZEN/arivis and Icy's channel montage.
+
+- **Toggle**: view mode Composite | Split in the toolbar (next to Slice | Max projection), View menu,
+  ⌘K, MCP `set_view_mode(document?, mode: "composite"|"split", grayscale?, merge?)`.
+- **Layout**: tiles for the visible channels in channel order, **merge tile last, on by default**
+  (toggle "Merge", like ZEN's *Merged* tick box); auto grid (n tiles: 3 → 1×3, 4 → 2×2, 5–6 → 2×3,
+  7–9 → 3×3); 2 pt gutters; label per tile (channel name + colour swatch); scale bar in the last tile.
+- **Colour**: tiles in their LUT colours by default (as ZEN, arivis and Icy viewers do); **Grayscale**
+  toggle turns single-channel tiles grey while the merge stays coloured (Icy behaviour; matches
+  figure guidance that single channels read better in grey).
+- **Sync**: one zoom/pan/Z/projection state for all tiles; a hover crosshair is mirrored in every tile
+  and the pixel readout lists each channel's value. Double-click a tile → Composite with that channel
+  solo. Unchecked channels leave the grid. Clipping and analysis overlays render per tile.
+- **Rendering**: one Metal pass per tile from the same cached planes (no extra plane reads); tile
+  rendering follows the existing latest-wins render path; idle CPU stays ≈ 0.
+- **Export**: new layout option "Panel (as shown)" in single and batch export → one montage image with
+  labels and scale bar, honouring Grayscale/Merge; raw-TIFF export unaffected.
+- **Persistence**: view mode, Grayscale and Merge are per-document UI state (not in sidecars).
+- Design board: `SplitView` (+ export callout) on the design canvas.
 
 ## Left to the builder
 
