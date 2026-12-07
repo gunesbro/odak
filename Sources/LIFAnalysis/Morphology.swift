@@ -16,51 +16,75 @@ enum SegMorphology {
         guard width > 0, height > 0 else { return labelsIn }
         let n = width * height
         var background = [Bool](repeating: false, count: n)
-        for i in 0..<n { background[i] = labelsIn[i] == 0 && (mask?[i] ?? true) }
+        if let mask {
+            for i in 0..<n { background[i] = labelsIn[i] == 0 && mask[i] }
+        } else {
+            for i in 0..<n { background[i] = labelsIn[i] == 0 }
+        }
         let (blabels, bcount) = SegLabeling.label(background, width: width, height: height, eightConnected: false)
         let lcount = Int(labelsIn.max() ?? 0)
-        var labels = labelsIn.map { Int($0) }
-        for i in 0..<n where blabels[i] != 0 { labels[i] = Int(blabels[i]) + lcount + 1 }
         let lmax = lcount + bcount + 1
+        var labels = labelsIn
+        let offset = Int32(lcount + 1)
+        for i in 0..<n where blabels[i] != 0 { labels[i] = blabels[i] + offset }
         var isNotHole = [Bool](repeating: false, count: lmax + 1)
 
         // Labels on the edge seed the to-do list (sorted, as numpy.unique returns them).
-        var edgeSet = Set<Int>()
+        var onEdge = [Bool](repeating: false, count: lmax + 1)
         for x in 0..<width {
-            edgeSet.insert(labels[x])
-            edgeSet.insert(labels[(height - 1) * width + x])
+            onEdge[Int(labels[x])] = true
+            onEdge[Int(labels[(height - 1) * width + x])] = true
         }
         for y in 0..<height {
-            edgeSet.insert(labels[y * width])
-            edgeSet.insert(labels[y * width + width - 1])
+            onEdge[Int(labels[y * width])] = true
+            onEdge[Int(labels[y * width + width - 1])] = true
         }
-        var toDo = edgeSet.filter { $0 != 0 }.sorted()
-        for l in toDo { isNotHole[l] = true }
+        var toDo = [Int]()
+        for l in 1...lmax where onEdge[l] {
+            isNotHole[l] = true
+            toDo.append(l)
+        }
         var adjacentNonHole = [Int](repeating: 0, count: lmax + 1)
 
-        // 4-connected adjacency between differing labels, symmetric, de-duplicated, sorted.
-        var adjacency = [[Int]](repeating: [], count: lmax + 1)
-        var anyPair = false
-        func addPair(_ a: Int, _ b: Int) {
-            guard a != b else { return }
-            anyPair = true
-            adjacency[a].append(b)
-            adjacency[b].append(a)
-        }
-        for y in 0..<height {
-            for x in 0..<width {
-                let i = y * width + x
-                if y + 1 < height { addPair(labels[i], labels[i + width]) }
-                if x + 1 < width { addPair(labels[i], labels[i + 1]) }
+        // 4-connected pairs of differing labels, symmetric, de-duplicated and sorted (i, then j) as a CSR list.
+        var keys = [UInt64]()
+        labels.withUnsafeBufferPointer { lab in
+            for y in 0..<height {
+                let row = y * width
+                for x in 0..<width {
+                    let a = lab[row + x]
+                    if y + 1 < height {
+                        let b = lab[row + width + x]
+                        if a != b {
+                            keys.append(UInt64(UInt32(bitPattern: a)) << 32 | UInt64(UInt32(bitPattern: b)))
+                            keys.append(UInt64(UInt32(bitPattern: b)) << 32 | UInt64(UInt32(bitPattern: a)))
+                        }
+                    }
+                    if x + 1 < width {
+                        let b = lab[row + x + 1]
+                        if a != b {
+                            keys.append(UInt64(UInt32(bitPattern: a)) << 32 | UInt64(UInt32(bitPattern: b)))
+                            keys.append(UInt64(UInt32(bitPattern: b)) << 32 | UInt64(UInt32(bitPattern: a)))
+                        }
+                    }
+                }
             }
         }
-        if anyPair {
-            for k in 0..<adjacency.count where !adjacency[k].isEmpty {
-                adjacency[k] = Array(Set(adjacency[k])).sorted()
+        if !keys.isEmpty {
+            keys.sort()
+            var neighbours = [Int]()
+            var first = [Int](repeating: 0, count: lmax + 2)
+            var previous = UInt64.max
+            for key in keys where key != previous {
+                previous = key
+                first[Int(key >> 32) + 1] += 1
+                neighbours.append(Int(key & 0xFFFF_FFFF))
             }
+            for k in 1..<first.count { first[k] += first[k - 1] }
+
             if let sizeFn {
                 var areas = [Int](repeating: 0, count: lmax + 1)
-                for l in labels { areas[l] += 1 }
+                for l in labels { areas[Int(l)] += 1 }
                 for ii in 1..<areas.count where areas[ii] > 0 && !isNotHole[ii] && !sizeFn(areas[ii], ii <= lcount) {
                     isNotHole[ii] = true
                     toDo.append(ii)
@@ -68,7 +92,9 @@ enum SegMorphology {
             }
             // fill_labeled_holes_loop, first phase: walk outward from the non-holes.
             while let ii = toDo.popLast() {
-                for jj in adjacency[ii] where !isNotHole[jj] {
+                for idx in first[ii]..<first[ii + 1] {
+                    let jj = neighbours[idx]
+                    guard !isNotHole[jj] else { continue }
                     if ii <= lcount {
                         // ii is an object: a region touching two different non-hole objects is not a hole.
                         if adjacentNonHole[jj] == 0 {
@@ -88,17 +114,24 @@ enum SegMorphology {
             toDo = []
             for jj in 0..<isNotHole.count where !isNotHole[jj] && adjacentNonHole[jj] != 0 { toDo.append(jj) }
             while let ii = toDo.popLast() {
-                for jj in adjacency[ii] where !isNotHole[jj] && adjacentNonHole[jj] == 0 {
-                    adjacentNonHole[jj] = adjacentNonHole[ii]
-                    toDo.append(jj)
+                for idx in first[ii]..<first[ii + 1] {
+                    let jj = neighbours[idx]
+                    if !isNotHole[jj] && adjacentNonHole[jj] == 0 {
+                        adjacentNonHole[jj] = adjacentNonHole[ii]
+                        toDo.append(jj)
+                    }
                 }
             }
         }
-        var newIndexes = Array(0...lmax)
-        for k in (lcount + 1)...lmax { newIndexes[k] = 0 }
-        for k in 0...lmax where !isNotHole[k] { newIndexes[k] = adjacentNonHole[k] }
+        var newIndexes = [Int32](repeating: 0, count: lmax + 1)
+        for k in 0...lcount { newIndexes[k] = Int32(k) }
+        for k in 0...lmax where !isNotHole[k] { newIndexes[k] = Int32(adjacentNonHole[k]) }
         var out = labelsIn
-        for i in 0..<n where mask?[i] ?? true { out[i] = Int32(newIndexes[labels[i]]) }
+        if let mask {
+            for i in 0..<n where mask[i] { out[i] = newIndexes[Int(labels[i])] }
+        } else {
+            for i in 0..<n { out[i] = newIndexes[Int(labels[i])] }
+        }
         return out
     }
 

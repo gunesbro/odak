@@ -125,34 +125,85 @@ enum SegFilters {
     /// `scipy.ndimage.correlate1d` with an odd, symmetric kernel and mode "constant" (cval 0): the symmetric
     /// branch of `NI_Correlate1D` — `out = in[0]·w[0] + Σ_{k=r…1} (in[−k] + in[k])·w[k]`, farthest pair first.
     /// `alongRows == false` filters along axis 0 (down the columns), `true` along axis 1 (across a row).
+    /// Samples outside the image are 0, so `in[−k] + 0` is exact and the edge handling matches SciPy's.
     static func correlateSymmetric(_ image: SegImage, halfWeights w: [Double], alongRows: Bool) -> SegImage {
         let r = w.count - 1
         let width = image.width, height = image.height
         var out = SegImage(width: width, height: height)
-        let length = alongRows ? width : height
-        let lines = alongRows ? height : width
-        let stride = alongRows ? 1 : width
-        let lineStep = alongRows ? width : 1
-        var buffer = [Double](repeating: 0, count: length + 2 * r)
-        image.pixels.withUnsafeBufferPointer { src in
-            out.pixels.withUnsafeMutableBufferPointer { dst in
-                buffer.withUnsafeMutableBufferPointer { buf in
-                    for line in 0..<lines {
-                        let base = line * lineStep
-                        for i in 0..<length { buf[r + i] = src[base + i * stride] }
-                        for i in 0..<length {
-                            let c = r + i
-                            var acc = buf[c] * w[0]
+        guard width > 0, height > 0 else { return out }
+        image.pixels.withUnsafeBufferPointer { srcBuffer in
+            out.pixels.withUnsafeMutableBufferPointer { dstBuffer in
+                w.withUnsafeBufferPointer { wb in
+                    guard let src = srcBuffer.baseAddress, let dst = dstBuffer.baseAddress, let wp = wb.baseAddress else { return }
+                    if alongRows {
+                        // Each row through a zero-padded line buffer.
+                        let line = UnsafeMutablePointer<Double>.allocate(capacity: width + 2 * r)
+                        defer { line.deallocate() }
+                        line.initialize(repeating: 0, count: width + 2 * r)
+                        for y in 0..<height {
+                            let row = src + y * width
+                            (line + r).update(from: row, count: width)
+                            let o = dst + y * width
+                            for x in 0..<width {
+                                let c = line + r + x
+                                var acc = c[0] * wp[0]
+                                var k = r
+                                while k >= 1 {
+                                    acc += (c[-k] + c[k]) * wp[k]
+                                    k -= 1
+                                }
+                                o[x] = acc
+                            }
+                        }
+                    } else {
+                        // Down the columns, a whole row at a time (same per-pixel arithmetic, cache friendly).
+                        for y in 0..<height {
+                            let o = dst + y * width
+                            let center = src + y * width
+                            for x in 0..<width { o[x] = center[x] * wp[0] }
                             var k = r
                             while k >= 1 {
-                                acc += (buf[c - k] + buf[c + k]) * w[k]
+                                let above = y - k >= 0 ? src + (y - k) * width : nil
+                                let below = y + k < height ? src + (y + k) * width : nil
+                                let wk = wp[k]
+                                switch (above, below) {
+                                case let (a?, b?):
+                                    for x in 0..<width { o[x] += (a[x] + b[x]) * wk }
+                                case let (a?, nil):
+                                    for x in 0..<width { o[x] += (a[x] + 0) * wk }
+                                case let (nil, b?):
+                                    for x in 0..<width { o[x] += (0 + b[x]) * wk }
+                                case (nil, nil):
+                                    for x in 0..<width { o[x] += 0 * wk }
+                                }
                                 k -= 1
                             }
-                            dst[base + i * stride] = acc
                         }
                     }
                 }
             }
+        }
+        return out
+    }
+
+    /// The same filter applied to an all-ones image (the "bleed" of `smooth_with_function_and_mask` and the edge
+    /// array of `smooth_image`), computed exactly but cheaply: every column of the vertical pass is identical,
+    /// and rows whose vertical value is equal give identical horizontal results.
+    static func correlateOnes(width: Int, height: Int, halfWeights w: [Double]) -> SegImage {
+        guard width > 0, height > 0 else { return SegImage(width: width, height: height) }
+        let column = correlateSymmetric(SegImage(width: 1, height: height, repeating: 1), halfWeights: w, alongRows: false)
+        var out = SegImage(width: width, height: height)
+        var cache = [Double: [Double]]()
+        for y in 0..<height {
+            let v = column.pixels[y]
+            let row: [Double]
+            if let cached = cache[v] {
+                row = cached
+            } else {
+                row = correlateSymmetric(SegImage(width: width, height: 1, repeating: v), halfWeights: w, alongRows: true).pixels
+                cache[v] = row
+            }
+            out.pixels.replaceSubrange((y * width)..<((y + 1) * width), with: row)
         }
         return out
     }
@@ -182,11 +233,21 @@ enum SegFilters {
     /// `gaussian(image) / (gaussian(ones) + eps)`. This is how CellProfiler's `Threshold.apply_threshold`
     /// (threshold smoothing scale 1.3488 → sigma 1) and `Smooth` (Gaussian Filter) smooth an image.
     static func smoothWithMask(_ image: SegImage, sigma: Double) -> SegImage {
-        let smoothed = scipyGaussian(image, sigma: sigma)
-        let bleed = scipyGaussian(SegImage(width: image.width, height: image.height, repeating: 1), sigma: sigma)
-        var out = smoothed
+        guard sigma > 1e-15 else {
+            // gaussian_filter is the identity here: image / (1 + eps)
+            var out = image
+            for i in 0..<out.pixels.count { out.pixels[i] = image.pixels[i] / (1 + Double.ulpOfOne) }
+            return out
+        }
+        var out = scipyGaussian(image, sigma: sigma)
+        let bleed = correlateOnes(width: image.width, height: image.height,
+                                  halfWeights: scipyGaussianHalfKernel(sigma: sigma))
         let eps = Double.ulpOfOne
-        for i in 0..<out.pixels.count { out.pixels[i] = smoothed.pixels[i] / (bleed.pixels[i] + eps) }
+        out.pixels.withUnsafeMutableBufferPointer { o in
+            bleed.pixels.withUnsafeBufferPointer { b in
+                for i in 0..<o.count { o[i] = o[i] / (b[i] + eps) }
+            }
+        }
         return out
     }
 
@@ -202,9 +263,13 @@ enum SegFilters {
         func filter(_ x: SegImage) -> SegImage {
             correlateSymmetric(correlateSymmetric(x, halfWeights: w, alongRows: false), halfWeights: w, alongRows: true)
         }
-        let edge = filter(SegImage(width: image.width, height: image.height, repeating: 1))
+        let edge = correlateOnes(width: image.width, height: image.height, halfWeights: w)
         var out = filter(image)
-        for i in 0..<out.pixels.count { out.pixels[i] /= edge.pixels[i] }
+        out.pixels.withUnsafeMutableBufferPointer { o in
+            edge.pixels.withUnsafeBufferPointer { e in
+                for i in 0..<o.count { o[i] /= e[i] }
+            }
+        }
         return out
     }
 }

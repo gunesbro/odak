@@ -182,14 +182,29 @@ public enum Segmentation {
         return SegMorphology.binaryShrink(binary, width: width, height: height)
     }
 
-    /// One `CellMask` per label 1…count (label k → id k).
+    /// One `CellMask` per label 1…count that occurs (label k → id k), in label order.
     static func masks(from labels: [Int32], count: Int, width: Int, height: Int) -> [CellMask] {
         guard count > 0 else { return [] }
-        var bits = [[Bool]](repeating: [], count: count + 1)
-        var present = [Bool](repeating: false, count: count + 1)
-        for i in 0..<labels.count where labels[i] > 0 && Int(labels[i]) <= count { present[Int(labels[i])] = true }
-        for k in 1...count where present[k] { bits[k] = [Bool](repeating: false, count: width * height) }
-        for i in 0..<labels.count where labels[i] > 0 && Int(labels[i]) <= count { bits[Int(labels[i])][i] = true }
-        return (1...count).filter { present[$0] }.map { CellMask(id: $0, width: width, height: height, bits: bits[$0]) }
+        // Counting sort of pixel indices by label, then one image-sized mask per label.
+        var starts = [Int](repeating: 0, count: count + 2)
+        for l in labels where l > 0 && Int(l) <= count { starts[Int(l) + 1] += 1 }
+        for k in 1..<starts.count { starts[k] += starts[k - 1] }
+        var fill = starts
+        var order = [Int32](repeating: 0, count: starts[count + 1])
+        for i in 0..<labels.count {
+            let l = Int(labels[i])
+            guard l > 0 && l <= count else { continue }
+            order[fill[l]] = Int32(i)
+            fill[l] += 1
+        }
+        var result = [CellMask]()
+        for k in 1...count where starts[k + 1] > starts[k] {
+            var bits = [Bool](repeating: false, count: width * height)
+            bits.withUnsafeMutableBufferPointer { b in
+                for j in starts[k]..<starts[k + 1] { b[Int(order[j])] = true }
+            }
+            result.append(CellMask(id: k, width: width, height: height, bits: bits))
+        }
+        return result
     }
 }
