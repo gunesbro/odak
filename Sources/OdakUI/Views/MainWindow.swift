@@ -158,14 +158,22 @@ public struct MainWindow: View {
     /// The traffic lights and the sidebar button, in the detail's toolbar when the sidebar is hidden (or there is
     /// no sidebar: the empty state).
     static let windowControlsWidth: CGFloat = 124
+    /// The trailing items that always show (the batch progress control comes and goes).
+    static let trailingItems = ["view", "clipping", "info", "share", "export"]
+    /// The trailing items' width before they are measured (wider than in English or Turkish).
+    static let trailingEstimate: CGFloat = 520
 
     /// The title's width: the free space between back/forward and the trailing controls, so the title is centred
     /// in it as in the Main board (`flex:1; align-items:center`); a title item of its own width would be centred
     /// on the column and pushed aside by the trailing controls.
     private var titleWidth: CGFloat {
         let windowControls = model.document == nil || columns == .detailOnly ? Self.windowControlsWidth : 0
+        // Until every trailing item has reported (or while one is in the overflow menu, where it reports nothing),
+        // a generous estimate, so the title never crowds the controls out of the toolbar.
         let shown = trailingWidths.values.filter { $0 > 0 }
-        let trailing = shown.reduce(0, +) + CGFloat(max(shown.count - 1, 0)) * 8
+        let measured = Self.trailingItems.allSatisfy { (trailingWidths[$0] ?? 0) > 0 }
+        let trailing = measured ? shown.reduce(0, +) + CGFloat(max(shown.count - 1, 0)) * 8
+                                : Self.trailingEstimate
         return max(120, detailWidth - navigationWidth - trailing - windowControls - Self.toolbarChrome)
     }
 
