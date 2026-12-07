@@ -37,6 +37,9 @@ final class ReadmeSnapshotTests: XCTestCase {
     }
 
     override func tearDown() {
+        if let policy = savedActivationPolicy {
+            MainActor.assumeIsolated { _ = NSApplication.shared.setActivationPolicy(policy) }
+        }
         try? FileManager.default.removeItem(at: dir)
         defaults.removePersistentDomain(forName: defaultsSuite)
         super.tearDown()
@@ -82,12 +85,28 @@ final class ReadmeSnapshotTests: XCTestCase {
 
     // MARK: Windows
 
-    /// Never moved or shrunk to fit the (possibly small) screen of a CI runner, and drawn as the active window
-    /// (the test runner is not the active app, which would grey out the toolbar and title bar).
+    /// Never moved or shrunk to fit the (possibly small) screen of a CI runner.
     private final class ShotWindow: NSWindow {
         override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
-        override var isKeyWindow: Bool { true }
-        override var isMainWindow: Bool { true }
+        override var canBecomeKey: Bool { true }
+        override var canBecomeMain: Bool { true }
+    }
+
+    private var savedActivationPolicy: NSApplication.ActivationPolicy?
+
+    /// Makes the test runner the active app with `window` key, so the toolbar and title bar are not drawn
+    /// greyed out as in a background window. Undone in `tearDown`.
+    @MainActor
+    private func activate(_ window: NSWindow) {
+        let app = NSApplication.shared
+        if savedActivationPolicy == nil {
+            savedActivationPolicy = app.activationPolicy()
+            _ = app.setActivationPolicy(.regular)
+        }
+        app.activate()
+        window.makeKeyAndOrderFront(nil)
+        spin(0.5) { app.isActive && window.isKeyWindow }
+        print("README: app active \(app.isActive), key \(window.isKeyWindow)")
     }
 
     /// Hosts `view` in an on-screen window: titled (toolbar and title bridged from SwiftUI) or borderless.
@@ -114,6 +133,7 @@ final class ReadmeSnapshotTests: XCTestCase {
         window.contentView = hosting
         window.setFrame(CGRect(origin: CGPoint(x: 20, y: 20), size: contentSize), display: true)
         window.orderFrontRegardless()
+        activate(window)
         return window
     }
 
@@ -462,6 +482,7 @@ final class ReadmeSnapshotTests: XCTestCase {
         window.title = l10n["Agents"]
         window.setFrameOrigin(CGPoint(x: 20, y: 20))
         window.orderFrontRegardless()
+        activate(window)
         spin(1.5)
         print("README: settings window \(window.frame), title \(window.title)")
         try save(capture(window), "readme-agents-dark.png")
