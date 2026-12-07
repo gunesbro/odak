@@ -88,7 +88,9 @@ enum FolderChooser {
     }
 }
 
-/// The destination menu's entries drawn as a list (snapshots: an open `NSMenu` cannot be captured).
+#if DEBUG
+/// The destination menu's entries drawn as a list (snapshots: an open `NSMenu` cannot be captured). Debug builds
+/// only (the tests); the app never shows it.
 struct DestinationMenuPreview: View {
     let store: ExportSettingsStore
     let selection: ExportDestination
@@ -121,6 +123,7 @@ struct DestinationMenuPreview: View {
         .frame(height: 22)
     }
 }
+#endif
 
 // MARK: - Export tab (inspector)
 

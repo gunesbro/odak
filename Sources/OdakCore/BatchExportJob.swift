@@ -41,7 +41,7 @@ public enum BatchDestination: Equatable, Sendable {
 
 /// Why an item failed, for the UI to word in its language (`BatchItem.Status.failed` carries the English
 /// sentence agents read).
-public enum BatchFailure: String, Codable, Equatable, Sendable {
+public enum BatchFailure: String, Equatable, Sendable {
     case truncated, damaged, missingData, unreadableDescription, notInFile
     case noGraphics, graphicsFailed, unsupportedData, saveFailed
     case fileNotFound, noPermission, folderMissing, cannotWriteFolder, diskFull
@@ -103,8 +103,8 @@ enum BatchItemError: Error {
 }
 
 /// One series of a batch and what happened to it.
-public struct BatchItem: Identifiable, Codable, Equatable, Sendable {
-    public enum Status: Codable, Equatable, Sendable {
+public struct BatchItem: Identifiable, Equatable, Sendable {
+    public enum Status: Equatable, Sendable {
         case queued
         case running
         /// The files written (empty when every target existed and the policy was Skip: see `.skipped`).
@@ -125,7 +125,7 @@ public struct BatchItem: Identifiable, Codable, Equatable, Sendable {
     }
 
     /// "Apply current settings to all" met a series with another channel count (owner decision 3).
-    public struct ChannelMismatch: Codable, Equatable, Sendable {
+    public struct ChannelMismatch: Equatable, Sendable {
         /// Channels of the settings applied.
         public let sourceChannels: Int
         /// Channels of this series.
