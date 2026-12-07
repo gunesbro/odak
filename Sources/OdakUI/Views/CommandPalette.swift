@@ -143,7 +143,7 @@ private struct PaletteRow: View {
                 .overlay(Image(systemName: row.symbol).font(.system(size: 12, weight: .semibold)))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
+                title
                     .font(.system(size: 13, weight: .medium))
                     .lineLimit(1)
                 if !row.summary.isEmpty {
@@ -169,17 +169,17 @@ private struct PaletteRow: View {
         .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
     }
 
-    private var title: AttributedString {
-        guard !row.highlights.isEmpty else { return AttributedString(row.title) }
+    /// The title with the matched characters in bold (runs of `Text`, so no attributed-string key paths).
+    private var title: Text {
+        guard !row.highlights.isEmpty else { return Text(verbatim: row.title) }
         let bold = Set(row.highlights)
-        var out = AttributedString()
+        var out = Text(verbatim: "")
         var run = ""
         var runIsBold = false
         func flush() {
             guard !run.isEmpty else { return }
-            var part = AttributedString(run)
-            if runIsBold { part.inlinePresentationIntent = .stronglyEmphasized }
-            out.append(part)
+            let part = Text(verbatim: run)
+            out = out + (runIsBold ? part.bold() : part)
             run = ""
         }
         for (i, character) in row.title.enumerated() {

@@ -1,6 +1,7 @@
 import XCTest
 import SwiftUI
 import LIFKit
+import LIFMCP
 import LIFRender
 import OdakCore
 @testable import OdakUI
