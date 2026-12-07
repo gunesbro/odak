@@ -494,3 +494,125 @@ extension SnapshotTests {
         closeModel(model)
     }
 }
+
+extension SnapshotTests {
+    // MARK: v1.1 Task B: split-channel view (SplitView board)
+
+    /// The split view's bands and overlays over the real rendered tiles (`cacheDisplay` cannot draw the canvas's
+    /// layers, so the tiles are drawn by SwiftUI at the frames the canvas uses).
+    private struct SplitStandIn: View {
+        let model: WindowModel
+        let document: OpenDocument
+        let tiles: [TileImage]
+
+        var body: some View {
+            VStack(spacing: 0) {
+                SplitTopBand(model: model, document: document, tileCount: tiles.count)
+                GeometryReader { geometry in
+                    let first = tiles[0].image
+                    let frames = SplitGrid.frames(count: tiles.count, in: geometry.size, gutter: SplitGrid.gutter,
+                                                  aspect: CGFloat(first.width) / CGFloat(first.height))
+                    let grid = frames.dropFirst().reduce(frames[0]) { $0.union($1) }
+                    ZStack(alignment: .topLeading) {
+                        Color.black
+                        Rectangle().fill(Color(cgColor: SplitGrid.gutterColor))
+                            .frame(width: grid.width, height: grid.height).offset(x: grid.minX, y: grid.minY)
+                        ForEach(Array(zip(tiles, frames).enumerated()), id: \.offset) { _, pair in
+                            Image(decorative: pair.0.image, scale: 1).resizable().interpolation(.none)
+                                .frame(width: pair.1.width, height: pair.1.height)
+                                .offset(x: pair.1.minX, y: pair.1.minY)
+                        }
+                        SplitTileOverlay(document: document, viewport: model.viewport, tiles: tiles.map(\.tile),
+                                         imageSize: CGSize(width: first.width, height: first.height),
+                                         pixelSizeMicrons: 0.142, showScaleBar: true)
+                    }
+                }
+                SplitBottomBand(document: document, probe: model.probe)
+            }
+            .background(Color.black)
+        }
+    }
+
+    @MainActor
+    private func splitTiles(_ model: WindowModel, count: Int) throws -> [TileImage] {
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline, model.canvas.tiles.count != count || model.canvas.imageRevision != model.document?.revision {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertEqual(model.canvas.tiles.count, count)
+        return model.canvas.tiles
+    }
+
+    /// Three channels and the merge in 2 × 2 (`split-2x2-<lang>-dark` among the variants).
+    @MainActor
+    func testSplitView2x2() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("No Metal device") }
+        let model = try openModel()
+        let doc = try XCTUnwrap(model.document)
+        model.toggleSplit()
+        let tiles = try splitTiles(model, count: 4)
+        XCTAssertEqual(tiles.map(\.tile), [.channel(0), .channel(1), .channel(2), .merge])
+        let size = CGSize(width: 900, height: 600)
+        model.viewport.setImageSize(CGSize(width: 128, height: 128))
+        let tileSide = SplitGrid.frames(count: 4, in: CGSize(width: 900, height: 516), gutter: 2, aspect: 1)[0].size
+        model.viewport.setLayout(canvas: CGSize(width: 900, height: 516), tile: tileSide, refit: true)
+        try snapshot("split-2x2", size: size, settle: 0.6) {
+            SplitStandIn(model: model, document: doc, tiles: tiles)
+        }
+        closeModel(model)
+    }
+
+    /// Grayscale single channels, the merge in colour, merge kept (`split-grayscale-<lang>-light`).
+    @MainActor
+    func testSplitViewGrayscale() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("No Metal device") }
+        let model = try openModel()
+        let doc = try XCTUnwrap(model.document)
+        model.toggleSplitGrayscale()
+        XCTAssertEqual(doc.viewMode, .split, "Grayscale from the composite switches to the split view")
+        try doc.setChannel(0, visible: false)
+        let tiles = try splitTiles(model, count: 3)
+        XCTAssertEqual(tiles.map(\.tile), [.channel(1), .channel(2), .merge])
+        let size = CGSize(width: 900, height: 420)
+        model.viewport.setImageSize(CGSize(width: 128, height: 128))
+        let tileSide = SplitGrid.frames(count: 3, in: CGSize(width: 900, height: 336), gutter: 2, aspect: 1)[0].size
+        model.viewport.setLayout(canvas: CGSize(width: 900, height: 336), tile: tileSide, refit: true)
+        try snapshot("split-grayscale", size: size, settle: 0.6) {
+            SplitStandIn(model: model, document: doc, tiles: tiles)
+        }
+        closeModel(model)
+    }
+
+    /// Every channel hidden: the centred message instead of a grid.
+    @MainActor
+    func testSplitViewEmpty() throws {
+        let model = try openModel()
+        let doc = try XCTUnwrap(model.document)
+        model.toggleSplit()
+        for c in 0..<3 { try doc.setChannel(c, visible: false) }
+        XCTAssertTrue(doc.splitTiles.isEmpty)
+        try snapshot("split-empty", size: CGSize(width: 600, height: 360)) {
+            VStack(spacing: 0) {
+                SplitTopBand(model: model, document: doc, tileCount: 0)
+                SplitEmptyMessage()
+                SplitBottomBand(document: doc, probe: model.probe)
+            }
+            .background(Color.black)
+        }
+        closeModel(model)
+    }
+
+    /// The export sheet with "Panel (as shown)" (SplitViewExport board).
+    @MainActor
+    func testExportSheetPanel() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("No Metal device") }
+        let model = try openModel()
+        let doc = try XCTUnwrap(model.document)
+        model.toggleSplit()
+        _ = try? splitTiles(model, count: 4)
+        try snapshot("export-sheet-panel", size: CGSize(width: 620, height: 760), settle: 0.8) {
+            ExportSheet(model: model, document: doc, exporter: model.exporter)
+        }
+        closeModel(model)
+    }
+}

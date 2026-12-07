@@ -294,6 +294,8 @@ public struct ExportSheet: View {
     @State private var prefs = ExportPreferences()
     @State private var destination: ExportDestination = .defaultFolder
     @State private var loaded = false
+    /// The panel's "Grayscale single channels": starts as the split view shows it.
+    @State private var panelGrayscale = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.l10n) private var l10n
     /// Snapshot tests pass a stub image; the window passes nothing and the canvas image is used.
@@ -342,7 +344,8 @@ public struct ExportSheet: View {
                     .keyboardShortcut(.cancelAction)
                 Button {
                     Task {
-                        if await model.export(preferences: prefs, destination: destination, l10n: l10n) { dismiss() }
+                        if await model.export(preferences: prefs, destination: destination, l10n: l10n,
+                                              panelGrayscale: panelGrayscale) { dismiss() }
                     }
                 } label: {
                     if exporter.isExporting {
@@ -368,6 +371,9 @@ public struct ExportSheet: View {
             let lastUsed = model.exportSheetStartsFromLastUsed ? exporter.store.lastPreferences : nil
             model.exportSheetStartsFromLastUsed = false
             prefs = lastUsed ?? exporter.store.defaultPreferences
+            // Opened from the split view: the panel is what the user sees, so it is offered first.
+            if lastUsed == nil, document.viewMode == .split, prefs.kind == .rendered { prefs.layout = .panel }
+            panelGrayscale = document.splitGrayscale
             destination = exporter.store.lastDestination
             exporter.failure = nil
         }
@@ -390,7 +396,9 @@ public struct ExportSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack {
                 Color.black
-                if let image = previewImage ?? model.canvas.image {
+                if prefs.exportsPanel, previewImage == nil, !model.canvas.tiles.isEmpty {
+                    PanelPreview(tiles: model.canvas.tiles, document: document, labels: prefs.panelLabels)
+                } else if let image = previewImage ?? model.canvas.image {
                     Image(decorative: image, scale: 1).resizable().interpolation(.medium).scaledToFit()
                 }
             }
@@ -404,11 +412,30 @@ public struct ExportSheet: View {
 
     private func options(_ series: LIFSeries) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            ExportOptionRows(prefs: $prefs, sizeLabels: ["1× · \(series.width) px", "2× · \(series.width * 2) px"],
-                             labelWidth: labelWidth)
+            ExportOptionRows(prefs: $prefs, sizeLabels: sizeLabels(series), labelWidth: labelWidth,
+                             panelGrayscale: $panelGrayscale)
         }
         .font(.system(size: 13))
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// "1× · 1024 px", or the panel's width for "Panel (as shown)".
+    private func sizeLabels(_ series: LIFSeries) -> [String] {
+        [1, 2].map { scale in
+            var width = series.width * scale
+            if prefs.exportsPanel {
+                width = Int(PanelComposer.size(count: max(panelTiles.count, 1),
+                                               tile: CGSize(width: series.width * scale, height: series.height * scale),
+                                               gutter: PanelComposer.gutter(scale: scale)).width)
+            }
+            return "\(scale)× · \(width) px"
+        }
+    }
+
+    /// The panel's tiles for the current view.
+    private var panelTiles: [SplitTile] {
+        let settings = document.currentSettings
+        return SplitGrid.tiles(visible: settings.indices.filter { settings[$0].visible }, merge: document.splitShowsMerge)
     }
 
     private func saveSection(_ series: LIFSeries) -> some View {
@@ -432,10 +459,50 @@ public struct ExportSheet: View {
         let visible = document.currentSettings.indices.filter { document.currentSettings[$0].visible }
         return ExportPlacement.names(template: prefs.template, series: series.name,
                                      channels: visible.map { ViewerFormat.fileChannelName($0) },
-                                     separate: prefs.separateChannels,
+                                     separate: prefs.separateChannels, panel: prefs.exportsPanel,
                                      mode: NamingTemplate.mode(maxProjection: document.projection == .max,
                                                                z: document.z, depth: series.depth),
                                      date: Date(), fileExtension: prefs.fileExtension)
+    }
+}
+
+/// The export sheet's preview of "Panel (as shown)": the split view's tiles on the white grid of the exported
+/// panel, with labels. Only the tiles the canvas has rendered (the split view); otherwise the sheet shows the image.
+struct PanelPreview: View {
+    let tiles: [TileImage]
+    let document: OpenDocument
+    let labels: Bool
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        GeometryReader { geometry in
+            let first = tiles[0].image
+            let aspect = first.height > 0 ? CGFloat(first.width) / CGFloat(first.height) : 1
+            let frames = SplitGrid.frames(count: tiles.count, in: geometry.size, gutter: 2, aspect: aspect)
+            let grid = frames.dropFirst().reduce(frames.first ?? .zero) { $0.union($1) }
+            ZStack(alignment: .topLeading) {
+                Color.black
+                Rectangle().fill(Color.white).frame(width: grid.width, height: grid.height)
+                    .offset(x: grid.minX, y: grid.minY)
+                ForEach(Array(zip(tiles, frames).enumerated()), id: \.offset) { _, pair in
+                    Image(decorative: pair.0.image, scale: 1).resizable().interpolation(.medium)
+                        .frame(width: pair.1.width, height: pair.1.height)
+                        .overlay(alignment: .topLeading) {
+                            if labels {
+                                Text(name(pair.0.tile)).font(.system(size: 7, weight: .semibold))
+                                    .foregroundStyle(.white).padding(.horizontal, 4).padding(.vertical, 2)
+                                    .background(RoundedRectangle(cornerRadius: 3).fill(Color.black.opacity(0.7)))
+                                    .padding(4)
+                            }
+                        }
+                        .offset(x: pair.1.minX, y: pair.1.minY)
+                }
+            }
+        }
+    }
+
+    private func name(_ tile: SplitTile) -> String {
+        tile.channel.map { ViewerFormat.channelName($0, l10n: l10n) } ?? l10n["Merge"]
     }
 }
 
@@ -461,6 +528,8 @@ struct ExportOptionRows: View {
     /// The Size choices' titles (1×, 2×).
     let sizeLabels: [String]
     let labelWidth: CGFloat
+    /// The panel's "Grayscale single channels" (the export sheet; nil: the batch sheet, where it follows the view).
+    var panelGrayscale: Binding<Bool>? = nil
     @Environment(\.l10n) private var l10n
 
     var body: some View {
@@ -496,12 +565,31 @@ struct ExportOptionRows: View {
             .pickerStyle(.segmented).labelsHidden().fixedSize()
             .disabled(!rendered)
         }
-        ExportLabeledRow(label: l10n["Channels"], labelWidth: labelWidth) {
-            Picker(l10n["Channels"], selection: $prefs.separateChannels) {
-                Text(l10n["Composite"]).tag(false)
-                Text(l10n["Each separately"]).tag(true)
+        // Three choices as radio rows, the panel's own options under them (SplitViewExport board).
+        HStack(alignment: .top, spacing: 10) {
+            Text(l10n["Channels"]).frame(width: labelWidth, alignment: .leading)
+            VStack(alignment: .leading, spacing: 8) {
+                Picker(l10n["Channels"], selection: $prefs.layout) {
+                    Text(l10n["Composite"]).tag(ExportLayout.composite)
+                    Text(l10n["Each separately"]).tag(ExportLayout.separate)
+                    Text(l10n["Panel (as shown)"]).tag(ExportLayout.panel)
+                }
+                .pickerStyle(.radioGroup)
+                .labelsHidden()
+                VStack(alignment: .leading, spacing: 7) {
+                    Toggle(l10n["Tile labels"], isOn: $prefs.panelLabels)
+                    if let panelGrayscale {
+                        Toggle(isOn: panelGrayscale) {
+                            Text(l10n["Grayscale single channels"]) + Text(verbatim: " ") +
+                                Text(l10n["merge stays in colour; follows the view"]).foregroundColor(.secondary)
+                        }
+                    }
+                }
+                .font(.system(size: 12))
+                .toggleStyle(.checkbox)
+                .padding(.leading, 20)
+                .disabled(!rendered || prefs.layout != .panel)
             }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
         }
         VStack(alignment: .leading, spacing: 8) {
             Toggle(l10n["Scale bar"], isOn: $prefs.scaleBar).disabled(!rendered)

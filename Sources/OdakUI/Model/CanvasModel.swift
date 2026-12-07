@@ -12,8 +12,11 @@ public final class CanvasModel: ObservableObject {
     /// Largest plane side the canvas shows in one piece (Metal's texture limit on Apple GPUs; no tiling yet).
     public nonisolated static let maxPlaneSide = RenderService.maxPlaneSide
 
-    /// The latest delivered render of the current view; released when the window closes.
+    /// The latest delivered render of the current view; released when the window closes. In the split view, the
+    /// last tile.
     @Published public internal(set) var image: CGImage?
+    /// The split view's tiles of the latest delivered render (empty for a composite).
+    @Published public internal(set) var tiles: [TileImage] = []
     /// Shown when a render has taken longer than `WindowModel.pillDelay` (never a modal spinner).
     @Published public internal(set) var isRenderingSlowly = false
     /// Why the current view could not be drawn, worded for people by the view.
@@ -27,8 +30,9 @@ public final class CanvasModel: ObservableObject {
     public init() {}
 
     /// Shows a delivered render and wakes callers waiting for its revision.
-    func deliver(_ image: CGImage, revision: UInt64) {
+    func deliver(_ image: CGImage, tiles: [TileImage] = [], revision: UInt64) {
         self.image = image
+        if !(tiles.isEmpty && self.tiles.isEmpty) { self.tiles = tiles }
         imageRevision = revision
         for (id, waiter) in frameWaiters where waiter.revision <= revision {
             frameWaiters[id] = nil
@@ -39,6 +43,7 @@ public final class CanvasModel: ObservableObject {
     /// Clears the image (a plane too large to show).
     func clearImage() {
         if image != nil { image = nil }
+        if !tiles.isEmpty { tiles = [] }
         imageRevision = nil
     }
 
@@ -67,6 +72,7 @@ public final class CanvasModel: ObservableObject {
 
     func reset() {
         if image != nil { image = nil }
+        if !tiles.isEmpty { tiles = [] }
         imageRevision = nil
         for id in Array(frameWaiters.keys) { resumeWaiter(id, false) }
         if isRenderingSlowly { isRenderingSlowly = false }

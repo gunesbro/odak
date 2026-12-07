@@ -53,8 +53,9 @@ extension ToolCatalog {
                 enum: ["jpeg", "png", "tiff", "tiff_raw"], default: "jpeg"),
             "quality": integer("JPEG quality, 1–100.", minimum: 1, maximum: 100, default: 90),
             "scale_bar": boolean("Draw a scale bar (rendered formats only).", default: true),
-            "channels": string("\"composite\" writes one image per series; \"separate\" one file per visible channel.",
-                               enum: ["composite", "separate"], default: "composite"),
+            "channels": string("\"composite\" writes one image per series; \"separate\" one file per visible channel; "
+                + "\"panel\" one montage of the channel tiles and the merge (labels, scale bar on the last tile).",
+                               enum: ["composite", "separate", "panel"], default: "composite"),
             "tint_separate": boolean("With channels \"separate\": tint each file with its channel colour.",
                                      default: false),
             "scale": integer("Resolution factor of rendered formats: 1 (native) or 2.", minimum: 1, maximum: 2,

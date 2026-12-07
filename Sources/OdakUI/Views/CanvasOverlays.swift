@@ -203,6 +203,8 @@ struct ScaleBarOverlay: View {
 /// Bottom-left readout: x 512 y 388 | ■ 142 ■ 61 ■ 9.
 struct PixelReadoutView: View {
     let readout: PixelReadout
+    /// The split view lists only these channels, each named ("Ch1 142"); nil: every channel, swatches only.
+    var channels: [Int]? = nil
     @Environment(\.l10n) private var l10n
 
     var body: some View {
@@ -214,11 +216,15 @@ struct PixelReadoutView: View {
                 Text(verbatim: "\(readout.y)")
             }
             Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 14)
-            ForEach(Array(readout.values.enumerated()), id: \.offset) { index, value in
+            ForEach(shown, id: \.self) { index in
+                let value = readout.values[index]
                 HStack(spacing: 5) {
                     RoundedRectangle(cornerRadius: 2)
                         .fill(Color(rgb: index < readout.colors.count ? readout.colors[index] : SIMD3(1, 1, 1)))
                         .frame(width: 8, height: 8)
+                    if channels != nil {
+                        Text(ViewerFormat.channelName(index, l10n: l10n)).foregroundStyle(Color(white: 0.7))
+                    }
                     Text(verbatim: "\(value)")
                 }
                 .accessibilityElement(children: .ignore)
@@ -229,6 +235,12 @@ struct PixelReadoutView: View {
         .padding(.horizontal, 10)
         .frame(height: 26)
         .canvasChrome()
+    }
+
+    private var shown: [Int] {
+        let all = Array(readout.values.indices)
+        guard let channels else { return all }
+        return channels.filter { readout.values.indices.contains($0) }
     }
 }
 

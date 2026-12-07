@@ -213,7 +213,7 @@ public final class WindowModel: ObservableObject {
             self.renderInFlight = false
             let canvas = self.canvas
             if let result {
-                canvas.deliver(result.image, revision: result.revision)
+                canvas.deliver(result.image, tiles: result.tiles, revision: result.revision)
                 self.clipping.update(result.clipping)
                 self.viewport.setImageSize(CGSize(width: result.image.width, height: result.image.height))
             }
@@ -314,6 +314,48 @@ public final class WindowModel: ObservableObject {
         doc.clippingOverlay.toggle()
     }
 
+    /// View ▸ Split Channels (⌘\, the toolbar's Composite | Split): one series on screen only.
+    public func toggleSplit() {
+        guard let doc = document, !isMultiSelect else { return }
+        doc.viewMode = doc.viewMode == .split ? .composite : .split
+    }
+
+    /// View ▸ Grayscale Tiles, Show Merge Tile, Show Tile Labels (and the split view's chips). Turning one on from
+    /// the composite also switches to the split view, so the change shows.
+    public func toggleSplitGrayscale() {
+        guard let doc = document else { return }
+        doc.splitGrayscale.toggle()
+        if !isMultiSelect { doc.viewMode = .split }
+    }
+
+    public func toggleSplitMerge() {
+        guard let doc = document else { return }
+        doc.splitShowsMerge.toggle()
+        if !isMultiSelect { doc.viewMode = .split }
+    }
+
+    public func toggleSplitLabels() {
+        guard let doc = document else { return }
+        doc.splitShowsLabels.toggle()
+        if !isMultiSelect { doc.viewMode = .split }
+    }
+
+    /// A double-click on a split tile: back to the composite, with that channel solo (the merge tile: the composite
+    /// as it was).
+    public func openTile(_ tile: SplitTile) {
+        guard let doc = document, !isMultiSelect else { return }
+        doc.viewMode = .composite
+        if let c = tile.channel, doc.soloedChannel != c, doc.currentSettings.indices.contains(c) {
+            doc.soloChannel(c)
+        }
+    }
+
+    /// The panel look of a "Panel (as shown)" export from this window, in the UI's language.
+    func panelStyle(_ doc: OpenDocument, l10n: L10n) -> PanelStyle {
+        doc.panelStyle(channelLabels: doc.seriesInfo.channels.indices.map { ViewerFormat.channelName($0, l10n: l10n) },
+                       mergeLabel: l10n["Merge"])
+    }
+
     /// ⌥⌘1…9, ⌥-click, the card's Solo button: solo channel `c`, or leave solo when it already is.
     public func soloChannel(_ c: Int) {
         guard let doc = document, !isMultiSelect else { return }
@@ -332,10 +374,15 @@ public final class WindowModel: ObservableObject {
 
     /// Exports the current view with `preferences` to `destination` and reports the result in a toast.
     /// Returns true when the export finished (also when every file was skipped).
+    /// `panelGrayscale`: the export sheet's "Grayscale single channels" (nil: as the split view shows it).
     @discardableResult
-    public func export(preferences: ExportPreferences, destination: ExportDestination, l10n: L10n) async -> Bool {
+    public func export(preferences: ExportPreferences, destination: ExportDestination, l10n: L10n,
+                       panelGrayscale: Bool? = nil) async -> Bool {
         guard let doc = document, !isMultiSelect else { return false }
-        guard let outcome = await exporter.export(doc, preferences: preferences, destination: destination) else {
+        var panel = panelStyle(doc, l10n: l10n)
+        if let panelGrayscale { panel.grayscale = panelGrayscale }
+        guard let outcome = await exporter.export(doc, preferences: preferences, destination: destination,
+                                                  panel: panel) else {
             return false
         }
         toasts.show(Self.exportMessage(outcome, l10n: l10n), reveal: outcome.written)
@@ -431,7 +478,7 @@ public final class WindowModel: ObservableObject {
                 startExport()
                 return
             }
-            let spec = model.spec(sessionSettings: viewer.sessionSettings())
+            let spec = model.spec(sessionSettings: viewer.sessionSettings(), panel: panelStyle(doc, l10n: l10n))
             Task {
                 if let failure = await startBatch(spec, batch: last) { toasts.show(failure.message(l10n)) }
             }

@@ -431,7 +431,8 @@ public final class ViewerMCPHost: LIFMCPHost {
         let id = try args.document()
         let rawPath = try args.requiredString("path")
         let formatName = try args.string("format") ?? "jpeg"
-        let (options, policy) = try Self.exportOptions(args)
+        let (parsed, policy) = try Self.exportOptions(args)
+        var options = parsed
         let format = options.format
         let separate = options.channels == .separate
         let raw = format == .tiffRaw
@@ -454,6 +455,10 @@ public final class ViewerMCPHost: LIFMCPHost {
             }
             return (doc, snapshot)
         }
+        if options.channels == .panel {
+            options.panel = await MainActor.run { doc.panelStyle() }
+        }
+        let panel = options.channels == .panel
         let names: [String]
         if let stem = target.fileStem {
             names = Self.fileNames(stem: stem, suffixes: separate
@@ -462,7 +467,8 @@ public final class ViewerMCPHost: LIFMCPHost {
                                    fileExtension: target.fileExtension)
         } else {
             names = ExportPlacement.names(for: snapshot, template: exportSettings?.exportNamingTemplate ?? NamingTemplate(),
-                                          separate: separate, date: Date(), fileExtension: target.fileExtension)
+                                          separate: separate, panel: panel, date: Date(),
+                                          fileExtension: target.fileExtension)
         }
         let plan = ExportPlan(folder: target.folder, names: names, fileExtension: target.fileExtension, policy: policy,
                               options: options, createFolderIfMissing: false,
@@ -508,7 +514,8 @@ public final class ViewerMCPHost: LIFMCPHost {
                                                 "tiff_raw": .tiffRaw]) ?? .jpeg
         let quality = try args.int("quality", in: 1...100) ?? 90
         let scaleBar = try args.bool("scale_bar") ?? true
-        let separate = try args.choice("channels", ["composite": false, "separate": true]) ?? false
+        let channels = try args.choice("channels", ["composite": ExportChannels.composite, "separate": .separate,
+                                                     "panel": .panel]) ?? .composite
         let tint = try args.bool("tint_separate") ?? false
         let scale = try args.int("scale", in: 1...2) ?? 1
         let embed = try args.bool("embed_metadata") ?? true
@@ -516,7 +523,7 @@ public final class ViewerMCPHost: LIFMCPHost {
                                                    "skip": .skip]) ?? .addNumber
         let raw = format == .tiffRaw
         let options = ExportOptions(format: format, jpegQuality: Double(quality) / 100, scaleBar: !raw && scaleBar,
-                                    scale: raw ? 1 : scale, channels: separate ? .separate : .composite,
+                                    scale: raw ? 1 : scale, channels: raw && channels == .panel ? .composite : channels,
                                     tintSeparateChannels: tint, embedMetadata: embed)
         return (options, policy)
     }
@@ -618,6 +625,39 @@ public final class ViewerMCPHost: LIFMCPHost {
         return .changed(summary, state: state)
     }
 
+    func setViewMode(_ args: ToolArguments) async throws -> ToolResult {
+        let id = try args.document()
+        let mode = try args.requiredChoice("mode", ["composite": ViewMode.composite, "split": ViewMode.split])
+        let grayscale = try args.bool("grayscale")
+        let merge = try args.bool("merge")
+        let (summary, state) = try await MainActor.run { () throws -> (String, JSONValue) in
+            let doc = try resolve(id)
+            surface(doc)
+            if let grayscale { doc.splitGrayscale = grayscale }
+            if let merge { doc.splitShowsMerge = merge }
+            doc.viewMode = mode
+            let summary: String
+            switch mode {
+            case .composite:
+                summary = "Showing the composite."
+            case .split:
+                let tiles = doc.splitTiles
+                if tiles.isEmpty {
+                    summary = "Split view on, but every channel is hidden, so the grid is empty. Show a channel with "
+                        + "set_channel (visible: true)."
+                } else {
+                    let (columns, rows) = SplitGrid.dimensions(count: tiles.count)
+                    let names = tiles.map { $0.channel.map { "channel \($0)" } ?? "merge" }
+                    summary = "Split view: \(tiles.count) tile\(tiles.count == 1 ? "" : "s") in \(rows) × \(columns) ("
+                        + names.joined(separator: ", ") + ")"
+                        + (doc.splitGrayscale ? ", single channels in grey." : ".")
+                }
+            }
+            return (summary, self.state(doc))
+        }
+        return .changed(summary, state: state)
+    }
+
     // MARK: - Helpers (main actor)
 
     /// The document with `id`, or the frontmost one.
@@ -687,6 +727,12 @@ public final class ViewerMCPHost: LIFMCPHost {
             "pixel_size_um": .double(s.pixelSizeMicrons),
             "z_step_um": s.zStepMicrons.map(JSONValue.double) ?? .null,
             "clipping_overlay": .bool(doc.clippingOverlay),
+            "view_mode": .string(doc.viewMode.rawValue),
+            "split_grayscale": .bool(doc.splitGrayscale),
+            "split_merge": .bool(doc.splitShowsMerge),
+            "split_tiles": .array(doc.splitTiles.map { tile -> JSONValue in
+                tile.channel.map(JSONValue.int) ?? .string("merge")
+            }),
             "solo_channel": doc.soloedChannel.map(JSONValue.int) ?? .null,
             "can_undo": .bool(doc.canUndo),
             "can_redo": .bool(doc.canRedo),

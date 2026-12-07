@@ -261,6 +261,16 @@
         }
       }
     },
+    "%lld tiles": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld kare"
+          }
+        }
+      }
+    },
     "%lld · this is %lld of %lld": {
       "localizations": {
         "tr": {
@@ -447,6 +457,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tüm kanallar"
+          }
+        }
+      }
+    },
+    "All channels are hidden. Turn one on in the inspector to fill the grid.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tüm kanallar gizli. Izgarayı doldurmak için denetçiden birini açın."
           }
         }
       }
@@ -737,6 +757,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Kanal %lld: %lld"
+          }
+        }
+      }
+    },
+    "Channel tiles — zoom, pan and Z are synchronised": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kanal kareleri — yakınlaştırma, kaydırma ve Z eşzamanlı"
           }
         }
       }
@@ -1297,6 +1327,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Her serinin kendi kayıtlı ayarları"
+          }
+        }
+      }
+    },
+    "Each visible channel in its own tile, plus the merge (set_view_mode)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Her görünür kanal kendi karesinde, artı birleşim (set_view_mode)"
           }
         }
       }
@@ -1938,6 +1978,36 @@
         }
       }
     },
+    "Grayscale": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gri tonlama"
+          }
+        }
+      }
+    },
+    "Grayscale Tiles": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gri Tonlamalı Kareler"
+          }
+        }
+      }
+    },
+    "Grayscale single channels": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tek kanallar gri tonlamalı"
+          }
+        }
+      }
+    },
     "Green": {
       "localizations": {
         "tr": {
@@ -2144,6 +2214,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bunu kapatsanız ya da seri değiştirseniz de sürer."
+          }
+        }
+      }
+    },
+    "Labels": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Etiketler"
           }
         }
       }
@@ -2424,6 +2504,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Maksimum: sürükleyin ya da ok tuşlarını kullanın (⇧ ile ×10, ince ayar için ⌥ ile sürükleyin). Çift tıklama sıfırlar."
+          }
+        }
+      }
+    },
+    "Merge": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Birleşim"
           }
         }
       }
@@ -2784,6 +2874,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Paletler (tüm görünür kanallar)"
+          }
+        }
+      }
+    },
+    "Panel (as shown)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Panel (göründüğü gibi)"
           }
         }
       }
@@ -3558,6 +3658,16 @@
         }
       }
     },
+    "Show Merge Tile": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Birleşim Karesini Göster"
+          }
+        }
+      }
+    },
     "Show Metadata": {
       "localizations": {
         "tr": {
@@ -3598,6 +3708,16 @@
         }
       }
     },
+    "Show Tile Labels": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kare Etiketlerini Göster"
+          }
+        }
+      }
+    },
     "Show another Z slice, numbered as in the Z bar (set_z)": {
       "localizations": {
         "tr": {
@@ -3614,6 +3734,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Belgenin başka bir serisini göster (select_series)"
+          }
+        }
+      }
+    },
+    "Show channel names on tiles": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kanal adlarını karelerde göster"
           }
         }
       }
@@ -3718,6 +3848,16 @@
         }
       }
     },
+    "Show single channels in grey; the merge stays in colour": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tek kanalları gri göster; birleşim renkli kalır"
+          }
+        }
+      }
+    },
     "Show the Z slice above": {
       "localizations": {
         "tr": {
@@ -3744,6 +3884,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Solodan önce görünür olan kanalları göster"
+          }
+        }
+      }
+    },
+    "Show the merged tile last": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Birleşim karesini en sonda göster"
           }
         }
       }
@@ -3924,6 +4074,66 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bu dosya okunurken bir sorun oluştu."
+          }
+        }
+      }
+    },
+    "Split": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ayrık"
+          }
+        }
+      }
+    },
+    "Split Channels": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kanalları Ayır"
+          }
+        }
+      }
+    },
+    "Split view options": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ayrık görünüm seçenekleri"
+          }
+        }
+      }
+    },
+    "Split view: channel names on the tiles": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ayrık görünüm: karelerde kanal adları"
+          }
+        }
+      }
+    },
+    "Split view: single channels in grey, the merge in colour": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ayrık görünüm: tek kanallar gri, birleşim renkli"
+          }
+        }
+      }
+    },
+    "Split view: the merged channels as the last tile": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ayrık görünüm: birleştirilmiş kanallar son karede"
           }
         }
       }
@@ -4238,6 +4448,16 @@
         }
       }
     },
+    "Tile labels": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kare etiketleri"
+          }
+        }
+      }
+    },
     "Tiles show each series with its own settings. Double-click a tile to open it.": {
       "localizations": {
         "tr": {
@@ -4458,6 +4678,16 @@
         }
       }
     },
+    "View mode": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Görünüm kipi"
+          }
+        }
+      }
+    },
     "Visible": {
       "localizations": {
         "tr": {
@@ -4648,6 +4878,16 @@
         }
       }
     },
+    "Zoom, pan and Z move every tile · double-click a tile to solo it": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yakınlaştırma, kaydırma ve Z tüm kareleri taşır · solo için kareye çift tıklayın"
+          }
+        }
+      }
+    },
     "e.g.": {
       "localizations": {
         "tr": {
@@ -4664,6 +4904,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "değeri doldur"
+          }
+        }
+      }
+    },
+    "merge stays in colour; follows the view": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "birleşim renkli kalır; görünümü izler"
           }
         }
       }

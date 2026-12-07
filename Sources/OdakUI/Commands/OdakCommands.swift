@@ -17,6 +17,8 @@ import OdakCore
 /// - ⌥⌘1…⌥⌘9 solo a channel (⌘1…⌘9 show or hide it).
 /// - Edit ▸ Undo/Redo act on the key window's document (display settings, named per step); while a text field
 ///   is being edited they go to the text field instead.
+/// - ⌘\ (View ▸ Split Channels) switches between the composite and the split view; it is not a single key, so it
+///   works wherever focus is in the window.
 /// - ⌘= is a hidden alias of Zoom In, handled by the canvas as a key equivalent (`CanvasKey.keyEquivalent`).
 /// - `WindowModel` changes only on selection, history and sheet state, and `CanvasFocus` only on focus changes,
 ///   so rendered frames never re-evaluate the menu bar.
@@ -166,6 +168,9 @@ struct ViewMenuItems: View {
             Button(AppCommands.title(CommandID.previousSlice, l10n)) {}.disabled(true)
             Button(AppCommands.title(CommandID.nextSlice, l10n)) {}.disabled(true)
             Button(AppCommands.title(CommandID.maxProjection, l10n)) {}.disabled(true)
+            Button(AppCommands.title(CommandID.splitChannels, l10n)) {}
+                .keyboardShortcut(AppCommands.shortcut(CommandID.splitChannels))
+                .disabled(true)
             Divider()
             Button(AppCommands.title(CommandID.showClipping, l10n)) {}.disabled(true)
             Button(AppCommands.title(CommandID.autoContrast, l10n)) {}
@@ -241,6 +246,20 @@ struct DocumentViewItems: View {
             set: { document.setProjection($0 ? .max : .none) }))
             .keyboardShortcut(canvas ? AppCommands.shortcut(CommandID.maxProjection) : nil)
             .disabled(!hasZ)
+        Toggle(AppCommands.title(CommandID.splitChannels, l10n), isOn: Binding(
+            get: { document.viewMode == .split },
+            set: { if $0 != (document.viewMode == .split) { window.toggleSplit() } }))
+            .keyboardShortcut(AppCommands.shortcut(CommandID.splitChannels))
+            .disabled(window.isMultiSelect)
+        Toggle(AppCommands.title(CommandID.splitGrayscale, l10n), isOn: Binding(
+            get: { document.splitGrayscale }, set: { _ in window.toggleSplitGrayscale() }))
+            .disabled(window.isMultiSelect)
+        Toggle(AppCommands.title(CommandID.splitMerge, l10n), isOn: Binding(
+            get: { document.splitShowsMerge }, set: { _ in window.toggleSplitMerge() }))
+            .disabled(window.isMultiSelect)
+        Toggle(AppCommands.title(CommandID.splitLabels, l10n), isOn: Binding(
+            get: { document.splitShowsLabels }, set: { _ in window.toggleSplitLabels() }))
+            .disabled(window.isMultiSelect)
         Divider()
         Toggle(AppCommands.title(CommandID.showClipping, l10n), isOn: Binding(
             get: { document.clippingOverlay },
