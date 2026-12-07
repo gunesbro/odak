@@ -83,8 +83,11 @@ public final class ViewportModel: ObservableObject {
     @Published public private(set) var transform = ViewportTransform()
     /// True while the transform follows the window size (after ⌘0 or opening a series).
     @Published public private(set) var isFitting = true
+    /// The size the image is fitted into: the canvas, or one tile of the split view.
     @Published public private(set) var viewSize: CGSize = .zero
     public private(set) var imageSize: CGSize = .zero
+    /// The whole canvas (the split view's grid area); equal to `viewSize` for the composite. Not published.
+    public private(set) var canvasSize: CGSize = .zero
 
     public init() {}
 
@@ -99,6 +102,18 @@ public final class ViewportModel: ObservableObject {
         guard size != viewSize else { return }
         viewSize = size
         if isFitting { transform = .fit(image: imageSize, in: viewSize) }
+    }
+
+    /// The canvas size, and the size of one tile in it (the canvas itself for the composite). `refit`: the tile
+    /// layout changed (view mode, tile count), so the image is fitted again.
+    public func setLayout(canvas: CGSize, tile: CGSize, refit: Bool) {
+        canvasSize = canvas
+        if refit {
+            viewSize = tile
+            zoomToFit()
+        } else {
+            setViewSize(tile)
+        }
     }
 
     public func zoomToFit() {

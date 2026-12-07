@@ -179,6 +179,13 @@ public struct MainWindow: View {
             }
             Group {
                 if let doc = model.document {
+                    ViewModePicker(model: model, document: doc)
+                } else {
+                    ViewModePickerDisabled()
+                }
+            }
+            Group {
+                if let doc = model.document {
                     ClippingToggle(document: doc)
                 } else {
                     ClippingToggleDisabled()
@@ -451,15 +458,20 @@ struct ViewerDetail: View {
         }
     }
 
+    @ViewBuilder
     private func viewport(_ series: LIFSeries) -> some View {
+        let label = ViewerFormat.canvasAccessibilityLabel(name: series.name, z: document.z, depth: series.depth,
+                                                          maxProjection: document.projection == .max, l10n: l10n)
+        let split = document.viewMode == .split
+        // One canvas for both modes (the split view adds bands around it), so keyboard focus stays on the image.
         ViewportView(model: model, document: document, canvas: model.canvas, probe: model.probe,
                      pixelSizeMicrons: series.pixelSizeMicrons.x,
-                     accessibilityLabel: ViewerFormat.canvasAccessibilityLabel(
-                        name: series.name, z: document.z, depth: series.depth,
-                        maxProjection: document.projection == .max, l10n: l10n))
-            .overlay(alignment: .bottom) {
-                ToastOverlay(toasts: model.toasts).padding(.bottom, 16)
-            }
+                     accessibilityLabel: split ? label + ", " + l10n["Channel tiles — zoom, pan and Z are synchronised"]
+                                               : label,
+                     split: split, splitEmpty: split && document.splitTiles.isEmpty)
+        .overlay(alignment: .bottom) {
+            ToastOverlay(toasts: model.toasts).padding(.bottom, 16)
+        }
     }
 }
 
@@ -485,24 +497,53 @@ struct ViewportView: View {
     @ObservedObject var probe: PixelProbe
     let pixelSizeMicrons: Double
     let accessibilityLabel: String
+    /// The split view: bands above and below the canvas, tiles in the canvas (SplitView board).
+    var split = false
+    /// The split view with every channel hidden.
+    var splitEmpty = false
     @AppStorage("showScaleBar") private var showScaleBar = true
     @Environment(\.l10n) private var l10n
 
     var body: some View {
-        ImageCanvas(image: canvas.image, viewport: model.viewport, accessibilityLabel: accessibilityLabel,
-                    onFocusChange: { model.canvasFocusChanged(firstResponder: $0, windowIsKey: $1,
-                                                              hasAttachedSheet: $2) },
-                    onPointer: { model.pointerMoved(toImagePixel: $0) },
-                    onKey: { handle($0) })
+        VStack(spacing: 0) {
+            if split { SplitTopBand(model: model, document: document, tileCount: canvas.tiles.count) }
+            canvasView
+            if split { SplitBottomBand(document: document, probe: probe) }
+        }
+        .background(Color.black)
+    }
+
+    private var canvasView: some View {
+        // The split view shows its tiles once they are rendered (until then, the last frame).
+        let tiles = split ? canvas.tiles : []
+        return ImageCanvas(image: canvas.image, tiles: tiles.isEmpty ? nil : tiles.map(\.image),
+                           viewport: model.viewport, accessibilityLabel: accessibilityLabel,
+                           onFocusChange: { model.canvasFocusChanged(firstResponder: $0, windowIsKey: $1,
+                                                                     hasAttachedSheet: $2) },
+                           onPointer: { model.pointerMoved(toImagePixel: $0) },
+                           onKey: { Self.handle($0, model: model) },
+                           onTileDoubleClick: { index in
+                               if tiles.indices.contains(index) { model.openTile(tiles[index].tile) }
+                           })
             .overlay(alignment: .topTrailing) {
-                ZoomCapsule(viewport: model.viewport).padding(12)
+                if !split { ZoomCapsule(viewport: model.viewport).padding(12) }
             }
             .overlay(alignment: .topLeading) {
-                CanvasStatusChips(document: document, clipping: model.clipping) { model.exitSolo() }
-                    .padding(12)
+                if !split {
+                    CanvasStatusChips(document: document, clipping: model.clipping) { model.exitSolo() }
+                        .padding(12)
+                }
+            }
+            .overlay {
+                if split, let first = tiles.first {
+                    SplitTileOverlay(document: document, viewport: model.viewport, tiles: tiles.map(\.tile),
+                                     imageSize: CGSize(width: first.image.width, height: first.image.height),
+                                     pixelSizeMicrons: pixelSizeMicrons, showScaleBar: showScaleBar)
+                        .allowsHitTesting(false)
+                }
             }
             .overlay(alignment: .bottomTrailing) {
-                if showScaleBar, canvas.image != nil {
+                if !split, showScaleBar, canvas.image != nil {
                     ScaleBarOverlay(pixelSizeMicrons: pixelSizeMicrons, viewport: model.viewport)
                         .padding(.trailing, 28)
                         .padding(.bottom, 26)
@@ -510,9 +551,12 @@ struct ViewportView: View {
                 }
             }
             .overlay(alignment: .bottomLeading) {
-                if let readout = probe.readout {
+                if !split, let readout = probe.readout {
                     PixelReadoutView(readout: readout).padding(12).allowsHitTesting(false)
                 }
+            }
+            .overlay {
+                if splitEmpty { SplitEmptyMessage() }
             }
             .overlay(alignment: .top) {
                 Group {
@@ -530,7 +574,7 @@ struct ViewportView: View {
             .background(Color.black)
     }
 
-    private func handle(_ key: CanvasKey) {
+    static func handle(_ key: CanvasKey, model: WindowModel) {
         switch key {
         case .previousSlice: model.stepZ(by: -1)
         case .nextSlice: model.stepZ(by: 1)

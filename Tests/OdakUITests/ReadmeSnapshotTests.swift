@@ -237,27 +237,31 @@ final class ReadmeSnapshotTests: XCTestCase {
     private func captureWithCanvas(_ window: NSWindow, model: WindowModel) throws -> CGImage {
         let canvas = try XCTUnwrap(Self.find(CanvasNSView.self, in: window.contentView), "no canvas in the window")
         let image = try XCTUnwrap(model.canvas.image, "nothing rendered")
-        let shown = canvas.layer?.sublayers?.first(where: { $0.contents != nil })?.frame
-        let frame = shown ?? ViewportTransform().imageFrame(image: CGSize(width: image.width, height: image.height),
-                                                           view: canvas.bounds.size)
-        let stand = CanvasStandIn(image: image, imageFrame: frame)
+        var tiles = canvas.shownTiles
+        if tiles.isEmpty {
+            tiles = [(image, ViewportTransform().imageFrame(image: CGSize(width: image.width, height: image.height),
+                                                            view: canvas.bounds.size), canvas.bounds)]
+        }
+        let frame = tiles[0].frame
+        let stand = CanvasStandIn(tiles: tiles, split: tiles.count > 1)
         stand.frame = canvas.bounds
         canvas.addSubview(stand)
         defer { stand.removeFromSuperview() }
         window.contentView?.layoutSubtreeIfNeeded()
         let rect = canvas.convert(canvas.bounds, to: nil)
-        print("README: canvas \(rect.integral) pt, image at \(frame.integral) in the canvas")
+        print("README: canvas \(rect.integral) pt, \(tiles.count) tile(s), first image at \(frame.integral) in the canvas")
         return try capture(window)
     }
 
-    /// Draws the canvas image (black around it) for a capture, as the canvas layer shows it.
+    /// Draws the canvas images (black around them; the split view's grid colour in its gutters) for a capture, as
+    /// the canvas layers show them.
     private final class CanvasStandIn: NSView {
-        let image: CGImage
-        let imageFrame: CGRect
+        let tiles: [(image: CGImage, frame: CGRect, clip: CGRect)]
+        let split: Bool
 
-        init(image: CGImage, imageFrame: CGRect) {
-            self.image = image
-            self.imageFrame = imageFrame
+        init(tiles: [(image: CGImage, frame: CGRect, clip: CGRect)], split: Bool) {
+            self.tiles = tiles
+            self.split = split
             super.init(frame: .zero)
         }
 
@@ -270,11 +274,19 @@ final class ReadmeSnapshotTests: XCTestCase {
             guard let ctx = NSGraphicsContext.current?.cgContext else { return }
             ctx.setFillColor(CGColor(gray: 0, alpha: 1))
             ctx.fill(bounds)
-            ctx.saveGState()
-            ctx.clip(to: bounds)
+            if split, let first = tiles.first {
+                ctx.setFillColor(SplitGrid.gutterColor)
+                ctx.fill(tiles.dropFirst().reduce(first.clip) { $0.union($1.clip) })
+            }
             ctx.interpolationQuality = .none
-            ctx.draw(image, in: imageFrame)
-            ctx.restoreGState()
+            for tile in tiles {
+                ctx.saveGState()
+                ctx.clip(to: tile.clip)
+                ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+                ctx.fill(tile.clip)
+                ctx.draw(tile.image, in: tile.frame)
+                ctx.restoreGState()
+            }
         }
     }
 
@@ -441,6 +453,31 @@ final class ReadmeSnapshotTests: XCTestCase {
         XCTAssertEqual(doc.soloedChannel, 1)
         let image = try captureWithCanvas(window, model: sample.model)
         try save(image, "readme-clipping-solo-dark.png")
+        dispose(window)
+        close(sample)
+    }
+
+    /// The split view (SplitView board): three channel tiles and the merge in a 2 × 2 grid, labels, the scale bar
+    /// on the merge tile, the hover crosshair mirrored; inspector on Channels.
+    @MainActor
+    func testReadmeSplit() throws {
+        let sample = try openSample()
+        sample.model.showInspector = true
+        sample.model.inspectorTab = .channels
+        sample.model.setZ(3)
+        sample.model.toggleSplit()
+        XCTAssertEqual(sample.document.viewMode, .split)
+        let window = host(MainWindow(fileURL: .constant(sample.url), model: sample.model, recents: sample.recents,
+                                       coordinator: OpenCoordinator()),
+                            size: Self.windowSize, dark: true, titled: true)
+        settle(sample, window: window)
+        spin(10) { sample.model.canvas.tiles.count == 4 }
+        XCTAssertEqual(sample.model.canvas.tiles.map(\.tile), [.channel(0), .channel(1), .channel(2), .merge])
+        let canvas = try XCTUnwrap(Self.find(CanvasNSView.self, in: window.contentView))
+        window.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertEqual(canvas.shownTiles.count, 4, "four tiles on the canvas")
+        let image = try captureWithCanvas(window, model: sample.model)
+        try save(image, "readme-split-dark.png")
         dispose(window)
         close(sample)
     }

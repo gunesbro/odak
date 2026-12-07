@@ -136,9 +136,10 @@ struct ExportSettingsTab: View {
                 }
                 .pickerStyle(.segmented)
                 .fixedSize()
-                Picker(l10n["Channels"], selection: $prefs.separateChannels) {
-                    Text(l10n["Composite"]).tag(false)
-                    Text(l10n["Each separately"]).tag(true)
+                Picker(l10n["Channels"], selection: $prefs.layout) {
+                    Text(l10n["Composite"]).tag(ExportLayout.composite)
+                    Text(l10n["Each separately"]).tag(ExportLayout.separate)
+                    Text(l10n["Panel (as shown)"]).tag(ExportLayout.panel)
                 }
                 .pickerStyle(.segmented)
                 .fixedSize()

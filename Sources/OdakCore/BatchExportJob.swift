@@ -513,7 +513,8 @@ public actor BatchExportJob {
                                         settings: settings)
             let snapshot = ExportSnapshot(request: request)
             let names = reserve(ExportPlacement.names(for: snapshot, template: template, separate: separate,
-                                                      date: date, fileExtension: fileExtension), in: folder)
+                                                      panel: options.channels == .panel, date: date,
+                                                      fileExtension: fileExtension), in: folder)
             var plan = ExportPlan(folder: folder, names: names, fileExtension: fileExtension, policy: conflict,
                                   options: options, createFolderIfMissing: false, defaultFolder: folder)
             plan.onPlaced = { placed.add($0) }

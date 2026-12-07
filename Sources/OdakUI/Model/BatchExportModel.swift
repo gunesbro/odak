@@ -153,13 +153,15 @@ public final class BatchExportModel: ObservableObject {
         return selectedRows.prefix(limit).compactMap { row in
             ExportPlacement.names(template: prefs.template, series: row.name,
                                   channels: (0..<max(row.channels, 1)).map(ExportPlacement.fileChannelName),
-                                  separate: prefs.separateChannels, mode: mode(row), date: date,
+                                  separate: prefs.separateChannels, panel: prefs.exportsPanel, mode: mode(row),
+                                  date: date,
                                   fileExtension: ext).first.map { $0 + "." + ext }
         }
     }
 
     /// The job for the selected series.
-    public func spec(sessionSettings: [URL: [Int: [ChannelSettings]]]) -> BatchJobSpec {
+    /// `panel`: the look of "Panel (as shown)" (nil: the document's split view, English labels).
+    public func spec(sessionSettings: [URL: [Int: [ChannelSettings]]], panel: PanelStyle? = nil) -> BatchJobSpec {
         let items = selectedRows.map {
             BatchItem(file: $0.file, series: $0.index, seriesName: $0.name, slice: slice($0))
         }
@@ -169,7 +171,12 @@ public final class BatchExportModel: ObservableObject {
         default: destination = .folder(store.folderURL(batch.destination, lifURL: document.file.url))
         }
         let prefs = batch.preferences
-        return BatchJobSpec(items: items, options: prefs.options, settingsSource: settingsSource,
+        var options = prefs.options
+        if options.channels == .panel {
+            options.panel = panel ?? document.panelStyle()
+            options.panel.labels = prefs.panelLabels
+        }
+        return BatchJobSpec(items: items, options: options, settingsSource: settingsSource,
                             destination: destination, template: prefs.template, conflict: prefs.conflict,
                             zMode: batch.zMode, sessionSettings: sessionSettings)
     }

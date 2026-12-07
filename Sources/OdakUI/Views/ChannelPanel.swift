@@ -30,12 +30,15 @@ struct ChannelsTab: View {
                                 clip: document.clippingOverlay ? clipping.stats?.channels[c] : nil)
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    Toggle(isOn: Binding(get: { panel.isComposite(in: document) },
-                                         set: { panel.setComposite($0, in: document) })) {
-                        Text(l10n["Merge channels (composite)"])
+                    // In the split view the canvas's Merge chip takes this row's place.
+                    if document.viewMode == .composite {
+                        Toggle(isOn: Binding(get: { panel.isComposite(in: document) },
+                                             set: { panel.setComposite($0, in: document) })) {
+                            Text(l10n["Merge channels (composite)"])
+                        }
+                        .help(l10n["Off: show the first visible channel alone"])
+                        .disabled(series.channels.count < 2)
                     }
-                    .help(l10n["Off: show the first visible channel alone"])
-                    .disabled(series.channels.count < 2)
                     HStack {
                         Toggle(l10n["Scale bar"], isOn: $showScaleBar)
                             .help(l10n["Show Scale Bar (⇧⌘B)"])

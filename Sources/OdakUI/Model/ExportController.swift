@@ -46,8 +46,11 @@ public final class ExportController: ObservableObject {
     /// Returns nil when refused (blocked, or another export running), on failure (`failure` says why) or when
     /// cancelled. The view is frozen synchronously at the call, and the file names come from that snapshot.
     @discardableResult
+    /// `panel`: the look of a "Panel (as shown)" export (nil: the document's split view, English labels); its
+    /// labels follow `preferences.panelLabels`.
     public func export(_ document: OpenDocument, preferences: ExportPreferences,
-                       destination: ExportDestination, date: Date = Date()) async -> ExportOutcome? {
+                       destination: ExportDestination, date: Date = Date(),
+                       panel: PanelStyle? = nil) async -> ExportOutcome? {
         guard !isExporting else {
             failure = .exportRunning
             return nil
@@ -55,6 +58,11 @@ public final class ExportController: ObservableObject {
         // Everything the export needs, taken before the first suspension.
         let snapshot = document.exportSnapshot()
         let visible = snapshot.visibleChannels
+        var options = preferences.options
+        if options.channels == .panel {
+            options.panel = panel ?? document.panelStyle()
+            options.panel.labels = preferences.panelLabels
+        }
         if let blocked = Self.blocker(visibleChannels: visible.count, maxProjection: snapshot.projection == .max,
                                       preferences) {
             failure = blocked
@@ -72,9 +80,10 @@ public final class ExportController: ObservableObject {
             && DestinationMenuModel.normalize(folder.path) == DestinationMenuModel.normalize(defaultFolder.path)
         let ext = preferences.fileExtension
         let names = ExportPlacement.names(for: snapshot, template: preferences.template,
-                                          separate: preferences.separateChannels, date: date, fileExtension: ext)
+                                          separate: preferences.separateChannels,
+                                          panel: preferences.exportsPanel, date: date, fileExtension: ext)
         let plan = ExportPlan(folder: folder, names: names, fileExtension: ext, policy: preferences.conflict,
-                              options: preferences.options, createFolderIfMissing: createIfMissing,
+                              options: options, createFolderIfMissing: createIfMissing,
                               defaultFolder: defaultFolder)
         do {
             let result = try await ExportRunner.run(document, snapshot: snapshot, plan: plan)
