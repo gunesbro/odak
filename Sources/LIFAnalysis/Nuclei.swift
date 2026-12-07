@@ -171,9 +171,8 @@ public enum Segmentation {
             let upRows = (0..<height).map { Double($0) / inverse }
             let upCols = (0..<width).map { Double($0) / inverse }
             let asImage = SegImage(width: smallW, height: smallH, pixels: small.map { $0 ? 1.0 : 0.0 })
-            let up = SegSpline.sampleCubic(coefficients: SegSpline.splineFilter(asImage),
-                                           rowCoordinates: upRows, columnCoordinates: upCols)
-            binary = up.pixels.map { $0 > 0.5 }
+            binary = SegSpline.sampleCubicExceeds(coefficients: SegSpline.splineFilter(asImage),
+                                                  rowCoordinates: upRows, columnCoordinates: upCols, threshold: 0.5)
         } else {
             binary = SegMorphology.isLocalMaximum(image.pixels, labels: labels, width: width, height: height,
                                                   footprint: footprint)

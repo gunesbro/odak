@@ -94,6 +94,22 @@ final class SegmentationPortTests: XCTestCase {
         XCTAssertEqual(above, [1 * 9 + 3, 2 * 9 + 3, 4 * 9 + 1, 4 * 9 + 2])
     }
 
+    func testCubicThresholdShortcutMatchesFullEvaluation() {
+        var rng = SyntheticRandom(seed: 4)
+        for _ in 0..<20 {
+            let w = 3 + Int(rng.next() * 30), h = 3 + Int(rng.next() * 30)
+            let small = SegImage(width: w, height: h, pixels: (0..<(w * h)).map { _ in rng.next() < 0.08 ? 1 : 0 })
+            let coefficients = SegSpline.splineFilter(small)
+            let factor = 1.6
+            let rows = (0..<Int(Double(h) * factor)).map { Double($0) / factor }
+            let cols = (0..<Int(Double(w) * factor)).map { Double($0) / factor }
+            let full = SegSpline.sampleCubic(coefficients: coefficients, rowCoordinates: rows, columnCoordinates: cols)
+            let fast = SegSpline.sampleCubicExceeds(coefficients: coefficients, rowCoordinates: rows,
+                                                    columnCoordinates: cols, threshold: 0.5)
+            XCTAssertEqual(fast, full.pixels.map { $0 > 0.5 })
+        }
+    }
+
     func testLabelingNumbersInRasterOrderLikeScipy() {
         // scipy.ndimage.label(a, ones((3, 3)))
         let a: [Bool] = [0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 1, 0, 1].map { $0 == 1 }

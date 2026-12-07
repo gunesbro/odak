@@ -389,6 +389,47 @@ enum SegSpline {
         return out
     }
 
+    /// `sampleCubic(...).pixels.map { $0 > threshold }` for coefficients whose interpolated values are convex
+    /// combinations (B-spline weights are ≥ 0 and sum to 1): a point whose 4×4 support has no coefficient above
+    /// `threshold − 0.01` cannot exceed `threshold`, so only supports that do are evaluated (same arithmetic).
+    static func sampleCubicExceeds(coefficients: SegImage, rowCoordinates: [Double], columnCoordinates: [Double],
+                                   threshold: Double) -> [Bool] {
+        let inH = coefficients.height, inW = coefficients.width
+        let outW = columnCoordinates.count
+        var out = [Bool](repeating: false, count: rowCoordinates.count * outW)
+        let hot = coefficients.pixels.map { $0 > threshold - 0.01 }
+        var rowHot = [Bool](repeating: false, count: inH)
+        for y in 0..<inH { for x in 0..<inW where hot[y * inW + x] { rowHot[y] = true } }
+        func axis(_ coords: [Double], _ length: Int) -> [(inside: Bool, idx: [Int], w: [Double])] {
+            coords.map { cc in
+                if cc < 0 || cc > Double(length - 1) { return (false, [], []) }
+                let start = Int(cc.rounded(.down)) - 1
+                let w = cubicWeights(cc)
+                return (true, (0..<4).map { mirror(start + $0, length) }, [w.0, w.1, w.2, w.3])
+            }
+        }
+        let rows = axis(rowCoordinates, inH)
+        let cols = axis(columnCoordinates, inW)
+        for (i, r) in rows.enumerated() where r.inside {
+            guard r.idx.contains(where: { rowHot[$0] }) else { continue }
+            for (j, c) in cols.enumerated() where c.inside {
+                var anyHot = false
+                for a in 0..<4 where !anyHot {
+                    let base = r.idx[a] * inW
+                    for b in 0..<4 where hot[base + c.idx[b]] { anyHot = true }
+                }
+                guard anyHot else { continue }
+                var t = 0.0
+                for a in 0..<4 {
+                    let base = r.idx[a] * inW
+                    for b in 0..<4 { t += coefficients.pixels[base + c.idx[b]] * r.w[a] * c.w[b] }
+                }
+                out[i * outW + j] = t > threshold
+            }
+        }
+        return out
+    }
+
     /// `map_coordinates(labels, [rows ⊗ cols], order=0, mode="constant")`: nearest sample `floor(c + 0.5)`,
     /// 0 outside `[0, len − 1]`.
     static func sampleNearest(_ labels: [Int32], width: Int, height: Int,

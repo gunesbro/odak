@@ -9,57 +9,62 @@ enum SegLabeling {
         var labels = [Int32](repeating: 0, count: width * height)
         guard width > 0, height > 0 else { return (labels, 0) }
         var parent: [Int32] = [0]
+        parent.reserveCapacity(1024)
+        @inline(__always)
         func find(_ a: Int32) -> Int32 {
-            var r = a
-            while parent[Int(r)] != r { r = parent[Int(r)] }
             var x = a
-            while parent[Int(x)] != r {
-                let next = parent[Int(x)]
-                parent[Int(x)] = r
-                x = next
+            while parent[Int(x)] != x {
+                let up = parent[Int(parent[Int(x)])]
+                parent[Int(x)] = up   // path halving
+                x = up
             }
-            return r
+            return x
         }
-        func union(_ a: Int32, _ b: Int32) -> Int32 {
-            let ra = find(a), rb = find(b)
+        @inline(__always)
+        func merge(_ current: Int32, _ other: Int32) -> Int32 {
+            if current == 0 { return find(other) }
+            let ra = find(current), rb = find(other)
             if ra == rb { return ra }
             let lo = min(ra, rb)
-            parent[Int(ra)] = lo
-            parent[Int(rb)] = lo
+            parent[Int(max(ra, rb))] = lo
             return lo
         }
-        for y in 0..<height {
-            for x in 0..<width {
-                let i = y * width + x
-                guard mask[i] else { continue }
-                var current: Int32 = 0
-                func consider(_ nx: Int, _ ny: Int) {
-                    guard nx >= 0, nx < width, ny >= 0 else { return }
-                    let l = labels[ny * width + nx]
-                    guard l != 0 else { return }
-                    current = current == 0 ? find(l) : union(current, l)
+        mask.withUnsafeBufferPointer { m in
+            labels.withUnsafeMutableBufferPointer { lab in
+                for y in 0..<height {
+                    let row = y * width
+                    for x in 0..<width {
+                        let i = row + x
+                        guard m[i] else { continue }
+                        var current: Int32 = 0
+                        if y > 0 {
+                            let up = i - width
+                            if eightConnected && x > 0 && lab[up - 1] != 0 { current = merge(current, lab[up - 1]) }
+                            if lab[up] != 0 { current = merge(current, lab[up]) }
+                            if eightConnected && x + 1 < width && lab[up + 1] != 0 { current = merge(current, lab[up + 1]) }
+                        }
+                        if x > 0 && lab[i - 1] != 0 { current = merge(current, lab[i - 1]) }
+                        if current == 0 {
+                            current = Int32(parent.count)
+                            parent.append(current)
+                        }
+                        lab[i] = current
+                    }
                 }
-                if eightConnected { consider(x - 1, y - 1) }
-                consider(x, y - 1)
-                if eightConnected { consider(x + 1, y - 1) }
-                consider(x - 1, y)
-                if current == 0 {
-                    current = Int32(parent.count)
-                    parent.append(current)
-                }
-                labels[i] = current
             }
         }
         // Renumber in raster order of first appearance.
         var newLabel = [Int32](repeating: 0, count: parent.count)
         var next: Int32 = 0
-        for i in 0..<labels.count where labels[i] != 0 {
-            let root = find(labels[i])
-            if newLabel[Int(root)] == 0 {
-                next += 1
-                newLabel[Int(root)] = next
+        labels.withUnsafeMutableBufferPointer { lab in
+            for i in 0..<lab.count where lab[i] != 0 {
+                let root = Int(find(lab[i]))
+                if newLabel[root] == 0 {
+                    next += 1
+                    newLabel[root] = next
+                }
+                lab[i] = newLabel[root]
             }
-            labels[i] = newLabel[Int(root)]
         }
         return (labels, Int(next))
     }

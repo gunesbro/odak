@@ -43,12 +43,21 @@ enum SegPropagation {
             precondition(labels[i] > 0 && labels[i] < (1 << 22), "labels must be in 1..<2^22")
             seeds.append(Item(key: 0, tie: tie(label: labels[i], row: i / width, column: i % width)))
         }
-        // The heap starts as the seed array in raster order (heap_from_numpy2 does not heapify).
-        let heap = SegBinaryHeap<Item>(initial: seeds, reserve: max(1000, n / 2))
+        // Phase 1 — exactly centrosome's queue: the heap starts as the seed array in raster order
+        // (heap_from_numpy2 does not heapify), and how its seeds come out decides exact ties next to them.
+        // Phase 2 — once only positive distances remain, every entry differs from every other in the strict
+        // order (distance key, label, row, column), so any exact priority queue pops the same sequence; an
+        // indexed 4-ary heap that keeps only the first-popping entry per pixel does it with fewer operations.
+        // (Entries that would pop later for the same pixel are skipped by centrosome anyway.)
+        let heap = SegBinaryHeap<Item>(initial: seeds, reserve: max(1000, seeds.count + 64))
+        let queue = SegIndexedQuadHeap(pixels: n)
+        var phaseTwo = false
         let w2 = weight
         let deltaI = [-1, -1, -1, 0, 0, 1, 1, 1]
         let deltaJ = [-1, 0, 1, -1, 1, -1, 0, 1]
-        let window = [-width - 1, -width, -width + 1, -1, 0, 1, width - 1, width, width + 1]
+        // 5×5 neighbourhood offsets around p1; the 3×3 window of neighbour k starts at windowStart[k].
+        var around = [Int]()
+        for di in -2...2 { for dj in -2...2 { around.append(di * width + dj) } }
         var popped = 0
         image.withUnsafeBufferPointer { imgBuffer in
         mask.withUnsafeBufferPointer { maskBuffer in
@@ -62,17 +71,38 @@ enum SegPropagation {
                 let cj = j < 0 ? 0 : (j >= width ? width - 1 : j)
                 return img[ci * width + cj]
             }
-            while let elem = heap.pop() {
+            var local = [Double](repeating: 0, count: 25)
+            while true {
+                let next: Item
+                if !phaseTwo {
+                    guard let top = heap.peek() else { break }
+                    if top.key != 0 {
+                        // Hand the remaining (positive) entries over to the indexed queue.
+                        phaseTwo = true
+                        while let item = heap.pop() {
+                            let p = Int((item.tie >> 21) & 0x1F_FFFF) * width + Int(item.tie & 0x1F_FFFF)
+                            if lab[p] == 0 { queue.offer(item, pixel: p) }
+                        }
+                        continue
+                    }
+                    next = heap.pop()!
+                } else {
+                    guard let item = queue.pop() else { break }
+                    next = item
+                }
                 popped += 1
                 if popped & 0xFFFF == 0 && isCancelled() { break }
-                let i1 = Int((elem.tie >> 21) & 0x1F_FFFF)
-                let j1 = Int(elem.tie & 0x1F_FFFF)
+                let i1 = Int((next.tie >> 21) & 0x1F_FFFF)
+                let j1 = Int(next.tie & 0x1F_FFFF)
                 let p1 = i1 * width + j1
                 guard lab[p1] == 0 else { continue }
-                let label = Int32(truncatingIfNeeded: elem.tie >> 42)
+                let label = Int32(truncatingIfNeeded: next.tie >> 42)
                 lab[p1] = label
                 let d0 = dist[p1]
                 let interior = i1 >= 2 && i1 < height - 2 && j1 >= 2 && j1 < width - 2
+                if interior {
+                    for k in 0..<25 { local[k] = img[p1 + around[k]] }
+                }
                 for idx in 0..<8 {
                     let i2 = i1 + deltaI[idx], j2 = j1 + deltaJ[idx]
                     if i2 < 0 || i2 >= height || j2 < 0 || j2 >= width { continue }
@@ -81,9 +111,12 @@ enum SegPropagation {
                     // distance(): 3×3 window absolute differences (edge-clamped), then sqrt(D² + M·λ·λ)
                     var pixelDiff = 0.0
                     if interior {
-                        for o in window {
-                            let v1 = img[p1 + o], v2 = img[p2 + o]
-                            pixelDiff += v1 > v2 ? v1 - v2 : v2 - v1
+                        let s1 = 6, s2 = 6 + deltaI[idx] * 5 + deltaJ[idx]   // window origins in the 5×5 block
+                        for di in 0..<3 {
+                            for dj in 0..<3 {
+                                let v1 = local[s1 + di * 5 + dj], v2 = local[s2 + di * 5 + dj]
+                                pixelDiff += v1 > v2 ? v1 - v2 : v2 - v1
+                            }
                         }
                     } else {
                         for di in -1...1 {
@@ -98,7 +131,8 @@ enum SegPropagation {
                     let d = (pixelDiff * pixelDiff + manhattan * w2 * w2).squareRoot() + d0
                     if dist[p2] == -1 || dist[p2] > d {
                         dist[p2] = d
-                        heap.push(Item(key: d.bitPattern >> 1, tie: tie(label: label, row: i2, column: j2)))
+                        let item = Item(key: d.bitPattern >> 1, tie: tie(label: label, row: i2, column: j2))
+                        if phaseTwo { queue.offer(item, pixel: p2) } else { heap.push(item) }
                     }
                 }
             }
@@ -161,6 +195,8 @@ final class SegBinaryHeap<Element: SegHeapOrdered> {
         (storage + child).initialize(to: item)
     }
 
+    func peek() -> Element? { count > 0 ? storage[0] : nil }
+
     @inline(__always)
     func pop() -> Element? {
         guard count > 0 else { return nil }
@@ -182,5 +218,87 @@ final class SegBinaryHeap<Element: SegHeapOrdered> {
         }
         (storage + i).initialize(to: item)
         return top
+    }
+}
+
+/// A 4-ary min-heap of propagation entries with at most one entry per pixel: `offer` keeps whichever of the
+/// pixel's entries comes first in `SegPropagation.Item.precedes` order (decrease-key), `pop` removes the minimum.
+final class SegIndexedQuadHeap {
+    private var items: [SegPropagation.Item] = []
+    private var pixelOf: [Int32] = []
+    private var position: [Int32]
+
+    init(pixels: Int) {
+        position = [Int32](repeating: -1, count: pixels)
+        items.reserveCapacity(1024)
+        pixelOf.reserveCapacity(1024)
+    }
+
+    func offer(_ item: SegPropagation.Item, pixel: Int) {
+        let at = Int(position[pixel])
+        if at >= 0 {
+            guard SegPropagation.Item.precedes(item, items[at]) else { return }
+            items[at] = item
+            siftUp(at)
+        } else {
+            items.append(item)
+            pixelOf.append(Int32(pixel))
+            position[pixel] = Int32(items.count - 1)
+            siftUp(items.count - 1)
+        }
+    }
+
+    func pop() -> SegPropagation.Item? {
+        guard let top = items.first else { return nil }
+        position[Int(pixelOf[0])] = -1
+        let lastItem = items.removeLast()
+        let lastPixel = pixelOf.removeLast()
+        if !items.isEmpty {
+            items[0] = lastItem
+            pixelOf[0] = lastPixel
+            position[Int(lastPixel)] = 0
+            siftDown(0)
+        }
+        return top
+    }
+
+    @inline(__always)
+    private func place(_ item: SegPropagation.Item, _ pixel: Int32, at index: Int) {
+        items[index] = item
+        pixelOf[index] = pixel
+        position[Int(pixel)] = Int32(index)
+    }
+
+    private func siftUp(_ start: Int) {
+        var i = start
+        let item = items[i], pixel = pixelOf[i]
+        while i > 0 {
+            let parent = (i - 1) >> 2
+            guard SegPropagation.Item.precedes(item, items[parent]) else { break }
+            place(items[parent], pixelOf[parent], at: i)
+            i = parent
+        }
+        place(item, pixel, at: i)
+    }
+
+    private func siftDown(_ start: Int) {
+        var i = start
+        let item = items[i], pixel = pixelOf[i]
+        let count = items.count
+        while true {
+            let first = 4 * i + 1
+            guard first < count else { break }
+            var best = first
+            let last = min(first + 4, count)
+            var c = first + 1
+            while c < last {
+                if SegPropagation.Item.precedes(items[c], items[best]) { best = c }
+                c += 1
+            }
+            guard SegPropagation.Item.precedes(items[best], item) else { break }
+            place(items[best], pixelOf[best], at: i)
+            i = best
+        }
+        place(item, pixel, at: i)
     }
 }
