@@ -151,9 +151,9 @@ public struct MainWindow: View {
 
     // MARK: Toolbar
 
-    /// Toolbar insets and item spacing the measurements below do not see (both ends, between the items). The
-    /// title may shrink to its minimum width, so the toolbar can fit the item instead of moving it to overflow.
-    static let toolbarChrome: CGFloat = 40
+    /// Toolbar insets and item spacing the measurements below do not see (both ends, between the items), with
+    /// room to spare: an item wider than the space would move to the overflow menu.
+    static let toolbarChrome: CGFloat = 100
     /// The traffic lights and the sidebar button, in the detail's toolbar when the sidebar is hidden (or there is
     /// no sidebar: the empty state).
     static let windowControlsWidth: CGFloat = 124
@@ -168,23 +168,21 @@ public struct MainWindow: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        // Back/forward and the title (filling the free space, centred in it) lead; the toolbar's flexible space
+        // takes any rounding, so the trailing controls stay at the window's right edge with Export last.
         ToolbarItem(placement: .navigation) {
-            HStack(spacing: 2) {
-                Button { model.goBack() } label: { Image(systemName: "chevron.left") }
-                    .help(AppCommands.help(CommandID.back, l10n))
-                    .accessibilityLabel(AppCommands.title(CommandID.back, l10n))
-                    .disabled(!model.canGoBack)
-                Button { model.goForward() } label: { Image(systemName: "chevron.right") }
-                    .help(AppCommands.help(CommandID.forward, l10n))
-                    .accessibilityLabel(AppCommands.title(CommandID.forward, l10n))
-                    .disabled(!model.canGoForward)
-            }
-            .measuringWidth { navigationWidth = $0 }
-        }
-        // One item: the title (filling the free space, centred in it), then the trailing controls with Export last,
-        // at the window's right edge.
-        ToolbarItem(placement: .primaryAction) {
             HStack(spacing: 10) {
+                HStack(spacing: 2) {
+                    Button { model.goBack() } label: { Image(systemName: "chevron.left") }
+                        .help(AppCommands.help(CommandID.back, l10n))
+                        .accessibilityLabel(AppCommands.title(CommandID.back, l10n))
+                        .disabled(!model.canGoBack)
+                    Button { model.goForward() } label: { Image(systemName: "chevron.right") }
+                        .help(AppCommands.help(CommandID.forward, l10n))
+                        .accessibilityLabel(AppCommands.title(CommandID.forward, l10n))
+                        .disabled(!model.canGoForward)
+                }
+                .measuringWidth { navigationWidth = $0 }
                 Group {
                     if let doc = model.document {
                         DocumentTitle(model: model, document: doc)
@@ -192,10 +190,12 @@ public struct MainWindow: View {
                         ToolbarTitle(title: "Odak", subtitle: l10n["No file open"])
                     }
                 }
-                .frame(minWidth: 120, idealWidth: titleWidth, maxWidth: titleWidth)
-                trailingControls
-                    .measuringWidth { trailingWidth = $0 }
+                .frame(width: titleWidth)
             }
+        }
+        ToolbarItem(placement: .primaryAction) {
+            trailingControls
+                .measuringWidth { trailingWidth = $0 }
         }
     }
 
