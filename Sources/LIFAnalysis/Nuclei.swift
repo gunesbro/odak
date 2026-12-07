@@ -82,16 +82,19 @@ public enum Segmentation {
         let sigma = 1.3488 / 0.6744 / 2.0
         let smoothed = SegFilters.smoothWithMask(image, sigma: sigma)
         var binary = smoothed.pixels.map { $0 >= threshold }
+        SegProfile.mark("nu.threshold+smooth")
         if isCancelled() { return .empty(width: width, height: height) }
 
         // Fill holes after thresholding: size_fn(size, is_foreground) = size < max_diameter²
         let maxHole = maxD * maxD
         binary = SegMorphology.fillHoles(binary, width: width, height: height, sizeFn: { size, _ in size < maxHole })
         let (labels, _) = SegLabeling.label(binary, width: width, height: height, eightConnected: true)
+        SegProfile.mark("nu.fill+label")
         if isCancelled() { return .empty(width: width, height: height) }
 
         // separate_neighboring_objects: declump by intensity, dividing lines by intensity.
         let blurred = SegFilters.cellProfilerSmooth(image, filterSize: 2.35 * Double(minD) / 3.5)
+        SegProfile.mark("nu.cpsmooth")
         let resizeFactor: Double
         let suppression: Double
         if minD > 10 {
@@ -111,6 +114,7 @@ public enum Segmentation {
                                                isCancelled: isCancelled).map { -$0 }
         if isCancelled() { return .empty(width: width, height: height) }
         let unedited = segmented
+        SegProfile.mark("nu.watershed")
 
         // filter_on_border
         if p.discardBorderNuclei {
@@ -142,6 +146,7 @@ public enum Segmentation {
         // Fill holes again after declumping, then relabel 1…n.
         segmented = SegMorphology.fillLabeledHoles(segmented, width: width, height: height)
         let (finalLabels, count) = SegLabeling.relabel(segmented)
+        SegProfile.mark("nu.filters+fill+relabel")
         if isCancelled() { return .empty(width: width, height: height) }
         return NucleiSegmentation(width: width, height: height,
                                   nuclei: masks(from: finalLabels, count: count, width: width, height: height),
@@ -159,13 +164,16 @@ public enum Segmentation {
             let smallW = Int((Double(width) * resizeFactor).rounded(.up))
             let rows = (0..<smallH).map { Double($0) / resizeFactor }
             let cols = (0..<smallW).map { Double($0) / resizeFactor }
+            SegProfile.mark("mx.begin")
             let resizedImage = SegSpline.sampleCubic(coefficients: SegSpline.splineFilter(image),
                                                      rowCoordinates: rows, columnCoordinates: cols)
             let resizedLabels = SegSpline.sampleNearest(labels, width: width, height: height,
                                                         rowCoordinates: rows, columnCoordinates: cols)
+            SegProfile.mark("mx.downsample")
             var small = SegMorphology.isLocalMaximum(resizedImage.pixels, labels: resizedLabels,
                                                      width: smallW, height: smallH, footprint: footprint)
             for i in 0..<small.count where resizedImage.pixels[i] <= 0 { small[i] = false }
+            SegProfile.mark("mx.localmax")
             // Back to full resolution: both axes use height / small height, as CellProfiler does.
             let inverse = Double(height) / Double(smallH)
             let upRows = (0..<height).map { Double($0) / inverse }
@@ -178,7 +186,10 @@ public enum Segmentation {
                                                   footprint: footprint)
             for i in 0..<binary.count where image.pixels[i] <= 0 { binary[i] = false }
         }
-        return SegMorphology.binaryShrink(binary, width: width, height: height)
+        SegProfile.mark("mx.upsample")
+        let shrunk = SegMorphology.binaryShrink(binary, width: width, height: height)
+        SegProfile.mark("mx.shrink")
+        return shrunk
     }
 
     /// One `CellMask` per label 1…count that occurs (label k → id k), in label order.
