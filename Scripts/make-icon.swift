@@ -1,100 +1,133 @@
-// Draws Odak's app icon master (1024 × 1024 PNG) with Core Graphics.
+// Renders Odak's app icon into an .iconset folder (16…512 pt at 1× and 2×) for `iconutil`.
 //
-//   swift Scripts/make-icon.swift <out.png>
+//   swiftc -O Scripts/make-icon.swift -o /tmp/make-icon && /tmp/make-icon <AppIcon.iconset>
 //
-// The design is original: a dark rounded square (macOS icon grid: 824 pt body on a 1024 pt canvas), three
-// soft overlapping discs that add up like fluorescence channels (magenta, green, cyan), and a thin focus
-// ring with four reticle ticks. `Scripts/make-app.sh` turns the master into AppIcon.icns with sips/iconutil.
+// The design is original: a dark rounded square on the macOS icon grid (824 px body on a 1024 px canvas,
+// soft drop shadow), three soft discs that add up like fluorescence channels (magenta, green, cyan, screen
+// blended) and a thin focus ring with four reticle ticks. Every size is rendered analytically (signed
+// distances, so edges are anti-aliased at that size), not scaled down from a master. Colours are rounded to
+// steps of 3/255 (invisible, and it keeps AppIcon.icns under 300 KB: PNG compresses the smooth glows better).
 import CoreGraphics
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-let size = 1024
-let args = CommandLine.arguments
-guard args.count == 2 else {
-    FileHandle.standardError.write(Data("usage: make-icon.swift <out.png>\n".utf8))
+guard CommandLine.arguments.count == 2 else {
+    FileHandle.standardError.write(Data("usage: make-icon <AppIcon.iconset>\n".utf8))
     exit(2)
 }
+let iconset = URL(fileURLWithPath: CommandLine.arguments[1])
+try FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
 
-let space = CGColorSpace(name: CGColorSpace.sRGB)!
-guard let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { exit(1) }
+struct RGB { var r, g, b: Double }
 
-func color(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> CGColor {
-    CGColor(colorSpace: space, components: [r, g, b, a])!
+func clamp01(_ v: Double) -> Double { min(1, max(0, v)) }
+
+/// Signed distance to a rounded square centred at (cx, cy) with half side `half` and corner radius `radius`.
+func roundedSquare(_ x: Double, _ y: Double, cx: Double, cy: Double, half: Double, radius: Double) -> Double {
+    let qx = abs(x - cx) - (half - radius), qy = abs(y - cy) - (half - radius)
+    return hypot(max(qx, 0), max(qy, 0)) + min(max(qx, qy), 0) - radius
 }
 
-let canvas = CGFloat(size)
-let body = CGRect(x: 100, y: 100, width: 824, height: 824)
-let radius: CGFloat = 185
-let center = CGPoint(x: canvas / 2, y: canvas / 2)
+/// Distance to the segment a–b.
+func segment(_ x: Double, _ y: Double, _ ax: Double, _ ay: Double, _ bx: Double, _ by: Double) -> Double {
+    let vx = bx - ax, vy = by - ay
+    let t = clamp01(((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy))
+    return hypot(x - ax - t * vx, y - ay - t * vy)
+}
 
-// Drop shadow under the body, as on macOS icons.
-ctx.saveGState()
-ctx.setShadow(offset: CGSize(width: 0, height: -12), blur: 28, color: color(0, 0, 0, 0.35))
-ctx.addPath(CGPath(roundedRect: body, cornerWidth: radius, cornerHeight: radius, transform: nil))
-ctx.setFillColor(color(0.06, 0.07, 0.11))
-ctx.fillPath()
-ctx.restoreGState()
+/// Piecewise-linear glow falloff: 0.95 at the centre, 0.55 at 55 % of the radius, 0 at the edge.
+func glow(_ r: Double) -> Double {
+    if r >= 1 { return 0 }
+    if r <= 0.55 { return 0.95 - (0.95 - 0.55) * r / 0.55 }
+    return 0.55 * (1 - (r - 0.55) / 0.45)
+}
 
-// Body: a deep blue-black vertical gradient.
-ctx.saveGState()
-ctx.addPath(CGPath(roundedRect: body, cornerWidth: radius, cornerHeight: radius, transform: nil))
-ctx.clip()
-let background = CGGradient(colorsSpace: space, colors: [color(0.13, 0.15, 0.24), color(0.04, 0.05, 0.09)] as CFArray,
-                            locations: [0, 1])!
-ctx.drawLinearGradient(background, start: CGPoint(x: 0, y: body.maxY), end: CGPoint(x: 0, y: body.minY), options: [])
-
-// Three soft channel discs, blended additively (screen) like a channel composite.
-ctx.setBlendMode(.screen)
-let discRadius: CGFloat = 205
-let offset: CGFloat = 112
-let channels: [(CGFloat, CGColor)] = [
-    (90, color(0.95, 0.22, 0.75)),   // magenta, top
-    (210, color(0.20, 0.90, 0.35)),  // green, lower left
-    (330, color(0.15, 0.70, 1.00)),  // cyan, lower right
+let channels: [(angle: Double, color: RGB)] = [
+    (90, RGB(r: 0.95, g: 0.22, b: 0.75)),   // magenta, top
+    (210, RGB(r: 0.20, g: 0.90, b: 0.35)),  // green, lower left
+    (330, RGB(r: 0.15, g: 0.70, b: 1.00)),  // cyan, lower right
 ]
-for (angle, tint) in channels {
-    let a = angle * .pi / 180
-    let c = CGPoint(x: center.x + offset * cos(a), y: center.y + offset * sin(a))
-    let components = tint.components!
-    let glow = CGGradient(colorsSpace: space, colors: [
-        color(components[0], components[1], components[2], 0.95),
-        color(components[0], components[1], components[2], 0.55),
-        color(components[0], components[1], components[2], 0),
-    ] as CFArray, locations: [0, 0.55, 1])!
-    ctx.drawRadialGradient(glow, startCenter: c, startRadius: 0, endCenter: c, endRadius: discRadius, options: [])
+let discCentres = channels.map { c -> (Double, Double) in
+    let a = c.angle * .pi / 180
+    return (512 + 112 * cos(a), 512 - 112 * sin(a))   // y grows downwards
 }
-ctx.setBlendMode(.normal)
-
-// Focus ring with four reticle ticks.
-let ringRadius: CGFloat = 300
-ctx.setStrokeColor(color(1, 1, 1, 0.85))
-ctx.setLineWidth(14)
-ctx.addEllipse(in: CGRect(x: center.x - ringRadius, y: center.y - ringRadius, width: 2 * ringRadius, height: 2 * ringRadius))
-ctx.strokePath()
-ctx.setLineCap(.round)
-ctx.setLineWidth(14)
-for k in 0..<4 {
-    let a = CGFloat(k) * .pi / 2
-    let inner = ringRadius - 58, outer = ringRadius + 4
-    ctx.move(to: CGPoint(x: center.x + inner * cos(a), y: center.y + inner * sin(a)))
-    ctx.addLine(to: CGPoint(x: center.x + outer * cos(a), y: center.y + outer * sin(a)))
+let ticks = (0..<4).map { k -> (Double, Double, Double, Double) in
+    let a = Double(k) * .pi / 2
+    return (512 + 242 * cos(a), 512 + 242 * sin(a), 512 + 304 * cos(a), 512 + 304 * sin(a))
 }
-ctx.strokePath()
-ctx.restoreGState()
 
-// A faint inner edge highlight on the body.
-ctx.addPath(CGPath(roundedRect: body.insetBy(dx: 2, dy: 2), cornerWidth: radius - 2, cornerHeight: radius - 2,
-                   transform: nil))
-ctx.setStrokeColor(color(1, 1, 1, 0.10))
-ctx.setLineWidth(3)
-ctx.strokePath()
+/// RGBA, not premultiplied, top row first.
+func render(size: Int) -> [UInt8] {
+    var out = [UInt8](repeating: 0, count: size * size * 4)
+    let w = 1024 / Double(size)  // canvas units per pixel
+    for py in 0..<size {
+        let y = (Double(py) + 0.5) * w
+        for px in 0..<size {
+            let x = (Double(px) + 0.5) * w
+            let body = clamp01(0.5 - roundedSquare(x, y, cx: 512, cy: 512, half: 412, radius: 185) / w)
+            let shadowDistance = roundedSquare(x, y, cx: 512, cy: 524, half: 412, radius: 185)
+            let shadow = 0.30 * pow(clamp01(1 - (shadowDistance + 6) / 34), 2)
+            let alpha = body + shadow * (1 - body)
+            let i = (py * size + px) * 4
+            guard alpha > 0 else { continue }
 
-guard let image = ctx.makeImage(),
-      let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: args[1]) as CFURL, UTType.png.identifier as CFString,
-                                                 1, nil) else { exit(1) }
-CGImageDestinationAddImage(dest, image, nil)
-guard CGImageDestinationFinalize(dest) else { exit(1) }
-print("icon master: \(args[1])")
+            // Background: vertical gradient, then the channel glows screen-blended on top.
+            let t = clamp01((y - 100) / 824)
+            var c = RGB(r: 0.13 + (0.04 - 0.13) * t, g: 0.15 + (0.05 - 0.15) * t, b: 0.24 + (0.09 - 0.24) * t)
+            for (k, channel) in channels.enumerated() {
+                let (cx, cy) = discCentres[k]
+                let g = glow(hypot(x - cx, y - cy) / 205)
+                guard g > 0 else { continue }
+                c.r = 1 - (1 - c.r) * (1 - channel.color.r * g)
+                c.g = 1 - (1 - c.g) * (1 - channel.color.g * g)
+                c.b = 1 - (1 - c.b) * (1 - channel.color.b * g)
+            }
+            // Focus ring and ticks (14 px wide), white at 85 %.
+            var d = abs(hypot(x - 512, y - 512) - 300) - 7
+            for (ax, ay, bx, by) in ticks { d = min(d, segment(x, y, ax, ay, bx, by) - 7) }
+            let ring = clamp01(0.5 - d / w) * 0.85
+            c.r += (1 - c.r) * ring
+            c.g += (1 - c.g) * ring
+            c.b += (1 - c.b) * ring
+
+            // Body over its shadow (black), un-premultiplied; colours rounded to steps of 3.
+            let k = body / alpha
+            func byte(_ v: Double) -> UInt8 {
+                let v = (clamp01(v * k) * 255).rounded()
+                return UInt8(min(255, (v / 3).rounded(.down) * 3))
+            }
+            let a = UInt8((alpha * 255).rounded())
+            guard a > 0 else { continue }
+            out[i] = byte(c.r)
+            out[i + 1] = byte(c.g)
+            out[i + 2] = byte(c.b)
+            out[i + 3] = a
+        }
+    }
+    return out
+}
+
+func writePNG(_ pixels: [UInt8], size: Int, to url: URL) throws {
+    let space = CGColorSpace(name: CGColorSpace.sRGB)!
+    guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+          let image = CGImage(width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: size * 4,
+                              space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                              provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
+          let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+        throw CocoaError(.fileWriteUnknown)
+    }
+    CGImageDestinationAddImage(dest, image, nil)
+    guard CGImageDestinationFinalize(dest) else { throw CocoaError(.fileWriteUnknown) }
+}
+
+var rendered: [Int: [UInt8]] = [:]
+for points in [16, 32, 128, 256, 512] {
+    for scale in [1, 2] {
+        let size = points * scale
+        if rendered[size] == nil { rendered[size] = render(size: size) }
+        let name = scale == 1 ? "icon_\(points)x\(points).png" : "icon_\(points)x\(points)@2x.png"
+        try writePNG(rendered[size]!, size: size, to: iconset.appendingPathComponent(name))
+    }
+}
+print("icon: wrote \(iconset.path)")

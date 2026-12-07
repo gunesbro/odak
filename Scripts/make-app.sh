@@ -45,13 +45,9 @@ printf 'APPL????' > "$APP/Contents/PkgInfo"
 echo "==> app icon"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-swift Scripts/make-icon.swift "$WORK/master.png"
 ICONSET="$WORK/AppIcon.iconset"
-mkdir -p "$ICONSET"
-for s in 16 32 128 256 512; do
-    sips -z $s $s "$WORK/master.png" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
-    sips -z $((s * 2)) $((s * 2)) "$WORK/master.png" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
-done
+swiftc -O Scripts/make-icon.swift -o "$WORK/make-icon"
+"$WORK/make-icon" "$ICONSET"
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 ICON_BYTES=$(stat -f %z "$APP/Contents/Resources/AppIcon.icns")
 if [ "$ICON_BYTES" -gt 307200 ]; then
@@ -62,6 +58,7 @@ if [ "$ICON_BYTES" -gt 307200 ]; then
     ICON_BYTES=$(stat -f %z "$APP/Contents/Resources/AppIcon.icns")
 fi
 echo "AppIcon.icns: $ICON_BYTES bytes"
+test "$ICON_BYTES" -le 307200 || { echo "error: AppIcon.icns exceeds 300 KB" >&2; exit 1; }
 
 echo "==> strip"
 strip -x "$APP/Contents/MacOS/Odak"
