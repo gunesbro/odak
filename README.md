@@ -195,4 +195,4 @@ Actions `macos-15` runner (Apple silicon VM, Apple Paravirtual GPU), CI run 4773
 
 ## Licence
 
-TBD by the owner.
+MIT — see [LICENSE](LICENSE). Odak is an independent project and is not affiliated with Leica Microsystems; it contains no Leica code.
