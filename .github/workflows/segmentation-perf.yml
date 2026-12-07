@@ -20,5 +20,23 @@ jobs:
           X=$(ls -d /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -1)
           if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
       - run: swift --version
+      # Other test targets use debug-only hooks, so this job builds a minimal manifest in the runner's checkout
+      # (LIFKit + LIFAnalysis + LIFAnalysisTests, same settings); the committed Package.swift is untouched.
+      - name: Minimal manifest for a release test build
+        run: |
+          cat > Package.swift <<'MANIFEST'
+          // swift-tools-version: 5.10
+          import PackageDescription
+          let strict: [SwiftSetting] = [.enableExperimentalFeature("StrictConcurrency")]
+          let package = Package(
+              name: "OdakSegmentationPerf",
+              platforms: [.macOS(.v14)],
+              targets: [
+                  .target(name: "LIFKit", swiftSettings: strict),
+                  .target(name: "LIFAnalysis", dependencies: ["LIFKit"], swiftSettings: strict),
+                  .testTarget(name: "LIFAnalysisTests", dependencies: ["LIFAnalysis", "LIFKit"], swiftSettings: strict),
+              ]
+          )
+          MANIFEST
       - name: Release test (segmentation performance)
         run: swift test -c release -Xswiftc -enable-testing --filter SegmentationPerformanceTests

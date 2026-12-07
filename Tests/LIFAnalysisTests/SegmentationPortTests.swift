@@ -139,6 +139,21 @@ final class SegmentationPortTests: XCTestCase {
         nested[3 * 7 + 3] = 2
         let n = SegMorphology.fillLabeledHoles(nested, width: 7, height: 7)
         XCTAssertTrue(n.allSatisfy { $0 == 1 })
+        // centrosome.cpmorphology.fill_labeled_holes on a 12×12 quadrant pattern with diagonal gaps:
+        // labels = 0 where (i + j) mod 4 == 1, else 1 + i/6 + 2·(j/6)
+        var quad = [Int32](repeating: 0, count: 144)
+        for i in 0..<12 { for j in 0..<12 where (i + j) % 4 != 1 { quad[i * 12 + j] = Int32(1 + i / 6 + 2 * (j / 6)) } }
+        let expectedQuad: [Int32] = [1, 0, 1, 1, 1, 0, 3, 3, 3, 0, 3, 3, 0, 1, 1, 1, 1, 1, 3, 3, 3, 3, 3, 3, 1, 1, 1, 1, 1,
+                                     1, 3, 3, 3, 3, 3, 0, 1, 1, 1, 1, 1, 1, 0, 3, 3, 3, 3, 3, 1, 1, 1, 1, 1, 0, 3, 3, 3, 3,
+                                     3, 3, 0, 1, 1, 1, 0, 1, 3, 3, 0, 3, 3, 3, 2, 2, 2, 0, 2, 2, 4, 0, 4, 4, 4, 0, 2, 2, 2,
+                                     2, 2, 2, 0, 4, 4, 4, 4, 4, 2, 2, 2, 2, 2, 0, 4, 4, 4, 4, 4, 4, 0, 2, 2, 2, 2, 2, 4, 4,
+                                     4, 4, 4, 4, 2, 2, 2, 2, 2, 2, 4, 4, 4, 4, 4, 0, 2, 2, 0, 2, 2, 2, 0, 4, 4, 4, 0, 4]
+        XCTAssertEqual(SegMorphology.fillLabeledHoles(quad, width: 12, height: 12), expectedQuad)
+        // ... and as a binary image with size_fn = size < 2: these pixels change
+        let binaryFilled = SegMorphology.fillHoles(quad.map { $0 > 0 }, width: 12, height: 12, sizeFn: { size, _ in size < 2 })
+        let changed = (0..<144).filter { binaryFilled[$0] != (quad[$0] > 0) }
+        XCTAssertEqual(changed, [16, 20, 27, 31, 38, 42, 46, 49, 53, 57, 64, 68, 75, 79, 86, 90, 94, 97, 101, 105, 112,
+                                 116, 123, 127])
         // With a mask only the masked background is written.
         let masked = SegMorphology.fillLabeledHoles(ring, width: 5, height: 5, mask: ring.map { $0 == 0 })
         XCTAssertEqual(masked[12], 1)
@@ -150,12 +165,13 @@ final class SegmentationPortTests: XCTestCase {
         image[8 * 10 + 8] = true                                          // single pixel
         for x in 6...8 { image[1 * 10 + x] = true }                       // short line
         let shrunk = SegMorphology.binaryShrink(image, width: 10, height: 10)
-        let points = shrunk.enumerated().filter(\.element).map(\.offset)
-        XCTAssertEqual(points.count, 3)
-        XCTAssertTrue(points.contains(88))
-        for p in points { XCTAssertTrue(image[p]) }
-        let labels = SegLabeling.label(shrunk, width: 10, height: 10, eightConnected: true)
-        XCTAssertEqual(labels.count, 3)
+        // centrosome.cpmorphology.binary_shrink gives (1, 7), (3, 2), (8, 8)
+        XCTAssertEqual(shrunk.enumerated().filter(\.element).map(\.offset), [17, 32, 88])
+        // ... and on bits[i][j] = (7i² + 3j + ij) mod 5 < 2 (12×12): flat indices 10, 13, 18, 65, 125
+        var formula = [Bool](repeating: false, count: 144)
+        for i in 0..<12 { for j in 0..<12 { formula[i * 12 + j] = (i * i * 7 + j * 3 + i * j) % 5 < 2 } }
+        let reduced = SegMorphology.binaryShrink(formula, width: 12, height: 12)
+        XCTAssertEqual(reduced.enumerated().filter(\.element).map(\.offset), [10, 13, 18, 65, 125])
     }
 
     func testIsLocalMaximumKeepsPlateausAndRespectsLabels() {
