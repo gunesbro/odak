@@ -294,8 +294,12 @@ public final class HTTPServer: @unchecked Sendable {
     public var boundPort: UInt16 { lock.synchronized { _boundPort } }
     public var state: ServerState { lock.synchronized { _state } }
 
-    /// Called whenever `state` changes, including a listener failure after start. Calls are made one at a time
-    /// on a private serial queue, in the order of the changes, so the last value delivered equals `state`.
+    /// Called whenever `state` changes, including a listener failure after start.
+    ///
+    /// Deliveries are asynchronous: they run one at a time on a private serial queue, in the order of the
+    /// changes, and may arrive after the call that made the change (`start()`, `stop()`) has returned. Once
+    /// the queue drains, the last value delivered equals `state`. The callback is captured when the change
+    /// happens, so deliveries already queued still arrive after this property is set to `nil`.
     public var onStateChange: (@Sendable (ServerState) -> Void)? {
         get { lock.synchronized { _onStateChange } }
         set { lock.synchronized { _onStateChange = newValue } }
@@ -419,6 +423,9 @@ public final class HTTPServer: @unchecked Sendable {
         let host = String(s[..<colon])
         return host.isEmpty ? nil : (host, p)
     }
+
+    /// Tests only: waits until every state delivery queued so far has run.
+    func flushStateDeliveries() { stateDelivery.sync {} }
 
     /// Records a state change and enqueues its delivery. Call with `lock` held.
     private func setState(_ s: ServerState) {

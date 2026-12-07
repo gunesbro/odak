@@ -281,6 +281,7 @@ final class HTTPSocketTests: XCTestCase {
         try await http.start()
         let port = http.boundPort
         http.stop()
+        http.flushStateDeliveries()  // deliveries are asynchronous
         XCTAssertEqual(states.values, [.starting, .running(port: port), .stopped])
 
         // A busy port reports .failed.
@@ -290,6 +291,7 @@ final class HTTPSocketTests: XCTestCase {
         let other = HTTPServer(port: http.boundPort, server: MCPServer(host: FakeHost(), version: "1.0"))
         other.onStateChange = { busyStates.append($0) }
         do { try await other.start(); other.stop(); XCTFail("port is busy") } catch {}
+        other.flushStateDeliveries()
         XCTAssertEqual(busyStates.values.first, .starting)
         guard case .failed(let message)? = busyStates.values.last else { return XCTFail("expected .failed, got \(busyStates.values)") }
         XCTAssertFalse(message.isEmpty)
@@ -396,28 +398,59 @@ final class HTTPSocketTests: XCTestCase {
                 group.addTask {
                     for _ in 0..<15 {
                         try? await http.start()
-                        await Task.yield()
+                        try? await Task.sleep(nanoseconds: 1_000_000)
                         http.stop()
                     }
                 }
             }
             for _ in 0..<2 {
                 group.addTask {
-                    for _ in 0..<40 {
+                    for _ in 0..<20 {
                         http.stop()
-                        await Task.yield()
+                        try? await Task.sleep(nanoseconds: 2_000_000)
                     }
                 }
             }
         }
         http.stop()
+        http.flushStateDeliveries()
         let log = try XCTUnwrap(http.stateChangeLog)
         XCTAssertGreaterThan(log.count, 4)
-        let drained = await waitUntil(timeout: 3) { delivered.values.count == log.count }
-        XCTAssertTrue(drained, "delivered \(delivered.values.count) of \(log.count)")
+        XCTAssertTrue(log.contains { if case .running = $0 { return true }; return false },
+                      "contention must also interleave .running: \(log)")
+        XCTAssertEqual(delivered.values.count, log.count)
         XCTAssertEqual(delivered.values, log, "callbacks arrive in the order of the changes")
         XCTAssertEqual(delivered.values.last, http.state)
         XCTAssertEqual(http.state, .stopped)
+    }
+
+    /// Deterministic: the first delivery stalls 300 ms while two complete start/stop cycles happen;
+    /// everything queued behind it must still arrive, in change order.
+    func testStateDeliveriesQueueBehindASlowCallback() async throws {
+        let http = HTTPServer(port: 0, server: MCPServer(host: FakeHost(), version: "1.0"))
+        http.stateChangeLog = []
+        let delivered = Recorder<ServerState>()
+        let firstCall = Outcome()
+        http.onStateChange = { state in
+            if firstCall.value == nil {
+                firstCall.set("slow")
+                Thread.sleep(forTimeInterval: 0.3)
+            }
+            delivered.append(state)
+        }
+        try await http.start()
+        let port1 = http.boundPort
+        http.stop()
+        try await http.start()
+        let port2 = http.boundPort
+        http.stop()
+        let queuedBehind = delivered.values.count
+        http.flushStateDeliveries()
+        let expected: [ServerState] = [.starting, .running(port: port1), .stopped,
+                                       .starting, .running(port: port2), .stopped]
+        XCTAssertEqual(http.stateChangeLog, expected)
+        XCTAssertEqual(delivered.values, expected)
+        XCTAssertLessThan(queuedBehind, expected.count, "deliveries were still queued behind the slow callback")
     }
 
     func testPipelinedInputWhileBusyIsCappedAtMaxHeaderBytes() async throws {
