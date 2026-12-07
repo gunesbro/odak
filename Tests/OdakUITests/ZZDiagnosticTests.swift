@@ -48,6 +48,10 @@ final class ZZDiagnosticTests: XCTestCase {
     @MainActor
     func testDiagnoseCanvasChips() async throws {
         await measure("baseline")
+        let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "diag")
+        await measure("baseline with activity")
+        ProcessInfo.processInfo.endActivity(activity)
+        await measure("baseline after activity")
         let stats = ClippingStats(below: 0.021, atOrAbove: 0.004, channels: [:])
         host(ClippingLegend(stats: stats), size: CGSize(width: 400, height: 60))
         await measure("after legend")
