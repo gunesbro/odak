@@ -15,8 +15,9 @@ import OdakCore
 /// the title bar and the SwiftUI toolbar are in the picture. Two things `cacheDisplay` cannot draw are
 /// composited in from the same window: the canvas (a Core Animation layer whose contents is the rendered
 /// `CGImage`; drawn with the "lighten" blend so the SwiftUI overlays on the black canvas stay on top) and an
-/// attached sheet (its own window, drawn at its frame with a shadow). The test runner cannot become the active
-/// app on CI, so the windows are drawn as inactive (dimmed toolbar and traffic lights).
+/// attached sheet (its own window, drawn at its frame with a shadow). The test runner is not the active app on
+/// CI, so `ShotWindow` claims to be key and main and to have the active appearance (coloured traffic lights,
+/// accent-coloured prominent button) and the runner asks to be activated; `activeChrome` reports whether it took.
 final class ReadmeSnapshotTests: XCTestCase {
     static let windowSize = CGSize(width: 1280, height: 800)
     static let scale: CGFloat = 2
@@ -84,9 +85,33 @@ final class ReadmeSnapshotTests: XCTestCase {
 
     // MARK: Windows
 
-    /// Never moved or shrunk to fit the (possibly small) screen of a CI runner.
+    /// Never moved or shrunk to fit the (possibly small) screen of a CI runner, and drawn as the active window:
+    /// key and main, plus AppKit's (private) active-appearance queries the title bar and controls draw from
+    /// (test-only; the app never does this).
     private final class ShotWindow: NSWindow {
         override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+        override var canBecomeKey: Bool { true }
+        override var canBecomeMain: Bool { true }
+        override var isKeyWindow: Bool { true }
+        override var isMainWindow: Bool { true }
+        @objc func _hasActiveAppearance() -> Bool { true }
+        @objc func _hasActiveAppearanceIgnoringKeyFocus() -> Bool { true }
+        @objc func _hasKeyAppearance() -> Bool { true }
+        @objc func _hasMainAppearance() -> Bool { true }
+    }
+
+    /// Asks for the active app with `window` key and tells the window's views it became key and main, so the
+    /// chrome is drawn active. Best effort: logs what took.
+    @MainActor
+    private func activate(_ window: NSWindow) {
+        let app = NSApplication.shared
+        if app.activationPolicy() != .regular { _ = app.setActivationPolicy(.regular) }
+        app.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        NotificationCenter.default.post(name: NSWindow.didBecomeMainNotification, object: window)
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        spin(0.5) { app.isActive }
+        print("README: app active \(app.isActive), key \(window.isKeyWindow), main \(window.isMainWindow)")
     }
 
     /// Hosts `view` in an on-screen window: titled (with the SwiftUI toolbar) or borderless.
@@ -99,6 +124,7 @@ final class ReadmeSnapshotTests: XCTestCase {
             .defaultAppStorage(defaults)
             .frame(width: size?.width, height: size?.height)
             .background(Color(nsColor: .windowBackgroundColor))
+            .environment(\.controlActiveState, .key)
         let hosting = NSHostingView(rootView: root)
         hosting.appearance = appearance
         // Toolbars only: the window title is hidden in the app too (`WindowConfigurator`); the toolbar shows it.
@@ -113,6 +139,7 @@ final class ReadmeSnapshotTests: XCTestCase {
         window.contentView = hosting
         window.setFrame(CGRect(origin: CGPoint(x: 20, y: 20), size: contentSize), display: true)
         window.orderFrontRegardless()
+        activate(window)
         return window
     }
 
@@ -250,12 +277,12 @@ final class ReadmeSnapshotTests: XCTestCase {
     }
 
     @MainActor
-    private func save(_ image: CGImage, _ name: String) throws {
+    private func save(_ image: CGImage, _ name: String, minBytes: Int = 20_000) throws {
         let out = Self.outputDirectory
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
         try png.write(to: out.appendingPathComponent(name))
-        XCTAssertGreaterThan(png.count, 20_000, name)
+        XCTAssertGreaterThan(png.count, minBytes, name)
         print("README: wrote \(name) (\(image.width)×\(image.height) px, \(png.count) bytes)")
     }
 
@@ -277,6 +304,34 @@ final class ReadmeSnapshotTests: XCTestCase {
         let image = try compose(capture(window), [canvasLayer(in: window, model: sample.model)])
         try save(image, "readme-main-dark.png")
         dispose(window)
+        close(sample)
+    }
+
+    /// The unified toolbar on its own (Main board, "Unified toolbar"), dark and light: one bar across the image and
+    /// the inspector, Export at the window's right edge. The strip is the top of the main window down to the
+    /// content's top edge.
+    @MainActor
+    func testReadmeToolbar() throws {
+        let sample = try openSample()
+        sample.model.showInspector = true
+        sample.model.inspectorTab = .channels
+        sample.model.setZ(3)
+        for dark in [true, false] {
+            let window = host(MainWindow(fileURL: .constant(sample.url), model: sample.model,
+                                         recents: sample.recents, coordinator: OpenCoordinator()),
+                              size: Self.windowSize, dark: dark, titled: true)
+            settle(sample, window: window)
+            // No `.inspector` column: the inspector sits inside the detail column, under the one toolbar.
+            let canvas = try XCTUnwrap(Self.find(CanvasNSView.self, in: window.contentView))
+            XCTAssertLessThanOrEqual(canvas.convert(canvas.bounds, to: nil).maxX, Self.windowSize.width - 280)
+            let full = try capture(window)
+            let toolbarHeight = window.frame.height - window.contentLayoutRect.height
+            XCTAssertGreaterThan(toolbarHeight, 30)
+            let strip = try XCTUnwrap(full.cropping(to: CGRect(x: 0, y: 0, width: full.width,
+                                                              height: Int(toolbarHeight * Self.scale))))
+            try save(strip, "readme-toolbar-\(dark ? "dark" : "light").png", minBytes: 5_000)
+            dispose(window)
+        }
         close(sample)
     }
 
@@ -423,6 +478,7 @@ final class ReadmeSnapshotTests: XCTestCase {
         window.title = l10n["Agents"]
         window.setFrameOrigin(CGPoint(x: 20, y: 20))
         window.orderFrontRegardless()
+        activate(window)
         spin(1.5)
         try save(capture(window), "readme-agents-dark.png")
         dispose(window)

@@ -38,7 +38,8 @@ public struct OdakCommands: Commands {
         // never triggers another evaluation.
         let _ = OpenCoordinator.shared.captureOpenWindow(openWindow)
         SidebarCommands()
-        InspectorCommands()
+        // No `InspectorCommands`: the inspector is part of the detail column (one toolbar over the image and the
+        // inspector), so View ▸ Show or Hide Inspector (⌃⌘I) is the registry's own item (`ViewMenuItems`).
 
         // File
         CommandGroup(replacing: .newItem) {
@@ -107,6 +108,8 @@ struct ExportMenuItems: View {
         Button(AppCommands.title(CommandID.exportAgain, l10n)) { window?.exportAgain(l10n: l10n) }
             .keyboardShortcut(AppCommands.shortcut(CommandID.exportAgain))
             .disabled(!hasDocument)
+        Button(AppCommands.title(CommandID.share, l10n)) { window?.share(l10n: l10n) }
+            .disabled(!(window?.canShare ?? false) || (window?.exportModalIsUp ?? true))
     }
 }
 
@@ -189,6 +192,9 @@ struct ViewMenuItems: View {
         Divider()
         Button(AppCommands.title(CommandID.showMetadata, l10n)) { window?.showMetadata() }
             .keyboardShortcut(AppCommands.shortcut(CommandID.showMetadata))
+            .disabled(window?.document == nil)
+        Button(AppCommands.title(CommandID.toggleInspector, l10n)) { window?.toggleInspector() }
+            .keyboardShortcut(AppCommands.shortcut(CommandID.toggleInspector))
             .disabled(window?.document == nil)
         Divider()
     }

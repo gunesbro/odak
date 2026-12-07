@@ -1,5 +1,6 @@
 import XCTest
 import SwiftUI
+import ImageIO
 import LIFKit
 import LIFMCP
 import LIFRender
@@ -193,6 +194,44 @@ final class CommandPaletteTests: XCTestCase {
         await run(palette, "Show Metadata")
         XCTAssertTrue(window.showInspector)
         XCTAssertEqual(window.inspectorTab, .info)
+    }
+
+    /// File ▸ Share…: a UI-only command (⌘K finds it, agents never see it), named "Share…" / "Paylaş…", that renders
+    /// the current view as one PNG at 1× named as an export would be.
+    @MainActor
+    func testShareIsUIOnlyAndRendersTheCurrentViewAsPNG() async throws {
+        let en = L10n(code: "en"), tr = L10n(code: "tr")
+        let command = try XCTUnwrap(AppCommands.command(CommandID.share))
+        XCTAssertEqual(command.exposure, [.palette, .menu])
+        XCTAssertNil(AppCommands.registry.mcpCommands.first { $0.id == CommandID.share })
+        XCTAssertEqual(AppCommands.title(CommandID.share, en), "Share…")
+        XCTAssertEqual(AppCommands.title(CommandID.share, tr), "Paylaş…")
+        XCTAssertEqual(en["Share"], "Share")
+        XCTAssertEqual(tr["Share"], "Paylaş")
+        XCTAssertEqual(AppCommands.registry.search("share").first?.id, CommandID.share)
+        let toggle = try XCTUnwrap(AppCommands.command(CommandID.toggleInspector))
+        XCTAssertTrue(toggle.exposure.contains(.menu), "View ▸ Show or Hide Inspector is the registry's item")
+
+        let (window, doc) = try await openWindow()
+        XCTAssertTrue(window.canShare)
+        XCTAssertTrue(command.isAvailable(UICommandTarget(window: window, l10n: en)))
+        try doc.setZ(2)
+        let urls = try await window.renderShareImage(doc, scaleBar: true)
+        XCTAssertEqual(urls.count, 1)
+        let url = try XCTUnwrap(urls.first)
+        XCTAssertEqual(url.pathExtension, "png")
+        XCTAssertTrue(url.lastPathComponent.hasPrefix("Stack"), url.lastPathComponent)
+        let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        XCTAssertEqual(image.width, 32)
+        XCTAssertEqual(image.height, 32)
+        XCTAssertEqual(CGImageSourceGetType(source) as String?, "public.png")
+
+        // Multi-select: nothing to share (the batch sheet is for several series).
+        window.setSelection([0, 1])
+        XCTAssertFalse(window.canShare)
+        XCTAssertFalse(command.isAvailable(UICommandTarget(window: window, l10n: en)))
+        await window.close()
     }
 
     @MainActor

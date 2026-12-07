@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import CoreGraphics
+import AppKit
 import LIFKit
 import LIFRender
 import OdakCore
@@ -477,6 +478,89 @@ public final class WindowModel: ObservableObject {
     public func showMetadata() {
         inspectorTab = .info
         showInspector = true
+    }
+
+    /// View ▸ Show or Hide Inspector (⌃⌘I).
+    public func toggleInspector() {
+        showInspector.toggle()
+    }
+
+    // MARK: Share
+
+    /// True while File ▸ Share… renders the image it shares (the toolbar button waits meanwhile).
+    @Published public private(set) var isPreparingShare = false
+    /// The toolbar's Share button, which the share picker hangs from (set by the button itself; nil while the
+    /// toolbar is hidden or the button is in the overflow menu).
+    weak var shareAnchor: NSView?
+    /// The picker on screen (kept until it closes).
+    private var sharePicker: NSSharingServicePicker?
+
+    /// Whether File ▸ Share… can run: one series on screen and no share being prepared.
+    public var canShare: Bool { document != nil && !isMultiSelect && !isPreparingShare }
+
+    /// File ▸ Share… and the toolbar's Share button: the current view as a PNG at 1× (with the scale bar when the
+    /// viewer shows it, `scaleBar` nil: the View ▸ Show Scale Bar setting), rendered off the main actor through the
+    /// export path into a temporary file named as an export would be, then offered in the system share picker.
+    public func share(scaleBar: Bool? = nil, l10n: L10n) {
+        guard let doc = document, canShare else { return }
+        guard doc.currentSettings.contains(where: \.visible) else {
+            toasts.show(UserFacingError.noVisibleChannels.message(l10n))
+            return
+        }
+        isPreparingShare = true
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.isPreparingShare = false }
+            do {
+                let urls = try await self.renderShareImage(doc, scaleBar: scaleBar)
+                guard self.document === doc, !urls.isEmpty else { return }
+                self.presentSharePicker(urls)
+            } catch is CancellationError {
+            } catch {
+                Logger.ui.error("Share failed: \(String(describing: error), privacy: .public)")
+                self.toasts.show(UserFacingError(exportError: error).message(l10n))
+            }
+        }
+    }
+
+    /// Renders what File ▸ Share… shares: the view of `doc` as it is now, PNG at 1×, composite, into a new
+    /// temporary folder. The view is frozen at the call; compositing runs in the render actor, encoding and IO
+    /// detached.
+    func renderShareImage(_ doc: OpenDocument, scaleBar: Bool? = nil, date: Date = Date()) async throws -> [URL] {
+        let snapshot = doc.exportSnapshot()
+        let showsScaleBar = scaleBar ?? (UserDefaults.standard.object(forKey: "showScaleBar") as? Bool ?? true)
+        let name = ExportPlacement.names(for: snapshot, template: exporter.store.exportNamingTemplate, separate: false,
+                                         date: date, fileExtension: "png").first ?? "Odak"
+        let options = ExportOptions(format: .png, scaleBar: showsScaleBar, scale: 1, channels: .composite)
+        let folder = try await Task.detached(priority: .userInitiated) { try WindowModel.makeShareFolder() }.value
+        let base = folder.appendingPathComponent(name).appendingPathExtension("png")
+        return try await doc.export(snapshot, to: base, options: options)
+    }
+
+    /// A new folder for one share under the temporary folder's "Odak Share"; the folders of earlier shares are
+    /// removed (their pickers have long closed).
+    nonisolated static func makeShareFolder() throws -> URL {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Odak Share", isDirectory: true)
+        if let old = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
+            for url in old { try? fm.removeItem(at: url) }
+        }
+        let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    private func presentSharePicker(_ urls: [URL]) {
+        let picker = NSSharingServicePicker(items: urls)
+        sharePicker = picker
+        if let anchor = shareAnchor, anchor.window != nil, !anchor.isHiddenOrHasHiddenAncestor {
+            picker.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+        } else if let content = NSApp.keyWindow?.contentView {
+            // From the palette or the menu with no toolbar button on screen: under the window's top right corner.
+            let corner = NSRect(x: content.bounds.maxX - 60, y: content.isFlipped ? 0 : content.bounds.maxY - 1,
+                                width: 1, height: 1)
+            picker.show(relativeTo: corner, of: content, preferredEdge: .minY)
+        }
     }
 
     // MARK: Canvas

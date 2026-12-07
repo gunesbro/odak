@@ -90,16 +90,20 @@ public struct MainWindow: View {
         if let doc = model.document, let thumbnails = model.thumbnails {
             // The Z bar spans the whole window under the sidebar, the image and the inspector (Main board);
             // when it is hidden (single plane, multi-select) the split view takes the full height.
+            //
+            // The inspector is laid out inside the detail column (not `.inspector`, which adds a column of its
+            // own with its own toolbar section): the toolbar is one continuous bar over the image and the
+            // inspector, with Export at the window's right edge (Main board, "Unified toolbar").
             VStack(spacing: 0) {
                 NavigationSplitView {
                     SeriesList(model: model, document: doc, thumbnails: thumbnails)
                         .navigationSplitViewColumnWidth(min: 220, ideal: 272, max: 420)
                 } detail: {
-                    ViewerDetail(model: model, document: doc)
-                }
-                .inspector(isPresented: $model.showInspector) {
-                    InspectorView(model: model, document: doc)
-                        .inspectorColumnWidth(min: 280, ideal: 320, max: 440)
+                    InspectorSplit(isPresented: model.showInspector) {
+                        ViewerDetail(model: model, document: doc)
+                    } inspector: {
+                        InspectorView(model: model, document: doc)
+                    }
                 }
                 WindowZBar(model: model, document: doc)
             }
@@ -170,10 +174,11 @@ public struct MainWindow: View {
                 .help(AppCommands.help(CommandID.showMetadata, l10n))
                 .accessibilityLabel(AppCommands.title(CommandID.showMetadata, l10n))
                 .disabled(model.document == nil)
+            ShareToolbarButton(model: model)
             ExportProgressControl(window: model, center: model.jobs)
             Button { model.startExport() } label: {
                 Label(model.isMultiSelect ? l10n.format("Export %lld Series…", model.selection.count) : l10n["Export"],
-                      systemImage: "square.and.arrow.down")
+                      systemImage: "tray.and.arrow.down")
                     .labelStyle(.titleAndIcon)
             }
             .buttonStyle(.borderedProminent)
@@ -183,6 +188,111 @@ public struct MainWindow: View {
                   : AppCommands.help(CommandID.export, l10n))
             .disabled(model.document == nil)
         }
+    }
+}
+
+/// File ▸ Share… in the toolbar (between Info and Export, Main board): the current view as a PNG in the system
+/// share picker, which hangs from this button. Disabled with no document, in multi-select and while the image is
+/// being rendered.
+struct ShareToolbarButton: View {
+    @ObservedObject var model: WindowModel
+    @AppStorage("showScaleBar") private var showScaleBar = true
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        Button { model.share(scaleBar: showScaleBar, l10n: l10n) } label: {
+            Image(systemName: "square.and.arrow.up")
+        }
+        .help(AppCommands.help(CommandID.share, l10n))
+        .accessibilityLabel(l10n["Share"])
+        .disabled(!model.canShare)
+        .background(ShareAnchor(model: model))
+    }
+}
+
+/// Hands the Share button's view to the window model, so the share picker can hang from it.
+private struct ShareAnchor: NSViewRepresentable {
+    let model: WindowModel
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        model.shareAnchor = view
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        model.shareAnchor = nsView
+    }
+}
+
+/// The detail column: the viewer with the inspector on its right, under one toolbar. The inspector is 320 points
+/// wide at first, resizable from 280 to 440 by its leading edge (the width is remembered), and slides in and out.
+struct InspectorSplit<Main: View, Inspector: View>: View {
+    static var minWidth: CGFloat { 280 }
+    static var maxWidth: CGFloat { 440 }
+
+    let isPresented: Bool
+    let main: () -> Main
+    let inspector: () -> Inspector
+    @AppStorage("inspectorWidth") private var storedWidth: Double = 320
+    @State private var dragStartWidth: CGFloat?
+
+    init(isPresented: Bool, @ViewBuilder main: @escaping () -> Main,
+         @ViewBuilder inspector: @escaping () -> Inspector) {
+        self.isPresented = isPresented
+        self.main = main
+        self.inspector = inspector
+    }
+
+    var body: some View {
+        let width = min(max(CGFloat(storedWidth), Self.minWidth), Self.maxWidth)
+        HStack(spacing: 0) {
+            main()
+                .frame(minWidth: 240, maxWidth: .infinity, maxHeight: .infinity)
+            if isPresented {
+                HStack(spacing: 0) {
+                    InspectorResizeHandle { translation in
+                        let start = dragStartWidth ?? width
+                        if dragStartWidth == nil { dragStartWidth = start }
+                        storedWidth = Double(min(max(start - translation, Self.minWidth), Self.maxWidth))
+                    } onEnd: {
+                        dragStartWidth = nil
+                    }
+                    inspector()
+                        .frame(width: width)
+                        .frame(maxHeight: .infinity)
+                        .background(Color(nsColor: .windowBackgroundColor))
+                }
+                .transition(.move(edge: .trailing))
+            }
+        }
+        .clipped()
+        .animation(.easeInOut(duration: 0.2), value: isPresented)
+    }
+}
+
+/// The inspector's leading edge: a hairline that can be dragged (a wider invisible grip, the resize cursor).
+private struct InspectorResizeHandle: View {
+    let onDrag: (CGFloat) -> Void
+    let onEnd: () -> Void
+
+    var body: some View {
+        Rectangle()
+            .fill(Color(nsColor: .separatorColor))
+            .frame(width: 1)
+            .frame(maxHeight: .infinity)
+            .overlay {
+                Color.clear
+                    .frame(width: 8)
+                    .contentShape(Rectangle())
+                    .onHover { inside in
+                        if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                    }
+                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        .onChanged { onDrag($0.translation.width) }
+                        .onEnded { _ in onEnd() })
+            }
+            .accessibilityHidden(true)
     }
 }
 
