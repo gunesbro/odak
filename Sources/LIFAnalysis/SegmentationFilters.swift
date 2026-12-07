@@ -284,38 +284,70 @@ enum SegSpline {
     static func splineFilter(_ image: SegImage) -> SegImage {
         var out = image
         let width = image.width, height = image.height
-        func filterLines(length: Int, lines: Int, stride: Int, lineStep: Int) {
-            guard length > 1 else { return }
-            let z = pole
-            let gain = (1.0 - z) * (1.0 - 1.0 / z)
-            let zn1 = SegMath.pow(z, length - 1)
-            var c = [Double](repeating: 0, count: length)
-            for line in 0..<lines {
-                let base = line * lineStep
-                for i in 0..<length { c[i] = out.pixels[base + i * stride] * gain }
+        let z = pole
+        let gain = (1.0 - z) * (1.0 - 1.0 / z)
+        out.pixels.withUnsafeMutableBufferPointer { buffer in
+            guard let base = buffer.baseAddress else { return }
+            // Axis 0 (down the columns), all columns at once row by row — per column the same operations, in the
+            // same order, as SciPy's line-by-line filter.
+            if height > 1 {
+                let n = height
+                let zn1 = SegMath.pow(z, n - 1)
+                for i in 0..<(n * width) { base[i] *= gain }
+                let row = { (r: Int) in base + r * width }
                 // _init_causal_mirror
+                let c0 = row(0), last = row(n - 1)
+                for x in 0..<width { c0[x] = c0[x] + zn1 * last[x] }
                 var zi = z
-                c[0] = c[0] + zn1 * c[length - 1]
                 var i = 1
-                while i < length - 1 {
-                    c[0] += zi * (c[i] + zn1 * c[length - 1 - i])
+                while i < n - 1 {
+                    let ci = row(i), cm = row(n - 1 - i)
+                    for x in 0..<width { c0[x] += zi * (ci[x] + zn1 * cm[x]) }
                     zi *= z
                     i += 1
                 }
-                c[0] /= 1 - zn1 * zn1
-                for i in 1..<length { c[i] += z * c[i - 1] }
-                // _init_anticausal_mirror
-                c[length - 1] = (z * c[length - 2] + c[length - 1]) * z / (z * z - 1)
-                var k = length - 2
-                while k >= 0 {
-                    c[k] = z * (c[k + 1] - c[k])
-                    k -= 1
+                let denominator = 1 - zn1 * zn1
+                for x in 0..<width { c0[x] /= denominator }
+                for r in 1..<n {
+                    let cr = row(r), cp = row(r - 1)
+                    for x in 0..<width { cr[x] += z * cp[x] }
                 }
-                for i in 0..<length { out.pixels[base + i * stride] = c[i] }
+                // _init_anticausal_mirror
+                let before = row(n - 2)
+                for x in 0..<width { last[x] = (z * before[x] + last[x]) * z / (z * z - 1) }
+                var r = n - 2
+                while r >= 0 {
+                    let cr = row(r), cn = row(r + 1)
+                    for x in 0..<width { cr[x] = z * (cn[x] - cr[x]) }
+                    r -= 1
+                }
+            }
+            // Axis 1 (along each row).
+            if width > 1 {
+                let n = width
+                let zn1 = SegMath.pow(z, n - 1)
+                for y in 0..<height {
+                    let c = base + y * width
+                    for i in 0..<n { c[i] *= gain }
+                    var zi = z
+                    c[0] = c[0] + zn1 * c[n - 1]
+                    var i = 1
+                    while i < n - 1 {
+                        c[0] += zi * (c[i] + zn1 * c[n - 1 - i])
+                        zi *= z
+                        i += 1
+                    }
+                    c[0] /= 1 - zn1 * zn1
+                    for i in 1..<n { c[i] += z * c[i - 1] }
+                    c[n - 1] = (z * c[n - 2] + c[n - 1]) * z / (z * z - 1)
+                    var k = n - 2
+                    while k >= 0 {
+                        c[k] = z * (c[k + 1] - c[k])
+                        k -= 1
+                    }
+                }
             }
         }
-        filterLines(length: height, lines: width, stride: width, lineStep: 1)
-        filterLines(length: width, lines: height, stride: 1, lineStep: width)
         return out
     }
 

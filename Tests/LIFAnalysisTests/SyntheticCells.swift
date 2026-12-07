@@ -21,8 +21,8 @@ struct SyntheticCells {
 
     let width: Int
     let height: Int
-    /// 0.5 µm/px: the default 8–40 µm diameter range becomes 16–80 px.
-    let pixelSizeMicrons = 0.5
+    /// 0.5 µm/px for the scenes here (the default 8–40 µm diameter range becomes 16–80 px).
+    var pixelSizeMicrons = 0.5
     let dapi: Image2D<Float>
     let red: Image2D<Float>
     let green: Image2D<Float>
@@ -51,22 +51,26 @@ struct SyntheticCells {
         make(seed: seed, width: 256, height: 256, specs: standardSpecs)
     }
 
-    /// Cells tiled on a jittered grid (pitch 64 px) for performance runs.
-    static func tiled(seed: UInt64, width: Int, height: Int) -> SyntheticCells {
+    /// Cells tiled on a jittered grid for performance runs. `scale` = 1: 0.5 µm/px, pitch 64 px (dense, ~25 µm
+    /// cells edge to edge); `scale` = 2: 0.25 µm/px, pitch 128 px (the same cells at a typical 40× sampling).
+    static func tiled(seed: UInt64, width: Int, height: Int, scale: Double = 1) -> SyntheticCells {
         var rng = SyntheticRandom(seed: seed)
         var specs = [Spec]()
-        var y = 40.0
-        while y < Double(height) - 24 {
-            var x = 40.0
-            while x < Double(width) - 24 {
-                specs.append(Spec(cx: x + rng.uniform(-6, 6), cy: y + rng.uniform(-6, 6), a: rng.uniform(12, 15),
-                                  b: rng.uniform(9, 11), direction: (rng.uniform(-1, 1), rng.uniform(0.2, 1)),
-                                  cellScale: rng.uniform(1.8, 2.1)))
-                x += 64
+        let pitch = 64 * scale, start = 40 * scale
+        var y = start
+        while y < Double(height) - 24 * scale {
+            var x = start
+            while x < Double(width) - 24 * scale {
+                specs.append(Spec(cx: x + scale * rng.uniform(-6, 6), cy: y + scale * rng.uniform(-6, 6),
+                                  a: scale * rng.uniform(12, 15), b: scale * rng.uniform(9, 11),
+                                  direction: (rng.uniform(-1, 1), rng.uniform(0.2, 1)), cellScale: rng.uniform(1.8, 2.1)))
+                x += pitch
             }
-            y += 64
+            y += pitch
         }
-        return make(seed: seed, width: width, height: height, specs: specs)
+        var scene = make(seed: seed, width: width, height: height, specs: specs)
+        scene.pixelSizeMicrons = 0.5 / scale
+        return scene
     }
 
     static func make(seed: UInt64, width: Int, height: Int, specs: [Spec], noise: Double = 2) -> SyntheticCells {

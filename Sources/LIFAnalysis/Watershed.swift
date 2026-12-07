@@ -37,7 +37,8 @@ enum SegWatershed {
         }
         // `_offsets_to_raveled_neighbors`: offsets sorted (stably) by distance, centre removed.
         let structure = [-pw, -1, 1, pw, -pw - 1, -pw + 1, pw - 1, pw + 1]
-        let heap = SegBinaryHeap<Item>(reserve: max(1000, width * height / 4))
+        var heap = SegBinaryHeap<Item>(reserve: max(1000, width * height / 4))
+        defer { heap.release() }
         for index in 0..<output.count where output[index] != 0 {
             heap.push(Item(value: img[index], age: 0, index: index, source: index))
         }
