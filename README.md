@@ -1,10 +1,10 @@
 # Odak
 
-Odak is a small, native macOS viewer for Leica LAS X `.lif` confocal files. It opens multi-gigabyte
-projects in well under a second by memory-mapping them, shows each series with per-channel contrast,
-colour and visibility, scrubs through Z stacks or shows their maximum-intensity projection, and exports what
-you see. An embedded MCP server lets AI agents such as Claude, Cursor or Codex open files, adjust channels and
-take snapshots on your behalf. Everything runs locally.
+Odak is a small, native macOS viewer for Leica LAS X `.lif` confocal files. It shows each series with
+per-channel contrast, colour and visibility, scrubs through Z stacks or shows their maximum-intensity
+projection, and exports what you see. Files are memory-mapped rather than read into memory whole; measured
+numbers are in [Performance](#performance). An embedded MCP server lets AI agents such as Claude, Cursor or
+Codex open files, adjust channels and take snapshots on your behalf. Everything runs locally.
 
 - Series list with folders, search and thumbnails; acquisition metadata in the inspector.
 - Per channel: show or hide, LUT colour, black and white points on a live histogram, gamma.
@@ -144,8 +144,8 @@ Actions `macos-15` runner (Apple silicon VM, Apple Paravirtual GPU), CI run 4773
 | Open (`ViewerState.open`) | 1 ms | < 1000 ms |
 | Open → first image (includes the first Metal shader compile) | 350 ms | |
 | RSS after open | 19 MB | < 400 MB |
-| Z step, 200 steps p50 / p95 / max | 4.3 / 6.6 / 9.7 ms | p95 ≤ 16 ms |
-| Z step, first visit of a plane (p50 / max) | 6.8 / 10.7 ms | |
+| Z-step render latency, 200 steps p50 / p95 / max (not on-screen fps) | 4.3 / 6.6 / 9.7 ms | p95 ≤ 16 ms |
+| Z-step render latency, first visit of a plane (p50 / max) | 6.8 / 10.7 ms | |
 | Max projection, 12 slices (cold / cached) | 51.6 / 4.8 ms | |
 | CPU while idle for 5 s after a render | 0.01 % | ≈ 0 % |
 

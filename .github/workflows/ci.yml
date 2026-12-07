@@ -69,11 +69,13 @@ jobs:
           codesign -dv --verbose=2 "$APP" 2>&1 | grep -E 'Identifier|Format|CodeDirectory|Signature|Runtime|flags'
           # Resources must come from inside the app, not from the build folder SwiftPM's accessor remembers.
           mv .build "$RUNNER_TEMP/build-aside"
+          trap 'if [ -d "$RUNNER_TEMP/build-aside" ]; then mv "$RUNNER_TEMP/build-aside" .build; fi' EXIT
           status=0
           out=$("$APP/Contents/MacOS/Odak" --self-check) || status=$?
           mv "$RUNNER_TEMP/build-aside" .build
           echo "self-check stdout: $out (exit $status)"
-          test "$status" -eq 0 && test "$out" = "OK"
+          [ "$status" -eq 0 ] || { echo "error: --self-check exited with status $status"; exit 1; }
+          [ "$out" = "OK" ] || { echo "error: --self-check printed '$out', expected 'OK'"; exit 1; }
           plutil -p "$APP/Contents/Info.plist" | grep -E 'CFBundleIdentifier|CFBundleVersion|CFBundleShortVersionString'
       - name: Size gates (stripped arm64 Odak ≤ 3,500,000 bytes; zip ≤ 15 MB)
         run: |
