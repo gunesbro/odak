@@ -21,7 +21,8 @@ public enum AppLanguage: String, CaseIterable, Sendable {
     }
 }
 
-/// Looks up UI strings in `Localizable.xcstrings` for an explicit language.
+/// Looks up UI strings in `Localizable.xcstrings` (then in the feature tables of `L10n.tables`, e.g.
+/// `Results.xcstrings`) for an explicit language.
 ///
 /// SwiftUI's `Text(_:bundle:)` uses `\.locale` only for formatting, not for choosing the table, so a language
 /// override needs its own lookup. Strings come from `<lang>.lproj` in the module bundle when the build compiled
@@ -55,9 +56,19 @@ public struct L10n: @unchecked Sendable, Equatable {
 
     public static func == (lhs: L10n, rhs: L10n) -> Bool { lhs.languageCode == rhs.languageCode }
 
+    /// The string tables, looked up in this order: the main catalog, then one catalog per feature (fewer merge
+    /// conflicts in one big file). Keys are unique across tables.
+    static let tables = ["Localizable", "Results"]
+
     /// The translation of `key` (an English UI string), or `key` itself when it has none.
     public subscript(_ key: String) -> String {
-        if let bundle { return bundle.localizedString(forKey: key, value: key, table: nil) }
+        if let bundle {
+            for name in Self.tables {
+                let value = bundle.localizedString(forKey: key, value: key, table: name)
+                if value != key { return value }
+            }
+            return key
+        }
         return table?[key] ?? key
     }
 
@@ -70,20 +81,21 @@ public struct L10n: @unchecked Sendable, Equatable {
     public var usesCompiledTable: Bool { bundle != nil }
 }
 
-/// Reads `Localizable.xcstrings` directly (JSON); used only when no compiled `.lproj` exists.
+/// Reads the String Catalogs (`L10n.tables`) directly (JSON); used only when no compiled `.lproj` exists.
 private final class XCStringsTable: @unchecked Sendable {
     static let shared = XCStringsTable()
     private let entries: [String: Any]
 
     private init() {
-        guard let url = ResourceBundle.module.url(forResource: "Localizable", withExtension: "xcstrings"),
-              let data = try? Data(contentsOf: url),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let strings = json["strings"] as? [String: Any] else {
-            entries = [:]
-            return
+        var merged: [String: Any] = [:]
+        for name in L10n.tables.reversed() {   // the main catalog wins on a duplicate key
+            guard let url = ResourceBundle.module.url(forResource: name, withExtension: "xcstrings"),
+                  let data = try? Data(contentsOf: url),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let strings = json["strings"] as? [String: Any] else { continue }
+            merged.merge(strings) { _, new in new }
         }
-        entries = strings
+        entries = merged
     }
 
     func strings(for code: String) -> [String: String] {

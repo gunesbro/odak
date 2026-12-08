@@ -1,0 +1,1166 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "%@ results": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ sonuçları"
+          }
+        }
+      }
+    },
+    "%@ · rThresh %@ · %lld series": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · rThresh %@ · %lld seri"
+          }
+        }
+      }
+    },
+    "%@: %lld cells, yellow %@, red-only %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@: %lld hücre, sarı %@, yalnız kırmızı %@"
+          }
+        }
+      }
+    },
+    "%lld cell added": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld hücre eklendi"
+          }
+        }
+      }
+    },
+    "%lld cell removed": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld hücre silindi"
+          }
+        }
+      }
+    },
+    "%lld cell split": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld hücre bölündü"
+          }
+        }
+      }
+    },
+    "%lld cells": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld hücre"
+          }
+        }
+      }
+    },
+    "%lld cells added": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld hücre eklendi"
+          }
+        }
+      }
+    },
+    "%lld cells removed": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld hücre silindi"
+          }
+        }
+      }
+    },
+    "%lld cells split": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld hücre bölündü"
+          }
+        }
+      }
+    },
+    "%lld drawn by hand": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld tanesi elle çizildi"
+          }
+        }
+      }
+    },
+    "%lld merge": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld birleştirme"
+          }
+        }
+      }
+    },
+    "%lld merges": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld birleştirme"
+          }
+        }
+      }
+    },
+    "%lld outline redrawn": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld sınır yeniden çizildi"
+          }
+        }
+      }
+    },
+    "%lld outlined from a click by propagation over (mRFP + GFP) / 2, λ %@, within %@ µm": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld tanesi tıklamayla, (mRFP + GFP) / 2 üzerinde yayılımla çıkarıldı, λ %@, %@ µm içinde"
+          }
+        }
+      }
+    },
+    "%lld outlines redrawn": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld sınır yeniden çizildi"
+          }
+        }
+      }
+    },
+    "All analysed series": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analiz edilen tüm seriler"
+          }
+        }
+      }
+    },
+    "Also save the per-spot table as a second file": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nokta başına tabloyu da ikinci bir dosya olarak kaydet"
+          }
+        }
+      }
+    },
+    "Analyse a series in the inspector’s Analyze tab (⌥⌘A); its cells appear here, grouped by condition.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denetçinin Analiz sekmesinde bir seriyi analiz edin (⌥⌘A); hücreleri burada koşula göre gruplanmış olarak görünür."
+          }
+        }
+      }
+    },
+    "Area µm²": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alan µm²"
+          }
+        }
+      }
+    },
+    "BY CONDITION": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "KOŞULA GÖRE"
+          }
+        }
+      }
+    },
+    "Bars": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çubuk"
+          }
+        }
+      }
+    },
+    "Black": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Siyah"
+          }
+        }
+      }
+    },
+    "By condition": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koşula göre"
+          }
+        }
+      }
+    },
+    "By series": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seriye göre"
+          }
+        }
+      }
+    },
+    "CELLS — CELLPROFILER-STYLE": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HÜCRELER — CELLPROFILER TARZI"
+          }
+        }
+      }
+    },
+    "CSV name": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CSV adı"
+          }
+        }
+      }
+    },
+    "Cell": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre"
+          }
+        }
+      }
+    },
+    "Cell %lld of %@: area %@ µm², %lld yellow, %lld red-only, %lld black, total %lld, yellow/red %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%2$@ hücre %1$lld: alan %3$@ µm², %4$lld sarı, %5$lld yalnız kırmızı, %6$lld siyah, toplam %7$lld, sarı/kırmızı %8$@"
+          }
+        }
+      }
+    },
+    "CellProfiler %@ pipeline": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CellProfiler %@ iş akışı"
+          }
+        }
+      }
+    },
+    "Cells": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre"
+          }
+        }
+      }
+    },
+    "Cells marked by hand (no nuclear channel)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücreler elle işaretlendi (çekirdek kanalı yok)"
+          }
+        }
+      }
+    },
+    "Cells: Propagation from each nucleus over (mRFP + GFP) / 2, λ %@, bounded by an Otsu foreground mask": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücreler: her çekirdekten (mRFP + GFP) / 2 üzerinde yayılım (Propagation), λ %@, Otsu ön plan maskesiyle sınırlı"
+          }
+        }
+      }
+    },
+    "Changed by hand: %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elle değiştirildi: %@"
+          }
+        }
+      }
+    },
+    "Chart style": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grafik türü"
+          }
+        }
+      }
+    },
+    "Condition": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koşul"
+          }
+        }
+      }
+    },
+    "Condition %@, %lld series, %lld cells": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koşul %@, %lld seri, %lld hücre"
+          }
+        }
+      }
+    },
+    "Condition label for %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koşul etiketi: %@"
+          }
+        }
+      }
+    },
+    "Copy Row": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Satırı Kopyala"
+          }
+        }
+      }
+    },
+    "Copy table as tab-separated text (⌘C)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tabloyu sekmeyle ayrılmış metin olarak kopyala (⌘C)"
+          }
+        }
+      }
+    },
+    "Copy the paragraph above with its references": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yukarıdaki paragrafı kaynaklarıyla kopyala"
+          }
+        }
+      }
+    },
+    "Describe": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Açıklanan"
+          }
+        }
+      }
+    },
+    "Difference of Gaussians on median-filtered mRFP: σ₁ %@, σ₂ %@ (%@ × spot size)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Medyan süzülmüş mRFP üzerinde Gauss farkı (DoG): σ₁ %@, σ₂ %@ (%@ × nokta boyutu)"
+          }
+        }
+      }
+    },
+    "Dim-spot cutoff": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sönük nokta eşiği"
+          }
+        }
+      }
+    },
+    "DoG multiplier": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DoG çarpanı"
+          }
+        }
+      }
+    },
+    "Dot plot of yellow and red-only puncta per cell, grouped by condition": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre başına sarı ve yalnız kırmızı noktaların koşula göre nokta grafiği"
+          }
+        }
+      }
+    },
+    "Dots": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nokta"
+          }
+        }
+      }
+    },
+    "Each maximum: R < red minimum → black; R > G × %@ → red-only; else yellow": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Her maksimum: R < kırmızı alt sınır → siyah; R > G × %@ → yalnız kırmızı; değilse sarı"
+          }
+        }
+      }
+    },
+    "English": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "İngilizce"
+          }
+        }
+      }
+    },
+    "Existing labels": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mevcut etiketler"
+          }
+        }
+      }
+    },
+    "Export CSV…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CSV Olarak Dışa Aktar…"
+          }
+        }
+      }
+    },
+    "Export per-cell CSV with the methods header": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yöntem başlığıyla hücre başına CSV dışa aktar"
+          }
+        }
+      }
+    },
+    "Generated from this analysis — paste into your paper and edit freely": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu analizden üretildi — makalenize yapıştırıp dilediğiniz gibi düzenleyin"
+          }
+        }
+      }
+    },
+    "Hide cells": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücreleri gizle"
+          }
+        }
+      }
+    },
+    "How these numbers were made · %@ · analysed %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu sayılar nasıl elde edildi · %@ · analiz %@"
+          }
+        }
+      }
+    },
+    "Local maxima of the DoG inside each cell, prominence ≥ peak threshold": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Her hücre içinde DoG yerel maksimumları, belirginlik ≥ tepe eşiği"
+          }
+        }
+      }
+    },
+    "METHODS TEXT": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "YÖNTEM METNİ"
+          }
+        }
+      }
+    },
+    "Matches CellProfiler %@ IdentifyPrimary/SecondaryObjects": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CellProfiler %@ IdentifyPrimary/SecondaryObjects ile eşleşir"
+          }
+        }
+      }
+    },
+    "Median filter, radius 1 px, on all channels": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tüm kanallarda medyan filtre, yarıçap 1 px"
+          }
+        }
+      }
+    },
+    "Median radius": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Medyan yarıçapı"
+          }
+        }
+      }
+    },
+    "Methods": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yöntem"
+          }
+        }
+      }
+    },
+    "Methods (how these numbers were made)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yöntem (bu sayılar nasıl elde edildi)"
+          }
+        }
+      }
+    },
+    "Methods text copied": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yöntem metni kopyalandı"
+          }
+        }
+      }
+    },
+    "No cell outlines were changed by hand": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre sınırlarında elle değişiklik yapılmadı"
+          }
+        }
+      }
+    },
+    "No results yet": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Henüz sonuç yok"
+          }
+        }
+      }
+    },
+    "Nuclei": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çekirdek"
+          }
+        }
+      }
+    },
+    "Nuclei (%@): Gaussian smoothing, Otsu two-class global threshold, holes filled, declumped by intensity, %@, diameter %@–%@ µm": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çekirdekler (%1$@): Gauss yumuşatma, Otsu iki sınıflı genel eşik, boşluklar dolduruldu, yoğunluğa göre ayrıştırıldı, %2$@, çap %3$@–%4$@ µm"
+          }
+        }
+      }
+    },
+    "Odak %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odak %@"
+          }
+        }
+      }
+    },
+    "PARAMETERS": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PARAMETRELER"
+          }
+        }
+      }
+    },
+    "PUNCTA — AUTO-QC COUNTER": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "NOKTALAR — AUTO-QC COUNTER"
+          }
+        }
+      }
+    },
+    "Parameter": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parametre"
+          }
+        }
+      }
+    },
+    "Peak threshold = %@ × SD of the whole DoG image": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tepe eşiği = tüm DoG görüntüsünün SS’sinin %@ katı"
+          }
+        }
+      }
+    },
+    "Port of autoQC_counter.ijm @ 3af7b6a (MIT), Singh, Ball & Ganley 2020": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "autoQC_counter.ijm @ 3af7b6a uyarlaması (MIT), Singh, Ball & Ganley 2020"
+          }
+        }
+      }
+    },
+    "Preset": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hazır ayar"
+          }
+        }
+      }
+    },
+    "Preset %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hazır ayar %@"
+          }
+        }
+      }
+    },
+    "Presets vary": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hazır ayarlar farklı"
+          }
+        }
+      }
+    },
+    "Propagation λ": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yayılım λ"
+          }
+        }
+      }
+    },
+    "Puncta per cell": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre başına nokta"
+          }
+        }
+      }
+    },
+    "REFERENCES": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "KAYNAKLAR"
+          }
+        }
+      }
+    },
+    "Red / cell": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kırmızı / hücre"
+          }
+        }
+      }
+    },
+    "Red minimum per cell = mean + %@ × SD of median-filtered mRFP in that cell": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre başına kırmızı alt sınır = o hücredeki medyan süzülmüş mRFP ortalaması + %@ × SS"
+          }
+        }
+      }
+    },
+    "Red-only": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yalnız kırmızı"
+          }
+        }
+      }
+    },
+    "Red/green threshold": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kırmızı/yeşil eşiği"
+          }
+        }
+      }
+    },
+    "Results": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sonuçlar"
+          }
+        }
+      }
+    },
+    "Reveal in Viewer": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Görüntüleyicide Göster"
+          }
+        }
+      }
+    },
+    "SD": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SS"
+          }
+        }
+      }
+    },
+    "Saved %lld files": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld dosya kaydedildi"
+          }
+        }
+      }
+    },
+    "Saved 1 file": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 dosya kaydedildi"
+          }
+        }
+      }
+    },
+    "Scope": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kapsam"
+          }
+        }
+      }
+    },
+    "Series %@ of %@: %lld cells, %lld yellow, %lld red-only, %lld black, yellow/red %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%2$@ dosyasında %1$@ serisi: %3$lld hücre, %4$lld sarı, %5$lld yalnız kırmızı, %6$lld siyah, sarı/kırmızı %7$@"
+          }
+        }
+      }
+    },
+    "Show cells": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücreleri göster"
+          }
+        }
+      }
+    },
+    "Sorted ascending": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Artan sıralı"
+          }
+        }
+      }
+    },
+    "Sorted descending": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Azalan sıralı"
+          }
+        }
+      }
+    },
+    "Sorts the table by this column": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tabloyu bu sütuna göre sıralar"
+          }
+        }
+      }
+    },
+    "Spot sensitivity": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nokta duyarlılığı"
+          }
+        }
+      }
+    },
+    "Spot size": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nokta boyutu"
+          }
+        }
+      }
+    },
+    "Table copied": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tablo kopyalandı"
+          }
+        }
+      }
+    },
+    "Text language": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Metin dili"
+          }
+        }
+      }
+    },
+    "The CSV file could not be saved.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CSV dosyası kaydedilemedi."
+          }
+        }
+      }
+    },
+    "The same values head every exported CSV as “# key: value” lines.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aynı değerler dışa aktarılan her CSV’nin başında “# anahtar: değer” satırları olarak yer alır."
+          }
+        }
+      }
+    },
+    "These series were analysed with different presets: %@.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu seriler farklı hazır ayarlarla analiz edildi: %@."
+          }
+        }
+      }
+    },
+    "Total": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toplam"
+          }
+        }
+      }
+    },
+    "Turkish": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Türkçe"
+          }
+        }
+      }
+    },
+    "Value": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Değer"
+          }
+        }
+      }
+    },
+    "Which series the table, chart and export include": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tablo, grafik ve dışa aktarımın hangi serileri kapsadığı"
+          }
+        }
+      }
+    },
+    "Y/R": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "S/K"
+          }
+        }
+      }
+    },
+    "Y/R of a group = total yellow ÷ total red-only. No statistics — export the CSV to your stats software.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bir grubun S/K değeri = toplam sarı ÷ toplam yalnız kırmızı. İstatistik yok — CSV’yi istatistik yazılımınıza aktarın."
+          }
+        }
+      }
+    },
+    "Yellow / cell": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sarı / hücre"
+          }
+        }
+      }
+    },
+    "Yellow and red-only puncta of every cell, with the mean of each group": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Her hücrenin sarı ve yalnız kırmızı noktaları, her grubun ortalamasıyla"
+          }
+        }
+      }
+    },
+    "Yellow/Red": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sarı/Kırmızı"
+          }
+        }
+      }
+    },
+    "border objects discarded": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "kenara değenler atıldı"
+          }
+        }
+      }
+    },
+    "border objects kept": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "kenara değenler tutuldu"
+          }
+        }
+      }
+    },
+    "each CSV starts with this methods header": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "her CSV bu yöntem başlığıyla başlar"
+          }
+        }
+      }
+    },
+    "fixed": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "sabit"
+          }
+        }
+      }
+    },
+    "mean ± SD": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ortalama ± SS"
+          }
+        }
+      }
+    },
+    "rThresh varies": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "rThresh farklı"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

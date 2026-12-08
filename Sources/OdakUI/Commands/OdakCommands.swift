@@ -78,6 +78,9 @@ public struct OdakCommands: Commands {
             ViewMenuItems(l10n: l10n, window: window, canvasHasFocus: canvasFocus?.isActive ?? false)
         }
 
+        // Results window: File ▸ Export Results CSV…, Edit ▸ Copy Methods Text, Window ▸ Show Results.
+        ResultsCommandGroups(l10n: l10n, window: window)
+
         // Series
         CommandMenu(l10n["Series"]) {
             Button(AppCommands.title(CommandID.back, l10n)) { window?.goBack() }

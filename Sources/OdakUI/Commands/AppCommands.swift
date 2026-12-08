@@ -73,6 +73,7 @@ public enum AppCommands {
     public static let registry: CommandRegistry = {
         let registry = CommandRegistry.shared
         registry.register(uiCommands)
+        registry.register(ResultsCommands.commands)   // D3: Show Results, Copy Methods Text, Export Results CSV…
         return registry
     }()
 

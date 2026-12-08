@@ -60,10 +60,14 @@ final class LogicTests: XCTestCase {
     func testEveryUIStringHasATurkishTranslation() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../Sources/OdakUI").standardizedFileURL
-        let catalogURL = sources.appendingPathComponent("Resources/Localizable.xcstrings")
-        let catalog = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: catalogURL)) as? [String: Any])
-        XCTAssertEqual(catalog["sourceLanguage"] as? String, "en")
-        let strings = try XCTUnwrap(catalog["strings"] as? [String: Any])
+        // Every table of `L10n.tables` (the main catalog wins on a duplicate key, as in `L10n`).
+        var strings: [String: Any] = [:]
+        for name in L10n.tables.reversed() {
+            let catalogURL = sources.appendingPathComponent("Resources/\(name).xcstrings")
+            let catalog = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: catalogURL)) as? [String: Any])
+            XCTAssertEqual(catalog["sourceLanguage"] as? String, "en")
+            strings.merge(try XCTUnwrap(catalog["strings"] as? [String: Any])) { _, new in new }
+        }
         let pattern = try NSRegularExpression(pattern: #"l10n(?:\.format)?[\(\[]"((?:[^"\\]|\\.)*)""#)
         var keys = Set<String>()
         let files = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)!
