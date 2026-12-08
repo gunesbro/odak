@@ -89,27 +89,31 @@ final class ResultsSnapshotTests: XCTestCase {
         return rep
     }
 
-    /// `cacheDisplay` of the window does not draw the AppKit views SwiftUI hosts for `ResultsContent` (their layers
-    /// are drawn by Core Animation; the views are laid out and on screen, see `assertContentDrawn`'s log). Their
-    /// layer tree is rendered here and drawn over the capture at their place, as the README tests do for the canvas.
+    /// `cacheDisplay` of the window's frame view does not draw the AppKit views SwiftUI hosts for `ResultsContent`
+    /// (they are laid out and on screen, see `assertContentDrawn`'s log): they are cached on their own and drawn
+    /// over the capture at their place, as the README tests do for the canvas.
     @MainActor
     private func composeAppKitContent(of window: NSWindow, into rep: NSBitmapImageRep, scale: CGFloat) {
         guard let content = window.contentView, !(content is ResultsFillView),
-              let root = content.firstSubview(of: ResultsFillView.self), let layer = root.layer,
+              let root = content.firstSubview(of: ResultsFillView.self),
+              let own = root.bitmapImageRepForCachingDisplay(in: root.bounds),
               let context = NSGraphicsContext(bitmapImageRep: rep) else { return }
-        let frame = root.convert(root.bounds, to: nil)
-        let cg = context.cgContext
-        cg.saveGState()
-        cg.scaleBy(x: scale, y: scale)
-        cg.translateBy(x: frame.minX, y: frame.minY)
-        if layer.isGeometryFlipped || root.isFlipped {
-            cg.translateBy(x: 0, y: frame.height)
-            cg.scaleBy(x: 1, y: -1)
+        root.cacheDisplay(in: root.bounds, to: own)
+        var chain: [String] = []
+        var v: NSView? = window.contentView?.firstSubview(of: ResultsOutlineView.self)
+        while let view = v, view !== content.superview {
+            chain.append("\(type(of: view)) \(view.frame.integral) hidden \(view.isHidden) alpha \(view.alphaValue) "
+                         + "layer \(view.layer.map { "\($0.bounds.integral) contents \($0.contents != nil) hidden \($0.isHidden) opacity \($0.opacity)" } ?? "none")")
+            v = view.superview
         }
-        layer.render(in: cg)
-        cg.restoreGState()
-        context.flushGraphics()
-        print("RESULTS-SNAPSHOT composed the AppKit content at \(frame.integral) (layer \(layer.bounds.integral))")
+        print("RESULTS-SNAPSHOT chain:\n  " + chain.joined(separator: "\n  "))
+        let frame = root.convert(root.bounds, to: nil)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        context.cgContext.scaleBy(x: scale, y: scale)
+        own.draw(in: frame)
+        NSGraphicsContext.restoreGraphicsState()
+        print("RESULTS-SNAPSHOT composed the AppKit content at \(frame.integral)")
     }
 
     /// The SwiftUI results window in a hosting view (its toolbar bridged into a titled window).
