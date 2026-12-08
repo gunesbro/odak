@@ -17,6 +17,25 @@ compares Odak with the committed reference outputs in `expected/`.
 | `edges` | 192×192 | 0.5 µm | 6 | 0.5, 2, 1, 2 + 1 ulp | engineered maxima (`engineered.csv`): on / 1 px inside / 1 px outside an ROI edge, both sides of a boundary between touching cells, R = 2·G (1 ulp below G·rThresh), 2·G ± 1, R = ⌊redMinimum⌋ and ⌈redMinimum⌉, 25 black plateaus; cell 3 has no maxima (not the first cell: the macro fails if the first cell has none); cell 6 crosses the right border |
 | `sp8` | 320×320 | 0.14204545454545456 µm | 4 | 0.1, 2, 1, 2 (the macro's defaults) | a realistic SP8 40× pixel (not a dyadic fraction), σ₁ ≈ 0.704 px, nucleus range 56–282 px |
 | `chain` | 192×192 | 0.5 µm | 6 | 0.5, 2, 1, 2 | end to end: `punctaCells` = `segmentation` — the macro gets CellProfiler's cells from the same workflow run, Odak counts in its own segmented cells |
+| `real8-clipped` | 512×512, **8-bit** | 0.1419 µm | 4 | 0.1, 2, 1, 2 (defaults) | real-like: red and blue background clipped at 0 (median 0), no red noise above the black level, dim DAPI (low Otsu threshold), dim green, DAPI debris; engineered R = 2·G / 2·G ± 1 plateaus and flat (even-sized, mirror-symmetric) plateaus at 200 |
+| `real8-saturated` | 512×512, **8-bit** | 0.1419 µm | 6 | 0.1, 2, 1, 2 (defaults) | real-like: red background ≈ 13 with noise SD ≈ 9, many saturated red plateaus, saturated DAPI, a merged group of three nuclei, debris; engineered ratio plateaus, 255 with G = 127 / 128, a 5×5 and two flat plateaus at 255 |
+| `real8-dense` | 512×512, **8-bit** | 0.1419 µm | 6 | 0.1, 2, 1, 2 (defaults) | real-like: very dense puncta (~2900 per cell set), saturated red and DAPI, touching cells, debris; engineered ratio and saturated plateaus, a flat plateau at 255 |
+
+The `real8-*` fixtures reproduce the aggregate statistics measured on real 8-bit SP8 tandem mRFP-GFP-LC3 data
+(3 series, 1024², 0.1419 µm; only these statistics were used, no image data): background clipped at the black level
+(median 0 in blue and in red of some series, 3–4 in green, ≈ 13 in red of others, red high-pass noise SD ≈ 9 or ≈ 0
+where clipped); red p99 106–213 with 5 / 887 / 2583 saturated pixels per 1024² image; DAPI p99 39–193 with 0 / 1415 /
+832 saturated pixels and Otsu thresholds 9 / 66 / 23; dim green (p99 23–54, max 72–137; G/R ≈ 0.11–0.16 at red spots,
+so with rThresh = 2 almost all spots are red); ~4000 DoG maxima per 1024² image; nuclei 11–25 µm with touching and
+merged groups, plus DAPI debris of 2–8 µm. The scenes are 512² (a quarter of that field), so per-image counts are
+about a quarter; `odak-analyze generate` prints each one's percentiles and saturated-pixel counts. Every value is
+planted (no LIFAnalysis code is used to build them, unlike `edges`), so they only change when the generator does.
+Engineered plateaus there (`engineered.csv`; with rThresh = 2): R = 2·G (150/75, yellow), 2·G + 1 (red), 2·G − 1
+(yellow); R = 255 with G = 127 (red: 255 > 254) and G = 128 (yellow: 255 ≤ 256); a 5×5 plateau at 255; and `flatPlateau`
+— a 4×4 or 6×4 plateau (x, y = its top-left pixel) in the middle of a 40 px wide square of constant value, so that
+after the median and the DoG (ImageJ's kernel reaches ≤ 17 px at σ₂ ≈ 3.52 px) everything is mirror-symmetric and the
+DoG maximum is flat (several pixels of exactly equal value): Find Maxima's plateau handling decides which pixel is the
+spot.
 
 Puncta are random Moffat profiles cycling through red-only, yellow, R/G ≈ 2 and dim (outer cytoplasm), plus, in
 `packed` and `edges`, engineered 3×3 plateaus: after the 3×3 median the plateau's centre keeps exactly the planted R
@@ -35,15 +54,18 @@ what it generates.
   `rThresh`), `segmentation` (`nucleusDiameterMicrons` [8, 40], `nucleusDiameterPixels` = µm ÷ pixel size rounded
   half away from zero, `propagationLambda` 0.05, `discardBorderNuclei`), `imagej` (channel order) and `cellprofiler`
   (file names).
+- `bitDepth` (optional) — absent for the 16-bit fixtures; `8` for the `real8-*` fixtures, whose planes are
+  `red.u8`, `green.u8`, `nuclei.u8` (one byte per sample) and whose `imagej.tif` and CellProfiler TIFFs are 8-bit
+  (Bio-Formats then reports uint8 and CellProfiler divides by 255).
 - `red.u16`, `green.u16`, `nuclei.u16` — raw planes: `width × height` little-endian UInt16, row-major, no header.
 - `cells.rle` — the cell ROIs (ground-truth cells) as a label image in run-length text: a header line
   `# odak-labels/1 <width> <height>`, then one line `y x length label` per horizontal run of one non-zero label, in
   raster order. The same format is used for every label image here (Odak's and CellProfiler's nuclei and cells).
-- `imagej.tif` — the same planes as an ImageJ hyperstack: 16-bit, 3 channels (1 green, 2 red, 3 nuclei: the macro's
+- `imagej.tif` — the same planes as an ImageJ hyperstack: 16-bit (8-bit for `bitDepth` 8; the driver checks the depth), 3 channels (1 green, 2 red, 3 nuclei: the macro's
   defaults grnCh = 1, redCh = 2), `ImageJ=1.54f … channels=3 mode=composite unit=micron` in the ImageDescription,
   X/YResolution = ⌊10⁶/pixel size⌋ ÷ 10⁶, which only approximates most pixel sizes: the driver therefore sets the
   calibration with `setVoxelSize` from the manifest's text and checks `getVoxelSize`/`getPixelSize` return it exactly.
-- `engineered.csv` (packed, edges) — the planted plateaus (`kind,cell,x,y,red,green`), documentation only.
+- `engineered.csv` (packed, edges, real8-*) — the planted plateaus (`kind,cell,x,y,red,green`), documentation only.
 - `cellprofiler/dapi.tif`, `rfp.tif`, `gfp.tif` — the planes as plain single-plane 16-bit TIFFs. Written by
   `generate` (the workflow uses them) but **not committed**: they hold the same samples as the raw planes.
 
@@ -80,7 +102,9 @@ what it generates.
 R/G and classes except float ties (< 1 % of spots), redMinimum to the table's 3 decimals; CellProfiler: IoU ≥ 0.9 for
 ≥ 95 % of objects — and on top a **regression lock**: on these fixtures Odak matches the references exactly, so any
 departure (a moved pixel, a tie difference, a redMinimum differing in the last bit) fails with "LOCK FAIL" and says
-whether the spec gate still passes. In `chain` the cells of both sides come from segmentation; the spot comparison is
+whether the spec gate still passes. `compare.py` also requires the DAPI image CellProfiler loaded
+(`cp-dapi-loaded.npy`) to equal float32(raw) / float32(2^bitDepth − 1) exactly, i.e. both tools segment the same
+input. In `chain` the cells of both sides come from segmentation; the spot comparison is
 then meaningful because the cell label images (and numbering) are identical as well. CellArea, X_tl and Y_tl are
 computed here from the masks (they validate the ROI transfer, not the app's results table, which Task C builds).
 
@@ -89,7 +113,8 @@ computed here from the masks (they validate the ROI transfer, not the app's resu
 On pushes that touch Sources/LIFAnalysis, Sources/odak-analyze, these fixtures or the workflow (any branch, so a PR's
 branch runs it; there is no `pull_request` trigger), on manual dispatch, and monthly (`schedule`) so that a broken
 environment — the EOL `python:3.9-bullseye` image, old PyPI sdists (python-javabridge builds from source), Maven
-Central — is noticed early. Fallback if the pip route breaks: the official `cellprofiler/cellprofiler:4.2.8` image,
+Central — is noticed early. The ImageJ job also runs when the CellProfiler job failed (only `chain`, which needs
+CellProfiler's cells, then fails there), so its outputs and logs are uploaded for diagnosis either way. Fallback if the pip route breaks: the official `cellprofiler/cellprofiler:4.2.8` image,
 pinned by digest; a run on it must reproduce `expected/` exactly before it replaces the pip route.
 
 ## Refreshing `expected/` (only via a PR)

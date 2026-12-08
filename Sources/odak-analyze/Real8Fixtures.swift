@@ -28,6 +28,27 @@ extension FixtureGenerator {
         var peak: Double
     }
 
+    /// An engineered plateau of constant R and G, `width` × `height` pixels. With `square` set, a 40 px (plateau + 18 px
+    /// each side) square of constant (red, green) is painted around it first, so the plateau and everything the
+    /// median (radius 1) and the DoG (ImageJ kernel radius ≤ 17 px at σ₂ ≈ 3.52 px) see around it are mirror-symmetric:
+    /// an even-sized plateau then gives a flat DoG maximum (several pixels of exactly equal value), which exercises
+    /// Find Maxima's plateau handling. Odd-sized plateaus without a square: after the 3×3 median the centre keeps
+    /// exactly R and G.
+    struct Real8Plateau: Sendable {
+        var kind: EngineeredKind
+        var red: UInt16
+        var green: UInt16
+        var width: Int
+        var height: Int
+        var square: (red: UInt16, green: UInt16)? = nil
+    }
+
+    static let ratioPlateaus = [Real8Plateau(kind: .ratioTie, red: 150, green: 75, width: 3, height: 3),
+                                Real8Plateau(kind: .ratioAbove, red: 151, green: 75, width: 3, height: 3),
+                                Real8Plateau(kind: .ratioBelow, red: 149, green: 75, width: 3, height: 3)]
+    static let saturatedPlateaus = [Real8Plateau(kind: .saturatedRed, red: 255, green: 127, width: 3, height: 3),
+                                    Real8Plateau(kind: .saturatedYellow, red: 255, green: 128, width: 3, height: 3)]
+
     struct Real8Spec: Sendable {
         var name: String
         var description: String
@@ -59,6 +80,9 @@ extension FixtureGenerator {
         /// Amplitude cap of the green-rich puncta (keeps green dim, as measured).
         var greenRichCap: Double
         var punctumScale: Double
+        /// Engineered plateaus, one of each per cell (with rThresh = 2: R = 2·G yellow, 2·G + 1 red, 2·G − 1 yellow;
+        /// 255 with G = 127 red, G = 128 yellow).
+        var plateaus: [Real8Plateau]
         var puncta = PunctaParameters()
     }
 
@@ -76,14 +100,17 @@ extension FixtureGenerator {
                            Real8Debris(cx: 250, cy: 40, radius: 18, peak: 40)],
                   texture: 0.3, blueOffset: -4, blueNoise: 4, redOffset: -8, redCytoplasm: 40, redNoise: 12,
                   greenOffset: 3.5, greenCytoplasm: 6, greenNoise: 5,
-                  punctaPerCell: 130, minSpotDistance: 4, amplitudeMin: 45, amplitudeMax: 265, greenRichCap: 120,
-                  punctumScale: 1.6),
+                  punctaPerCell: 130, minSpotDistance: 4, amplitudeMin: 45, amplitudeMax: 255, greenRichCap: 120,
+                  punctumScale: 1.6,
+                  plateaus: ratioPlateaus
+                      + [Real8Plateau(kind: .flatPlateau, red: 200, green: 20, width: 4, height: 4, square: (0, 3)),
+                         Real8Plateau(kind: .flatPlateau, red: 200, green: 20, width: 6, height: 4, square: (0, 3))]),
         // Red background ≈ 13 with noise SD ≈ 9, many saturated red plateaus, saturated DAPI, a merged group of three
         // nuclei, debris.
         Real8Spec(name: "real8-saturated",
                   description: "8-bit, noisy red background, many saturated red plateaus, saturated DAPI, merged nuclei (0.1419 µm/px).",
                   seed: 223, width: 512, height: 512,
-                  nuclei: [Real8Nucleus(cx: 120, cy: 130, a: 50, b: 42, direction: (1, 0.2), peak: 270, cellScale: 2.0),
+                  nuclei: [Real8Nucleus(cx: 120, cy: 130, a: 50, b: 42, direction: (1, 0.2), peak: 250, cellScale: 2.0),
                            Real8Nucleus(cx: 200, cy: 160, a: 46, b: 40, direction: (0.4, 1), peak: 200, cellScale: 1.9),
                            Real8Nucleus(cx: 150, cy: 60, a: 40, b: 36, direction: (1, 0.4), peak: 170, cellScale: 2.0),
                            Real8Nucleus(cx: 400, cy: 130, a: 55, b: 45, direction: (1, -0.3), peak: 150, cellScale: 1.9),
@@ -94,8 +121,12 @@ extension FixtureGenerator {
                            Real8Debris(cx: 30, cy: 260, radius: 8, peak: 150)],
                   texture: 0.35, blueOffset: -2, blueNoise: 6, redOffset: 13, redCytoplasm: 60, redNoise: 18,
                   greenOffset: 3.5, greenCytoplasm: 14, greenNoise: 6,
-                  punctaPerCell: 150, minSpotDistance: 4, amplitudeMin: 60, amplitudeMax: 520, greenRichCap: 200,
-                  punctumScale: 1.7),
+                  punctaPerCell: 150, minSpotDistance: 4, amplitudeMin: 60, amplitudeMax: 450, greenRichCap: 200,
+                  punctumScale: 1.7,
+                  plateaus: ratioPlateaus + saturatedPlateaus
+                      + [Real8Plateau(kind: .saturatedPlateau, red: 255, green: 30, width: 5, height: 5),
+                         Real8Plateau(kind: .flatPlateau, red: 255, green: 30, width: 4, height: 4, square: (13, 4)),
+                         Real8Plateau(kind: .flatPlateau, red: 255, green: 30, width: 6, height: 4, square: (13, 4))]),
         // Very dense puncta (hundreds per cell), saturated red and DAPI, touching cells, debris.
         Real8Spec(name: "real8-dense",
                   description: "8-bit, very dense puncta, saturated red and DAPI, touching cells, debris (0.1419 µm/px).",
@@ -104,23 +135,17 @@ extension FixtureGenerator {
                            Real8Nucleus(cx: 180, cy: 120, a: 40, b: 35, direction: (0.2, 1), peak: 140, cellScale: 2.2),
                            Real8Nucleus(cx: 400, cy: 110, a: 48, b: 40, direction: (1, -0.3), peak: 90, cellScale: 2.0),
                            Real8Nucleus(cx: 120, cy: 390, a: 50, b: 42, direction: (1, 0.6), peak: 100, cellScale: 2.0),
-                           Real8Nucleus(cx: 380, cy: 380, a: 44, b: 38, direction: (1, 1), peak: 268, cellScale: 2.1),
+                           Real8Nucleus(cx: 380, cy: 380, a: 44, b: 38, direction: (1, 1), peak: 248, cellScale: 2.1),
                            Real8Nucleus(cx: 440, cy: 250, a: 40, b: 34, direction: (0.3, 1), peak: 70, cellScale: 2.0)],
                   debris: [Real8Debris(cx: 270, cy: 250, radius: 15, peak: 90),
                            Real8Debris(cx: 250, cy: 300, radius: 9, peak: 120),
                            Real8Debris(cx: 290, cy: 470, radius: 22, peak: 60)],
                   texture: 0.3, blueOffset: -3, blueNoise: 4, redOffset: -4, redCytoplasm: 55, redNoise: 10,
                   greenOffset: 3, greenCytoplasm: 10, greenNoise: 5, fallFloor: 0.35,
-                  punctaPerCell: 360, minSpotDistance: 3, amplitudeMin: 40, amplitudeMax: 380, greenRichCap: 180,
-                  punctumScale: 1.4),
-    ]
-
-    /// Engineered 3×3 plateaus per cell (exact R and G after the 3×3 median at the centre), with rThresh = 2:
-    /// R = 2·G (yellow), 2·G + 1 (red), 2·G − 1 (yellow), and saturated 255 with G = 127 (red: 255 > 254) or
-    /// G = 128 (yellow: 255 ≤ 256); plus one 5×5 saturated plateau (a flat maximum several pixels wide).
-    static let real8Plateaus: [(kind: EngineeredKind, red: UInt16, green: UInt16, size: Int)] = [
-        (.ratioTie, 150, 75, 3), (.ratioAbove, 151, 75, 3), (.ratioBelow, 149, 75, 3),
-        (.saturatedRed, 255, 127, 3), (.saturatedYellow, 255, 128, 3), (.saturatedPlateau, 255, 30, 5),
+                  punctaPerCell: 480, minSpotDistance: 3, amplitudeMin: 40, amplitudeMax: 300, greenRichCap: 180,
+                  punctumScale: 1.4,
+                  plateaus: ratioPlateaus + saturatedPlateaus
+                      + [Real8Plateau(kind: .flatPlateau, red: 255, green: 25, width: 4, height: 4, square: (0, 3))]),
     ]
 
     static func makeReal8(_ spec: Real8Spec) -> Output {
@@ -200,7 +225,7 @@ extension FixtureGenerator {
             }
         }
 
-        // Engineered plateaus first (mid-cytoplasm, ≥ 14 px apart), then the random puncta keep ≥ 8 px away.
+        // Engineered plateaus first (mid-cytoplasm), then the random puncta.
         var engineered: [EngineeredSpot] = []
         var taken = [Bool](repeating: false, count: n)   // pixels too close to a planted punctum
         func mark(_ x: Int, _ y: Int, _ r: Double) {
@@ -212,7 +237,12 @@ extension FixtureGenerator {
                 }
             }
         }
-        var engineeredTaken = [Bool](repeating: false, count: n)
+        // Pixels a plateau overwrites: the plateau, or for a flat one its whole symmetric square; ≥ 6 px apart.
+        var footprints: [(x0: Int, y0: Int, x1: Int, y1: Int)] = []
+        func footprint(_ p: Real8Plateau, _ x: Int, _ y: Int) -> (x0: Int, y0: Int, x1: Int, y1: Int) {
+            p.square == nil ? (x - p.width / 2, y - p.height / 2, x + p.width / 2 + 1, y + p.height / 2 + 1)
+                : (x - 18, y - 18, x + p.width + 18, y + p.height + 18)
+        }
         for cell in 1...Int32(spec.nuclei.count) {
             var mid: [Int] = []
             for i in 0..<n where cellOwner[i] == cell && nucleusRadius[i] > 1.3 && cellRadius[i] < 0.8 {
@@ -220,23 +250,25 @@ extension FixtureGenerator {
                 if x >= 6 && y >= 6 && x < width - 6 && y < height - 6 { mid.append(i) }
             }
             guard !mid.isEmpty else { continue }
-            for (index, plateau) in real8Plateaus.enumerated() {
+            for (index, plateau) in spec.plateaus.enumerated() {
                 var attempts = 0
                 while attempts < 400 {
                     attempts += 1
                     let i = mid[Int(rng.uniform() * Double(mid.count))]
-                    guard !engineeredTaken[i] else { continue }
-                    let x = i % width, y = i / width
+                    let (x, y) = plateau.square == nil ? (i % width, i / width)   // centre
+                        : (i % width - plateau.width / 2, i / width - plateau.height / 2)   // top left
+                    let box = footprint(plateau, x, y)
+                    guard box.x0 >= 0, box.y0 >= 0, box.x1 <= width, box.y1 <= height,
+                          footprints.allSatisfy({ box.x1 + 6 <= $0.x0 || $0.x1 + 6 <= box.x0
+                                                  || box.y1 + 6 <= $0.y0 || $0.y1 + 6 <= box.y0 })
+                    else { continue }
+                    footprints.append(box)
                     engineered.append(EngineeredSpot(x: x, y: y, cell: Int(cell), kind: plateau.kind, index: index,
                                                      red: plateau.red, green: plateau.green))
-                    let ri = 14
-                    for yy in max(y - ri, 0)...min(y + ri, height - 1) {
-                        for xx in max(x - ri, 0)...min(x + ri, width - 1)
-                        where (xx - x) * (xx - x) + (yy - y) * (yy - y) < ri * ri {
-                            engineeredTaken[yy * width + xx] = true
-                        }
+                    // Random puncta keep ≥ 8 px away from every plateau's footprint.
+                    for yy in max(box.y0 - 8, 0)..<min(box.y1 + 8, height) {
+                        for xx in max(box.x0 - 8, 0)..<min(box.x1 + 8, width) { taken[yy * width + xx] = true }
                     }
-                    mark(x, y, 8)
                     break
                 }
             }
@@ -288,11 +320,26 @@ extension FixtureGenerator {
         var redOut = finish(red, spec.redNoise), greenOut = finish(green, spec.greenNoise)
         let blueOut = finish(blue, spec.blueNoise)
         for s in engineered {
-            let half = real8Plateaus[s.index].size / 2
-            for y in (s.y - half)...(s.y + half) {
-                for x in (s.x - half)...(s.x + half) {
-                    redOut[y * width + x] = s.red
-                    greenOut[y * width + x] = s.green
+            let plateau = spec.plateaus[s.index]
+            if let square = plateau.square {
+                for y in (s.y - 18)..<(s.y + plateau.height + 18) {
+                    for x in (s.x - 18)..<(s.x + plateau.width + 18) {
+                        redOut[y * width + x] = square.red
+                        greenOut[y * width + x] = square.green
+                    }
+                }
+                for y in s.y..<(s.y + plateau.height) {
+                    for x in s.x..<(s.x + plateau.width) {
+                        redOut[y * width + x] = s.red
+                        greenOut[y * width + x] = s.green
+                    }
+                }
+            } else {
+                for y in (s.y - plateau.height / 2)...(s.y + plateau.height / 2) {
+                    for x in (s.x - plateau.width / 2)...(s.x + plateau.width / 2) {
+                        redOut[y * width + x] = s.red
+                        greenOut[y * width + x] = s.green
+                    }
                 }
             }
         }
