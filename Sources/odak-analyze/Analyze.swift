@@ -18,9 +18,12 @@ enum AnalyzeCommand {
 
     static func run(fixture dir: URL) throws -> Result {
         let m = try FixtureIO.readManifest(dir)
-        let red = try FixtureIO.readPlane(dir.appendingPathComponent(m.planes.red), width: m.width, height: m.height)
-        let green = try FixtureIO.readPlane(dir.appendingPathComponent(m.planes.green), width: m.width, height: m.height)
-        let nuclei = try FixtureIO.readPlane(dir.appendingPathComponent(m.planes.nuclei), width: m.width, height: m.height)
+        let red = try FixtureIO.readPlane(dir.appendingPathComponent(m.planes.red), width: m.width, height: m.height,
+                                             bitDepth: m.bitsPerSample)
+        let green = try FixtureIO.readPlane(dir.appendingPathComponent(m.planes.green), width: m.width, height: m.height,
+                                             bitDepth: m.bitsPerSample)
+        let nuclei = try FixtureIO.readPlane(dir.appendingPathComponent(m.planes.nuclei), width: m.width, height: m.height,
+                                             bitDepth: m.bitsPerSample)
         let labels = try FixtureIO.readRLE(dir.appendingPathComponent(m.cells))
         guard labels.width == m.width, labels.height == m.height else { throw FixtureError.invalid("cells.rle size") }
 
@@ -65,7 +68,7 @@ enum AnalyzeCommand {
         let classCounts = [SpotClass.red, .yellow, .black].map { c in "\(c.rawValue) \(detected.spots.filter { $0.cls == c }.count)" }
 
         let info = """
-        fixture: \(m.name) \(m.width)x\(m.height) pixel \(FixtureText.exact(m.pixelSizeMicrons)) µm
+        fixture: \(m.name) \(m.width)x\(m.height) \(m.bitsPerSample)-bit, pixel \(FixtureText.exact(m.pixelSizeMicrons)) µm
         puncta (\(m.punctaCells) cells): spots \(detected.spots.count) in \(cells.count) cells \
         (\(classCounts.joined(separator: ", "))); DoG SD \(FixtureText.exact(detected.dogStandardDeviation)); \
         prominence \(FixtureText.exact(detected.prominence))

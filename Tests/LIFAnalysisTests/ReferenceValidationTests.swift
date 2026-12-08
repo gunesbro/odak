@@ -17,7 +17,8 @@ import XCTest
 final class ReferenceValidationTests: XCTestCase {
     static var root: URL { URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("Fixtures/analysis") }
-    static let fixtures = ["chain", "dense", "dimnoisy", "edges", "packed", "sp8", "sparse", "touching"]
+    static let fixtures = ["chain", "dense", "dimnoisy", "edges", "packed", "real8-clipped", "real8-dense",
+                           "real8-saturated", "sp8", "sparse", "touching"]
 
     struct Manifest: Decodable {
         struct Planes: Decodable { let red, green, nuclei: String }
@@ -36,6 +37,8 @@ final class ReferenceValidationTests: XCTestCase {
         let punctaCells: String
         let puncta: Puncta
         let segmentation: Segmentation
+        /// nil = 16 (UInt16 little-endian planes); 8 = one byte per sample.
+        let bitDepth: Int?
     }
 
     struct Failure: Error, CustomStringConvertible { let description: String }
@@ -71,12 +74,20 @@ final class ReferenceValidationTests: XCTestCase {
         let dir = root.appendingPathComponent(name)
         let manifestData = try Data(contentsOf: require(dir.appendingPathComponent("manifest.json")))
         let m = try JSONDecoder().decode(Manifest.self, from: manifestData)
+        let bytesPerSample: Int
+        switch m.bitDepth {
+        case nil, 16?: bytesPerSample = 2
+        case 8?: bytesPerSample = 1
+        case let bits?: throw Failure(description: "\(name): bitDepth \(bits)")
+        }
         func plane(_ file: String) throws -> Image2D<Float> {
             let data = try Data(contentsOf: require(dir.appendingPathComponent(file)))
-            guard data.count == m.width * m.height * 2 else { throw Failure(description: "\(name)/\(file): size") }
+            guard data.count == m.width * m.height * bytesPerSample else { throw Failure(description: "\(name)/\(file): size") }
             let raw = [UInt8](data)
             var pixels = [Float](repeating: 0, count: m.width * m.height)
-            for i in 0..<pixels.count { pixels[i] = Float(UInt16(raw[2 * i]) | UInt16(raw[2 * i + 1]) << 8) }
+            for i in 0..<pixels.count {
+                pixels[i] = bytesPerSample == 1 ? Float(raw[i]) : Float(UInt16(raw[2 * i]) | UInt16(raw[2 * i + 1]) << 8)
+            }
             return Image2D(width: m.width, height: m.height, pixels: pixels)
         }
         let labels = try readLabels(require(dir.appendingPathComponent(m.cells)), width: m.width, height: m.height)

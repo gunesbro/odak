@@ -64,8 +64,11 @@ jobs:
 
   fiji:
     name: auto-QC counter (ImageJ 1.54f)
-    # The end-to-end fixture ("punctaCells": "segmentation") gets CellProfiler's cells from this run.
+    # The end-to-end fixture ("punctaCells": "segmentation") gets CellProfiler's cells from this run. The job also
+    # runs when the CellProfiler job failed (that fixture then fails here), so the ImageJ outputs and logs of every
+    # other fixture are still uploaded for diagnosis.
     needs: [odak, cellprofiler]
+    if: always() && needs.odak.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -75,6 +78,7 @@ jobs:
           name: fixtures
           path: gen
       - uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           name: cellprofiler
           path: cp-out
@@ -109,6 +113,9 @@ jobs:
             if [ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["punctaCells"])' "gen/$n/manifest.json")" = segmentation ]; then
               # End to end: the same fixture with CellProfiler's cells (this run) as the ROIs.
               src="fiji-in/$n"
+              if ! test -s "cp-out/$n/cp-cells.rle"; then
+                echo "error: $n needs CellProfiler's cells, but the CellProfiler job produced none"; failed="$failed $n"; continue
+              fi
               rm -rf "$src"; mkdir -p fiji-in; cp -r "gen/$n" "$src"
               cp "cp-out/$n/cp-cells.rle" "$src/cells.rle"
               echo "== $n: ROIs from CellProfiler's cells ($(grep -vc '^#' "$src/cells.rle") runs)"
@@ -116,13 +123,14 @@ jobs:
             args=$(python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); p=m["puncta"]; i=m["imagej"]
           print("%d,%d,%r,%r,%r,%r" % (i["greenChannel"], i["redChannel"], p["spotSizeMicrons"], p["peakNstd"], p["redMinimumSD"], p["rThresh"]))' "gen/$n/manifest.json")
             px=$(python3 -c 'import json,sys; print(repr(json.load(open(sys.argv[1]))["pixelSizeMicrons"]))' "gen/$n/manifest.json")
-            echo "== $n (pixel size $px; macro arguments $args)"
+            bits=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("bitDepth", 16))' "gen/$n/manifest.json")
+            echo "== $n (${bits}-bit, pixel size $px; macro arguments $args)"
             # A macro error would open a dialog and wait: the time limit (QUIT for a stack dump, KILL 20 s later)
             # turns that into a failure.
             status=0
             timeout -k 20 -s QUIT 300 xvfb-run -a java -Xmx2g -Duser.language=en -Duser.country=US -jar "$RUNNER_TEMP/ij/ij.jar" \
               -batch "$PWD/Tests/Fixtures/analysis/autoqc_driver.ijm" \
-              "$PWD/$src|$PWD/fiji-out/$n|$RUNNER_TEMP/macro/autoQC_counter_noninteractive.ijm|$px|$args" 2>&1 \
+              "$PWD/$src|$PWD/fiji-out/$n|$RUNNER_TEMP/macro/autoQC_counter_noninteractive.ijm|$px|$args|$bits" 2>&1 \
               | tee "fiji-out/$n/log.txt" || status=$?
             if [ "$status" -ne 0 ] || grep -q '^error' "fiji-out/$n/log.txt" \
                || ! test -s "fiji-out/$n/fiji-spots.csv" || ! test -s "fiji-out/$n/fiji-cells.csv"; then

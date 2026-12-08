@@ -16,6 +16,8 @@ identical, no tie differences, redMinimum and CellArea equal as printed (Decimal
 Java prints the shortest round-trip digits padded with zeros — and Odak's double in shortest round-trip form; string
 equality of the macro's d2s(x, 9) and Odak's %.9f), label images equal pixel for pixel including
 numbering. A lock failure is reported as "LOCK FAIL (spec gate PASS|FAIL)".
+DAPI gate: the DAPI image CellProfiler loaded (cp-dapi-loaded.npy) must equal float32(raw) / float32(2**bitDepth - 1)
+exactly, i.e. both tools segment the same input.
 Writes the reference outputs into --expected/<name>/ (fiji-spots.csv, fiji-cells.csv, cp-nuclei.rle,
 cp-cells.rle) and prints them between "----- BEGIN <path> -----" / "----- END <path> -----" markers.
 Exit status 1 when a gate fails.
@@ -251,21 +253,36 @@ def compare_labels(name, kind, ref, odak, report):
 
 
 def cytoplasm_diagnostics(name, manifest, odak_dir, cp_dir, report):
+    """Diagnostics of CellProfiler's intermediate images, and one gate: the DAPI image CellProfiler loaded must be
+    exactly float32(raw) / float32(2**bitDepth - 1) (Bio-Formats rescaling in float32), i.e. the input both tools
+    segment is the same."""
     w, h = manifest["width"], manifest["height"]
+    bits = manifest.get("bitDepth", 16)
+    scale = float(2 ** bits - 1)
     try:
         cp = np.load(os.path.join(cp_dir, "cp-cytoplasm.npy"))
         dapi = np.load(os.path.join(cp_dir, "cp-dapi-loaded.npy"))
     except OSError as e:
         report["diagnostics"].append("%s: no CellProfiler diagnostics (%s)" % (name, e))
-        return
+        report["lock"].append("%s: DAPI gate FAIL: CellProfiler's loaded DAPI image is missing (%s)" % (name, e))
+        return False
     odak = np.fromfile(os.path.join(odak_dir, "odak-cytoplasm.f32"), dtype="<f4").reshape(h, w)
     diff = np.abs(cp.astype(np.float64) - odak.astype(np.float64))
-    raw = np.fromfile(os.path.join(manifest["_dir"], manifest["planes"]["nuclei"]), dtype="<u2").reshape(h, w)
-    dapi_err = np.abs(dapi.astype(np.float64) - raw.astype(np.float64) / 65535.0).max()
+    raw = np.fromfile(os.path.join(manifest["_dir"], manifest["planes"]["nuclei"]),
+                      dtype="u1" if bits == 8 else "<u2").reshape(h, w)
+    dapi_err = np.abs(dapi.astype(np.float64) - raw.astype(np.float64) / scale).max()
+    expected32 = raw.astype(np.float32) / np.float32(scale)
+    ok = dapi.dtype == np.float32 and dapi.shape == raw.shape
+    dapi_err32 = np.abs(dapi.astype(np.float64) - expected32.astype(np.float64)).max() if ok else float("inf")
+    ok = ok and dapi_err32 == 0
     report["diagnostics"].append(
         "%s: CellProfiler cytoplasm dtype %s, max |CP - Odak| = %.3g (max value %.4f, Odak's is float32); "
-        "loaded DAPI dtype %s, max |DAPI - raw/65535| = %.3g" % (
-            name, cp.dtype, diff.max(), float(cp.max()), dapi.dtype, dapi_err))
+        "loaded DAPI dtype %s, max |DAPI - raw/%d| = %.3g, max |DAPI - float32(raw)/float32(%d)| = %.3g (gate: 0)" % (
+            name, cp.dtype, diff.max(), float(cp.max()), dapi.dtype, int(scale), dapi_err, int(scale), dapi_err32))
+    if not ok:
+        report["lock"].append("%s: DAPI gate FAIL: CellProfiler's loaded DAPI (dtype %s) differs from "
+                              "float32(raw)/float32(%d) by up to %.3g" % (name, dapi.dtype, int(scale), dapi_err32))
+    return ok
 
 
 def emit(path, text):
@@ -317,7 +334,7 @@ def main():
                 ok &= compare_labels(n, kind, ref, odak, report)
                 with open(os.path.join(exp_dir, "cp-%s.rle" % kind), "w") as f:
                     f.write(to_rle(ref))
-            cytoplasm_diagnostics(n, manifest, odak_dir, cp_dir, report)
+            ok &= cytoplasm_diagnostics(n, manifest, odak_dir, cp_dir, report)
     for kind in ("nuclei", "cells"):
         d, m = report["iou_denominator"][kind], report["iou_matched"][kind]
         if have_cp and d and m / d < 0.95:

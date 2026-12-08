@@ -1,7 +1,7 @@
 // odak-analyze: Odak's analysis (LIFAnalysis) on the validation fixtures, for `.github/workflows/validate-analysis.yml`.
 // Not shipped in the app.
 //
-//   odak-analyze generate <dir>             writes the four synthetic fixtures into <dir>/<name>/
+//   odak-analyze generate <dir>             writes the synthetic fixtures (16-bit and 8-bit) into <dir>/<name>/
 //   odak-analyze analyze <fixture> <out>    runs puncta + nuclei + cells on one fixture, writes <out>/odak-*
 //
 // The fixture format is documented in Tests/Fixtures/analysis/README.md.
@@ -13,16 +13,21 @@ enum OdakAnalyze {
             switch args.count >= 2 ? args[1] : "" {
             case "generate" where args.count == 3:
                 let root = URL(fileURLWithPath: args[2])
-                for spec in FixtureGenerator.specs {
-                    let output = try FixtureGenerator.make(spec)
-                    try FixtureGenerator.write(output, to: root.appendingPathComponent(spec.name))
+                let outputs = try FixtureGenerator.specs.map { try FixtureGenerator.make($0) }
+                    + FixtureGenerator.real8Specs.map { FixtureGenerator.makeReal8($0) }
+                for output in outputs {
+                    let name = output.manifest.name
+                    try FixtureGenerator.write(output, to: root.appendingPathComponent(name))
                     let kinds = FixtureGenerator.EngineeredKind.allCases.compactMap { k -> String? in
                         let n = output.engineered.filter { $0.kind == k }.count
                         return n > 0 ? "\(k.rawValue) \(n)" : nil
                     }
-                    print("\(spec.name): \(output.manifest.width)x\(output.manifest.height), "
+                    print("\(name): \(output.manifest.width)x\(output.manifest.height) \(output.manifest.bitsPerSample)-bit, "
                           + "\(Set(output.cellLabels.filter { $0 > 0 }).count) cells"
                           + (kinds.isEmpty ? "" : "; engineered: " + kinds.joined(separator: ", ")))
+                    if output.manifest.bitsPerSample == 8 {
+                        print("  " + FixtureGenerator.real8Statistics(output))
+                    }
                 }
                 return 0
             case "analyze" where args.count == 4:

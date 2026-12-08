@@ -1,11 +1,11 @@
 // autoqc_driver.ijm: runs the auto-QC counter (autoQC_counter.ijm @ 3af7b6a, MIT, Graeme Ball) headless on one
 // Odak validation fixture and exports per-spot and per-cell CSVs. See README.md in this folder.
 //
-//   java -jar ij.jar -batch autoqc_driver.ijm "<fixtureDir>|<outDir>|<patched macro>|<pixel size>|<macro args>"
+//   java -jar ij.jar -batch autoqc_driver.ijm "<fixtureDir>|<outDir>|<patched macro>|<pixel size>|<macro args>|<bit depth>"
 //
 // <patched macro> is the original macro with only its Dialog block replaced (patch_autoqc.sh); <macro args> is
-// "grnCh,redCh,spotSize,peakNstd,redMinimumSD,rThresh" as text. The driver:
-// 1. opens <fixtureDir>/imagej.tif (a 16-bit, 3-channel hyperstack saved with mode=composite) and checks that it
+// "grnCh,redCh,spotSize,peakNstd,redMinimumSD,rThresh" as text; <bit depth> is the fixture's (8 or 16). The driver:
+// 1. opens <fixtureDir>/imagej.tif (an 8- or 16-bit, 3-channel hyperstack saved with mode=composite) and checks that it
 //    is a CompositeImage in Composite mode (only then does the macro's run("Median...") filter every channel)
 //    and that its calibration is exactly <pixel size> µm;
 // 2. builds one ROI per cell from <fixtureDir>/cells.rle: label image, setThreshold(k, k), "Create Selection"
@@ -23,12 +23,14 @@
 // integers (Java's String.format, so every double round-trips).
 
 args = split(getArgument(), "|");
-if (args.length != 5) exit("usage: fixtureDir|outDir|patchedMacro|pixelSize|grnCh,redCh,spotSize,peakNstd,redMinimumSD,rThresh");
+if (args.length != 6) exit("usage: fixtureDir|outDir|patchedMacro|pixelSize|grnCh,redCh,spotSize,peakNstd,redMinimumSD,rThresh|bitDepth");
 fixtureDir = args[0];
 outDir = args[1];
 macroPath = args[2];
 pixelSize = parseFloat(args[3]);
 macroArgs = args[4];
+expectedBits = parseInt(args[5]);
+if (expectedBits != 8 && expectedBits != 16) exit("bit depth must be 8 or 16, got " + args[5]);
 macroValues = split(macroArgs, ",");
 grnCh = parseInt(macroValues[0]);
 redCh = parseInt(macroValues[1]);
@@ -50,7 +52,7 @@ if (!is("composite")) fail("" + fixtureTitle + " did not open as a CompositeImag
 Stack.getDisplayMode(mode);
 if (mode != "composite") fail("display mode is " + mode + ", expected composite");
 Stack.getDimensions(width, height, nc, nz, nt);
-if (nc != 3 || nz != 1 || nt != 1 || bitDepth() != 16) fail("expected a 16-bit image with 3 channels, 1 slice, 1 frame");
+if (nc != 3 || nz != 1 || nt != 1 || bitDepth() != expectedBits) fail("expected a " + expectedBits + "-bit image with 3 channels, 1 slice, 1 frame, got " + bitDepth() + "-bit");
 // The TIFF's resolution rational only approximates most pixel sizes (e.g. 0.142045... um), so the calibration is
 // set explicitly from the manifest's text, as a user would in Image > Properties, and checked bit for bit.
 getPixelSize(unit, pw, ph);
@@ -60,7 +62,7 @@ getVoxelSize(pw, ph, pd, unit);
 if (pw != pixelSize || ph != pixelSize) fail("pixel size " + pw + " x " + ph + " " + unit + ", expected " + pixelSize);
 getPixelSize(unit, pw, ph);
 if (pw != pixelSize || ph != pixelSize) fail("getPixelSize " + pw + " x " + ph + ", expected " + pixelSize);
-print(fixtureTitle + ": " + width + "x" + height + ", " + nc + " channels, composite, pixel " + String.format("%.17g", pw) + " " + unit);
+print(fixtureTitle + ": " + width + "x" + height + ", " + bitDepth() + "-bit, " + nc + " channels, composite, pixel " + String.format("%.17g", pw) + " " + unit);
 
 // 2. Cell ROIs traced from the label runs.
 newImage("odak-cell-labels", "16-bit black", width, height, 1);

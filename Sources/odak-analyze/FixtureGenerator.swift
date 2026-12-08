@@ -1,7 +1,7 @@
 import Foundation
 import LIFAnalysis
 
-/// The four synthetic validation fixtures (owner decision: synthetic only). Built from the ideas of the test target's
+/// The synthetic 16-bit validation fixtures (the 8-bit "real-like" ones are in `Real8Fixtures.swift`) (owner decision: synthetic only). Built from the ideas of the test target's
 /// `SyntheticCells` (nuclei, cytoplasm falling off away from the nucleus, dark seams between touching cells) and
 /// `SyntheticLC3` (Moffat-profile puncta with red-only / yellow ratios), copied here because test code is not
 /// importable from an executable. Only +, −, ×, ÷ and sqrt are used, and samples are rounded to UInt16, so the
@@ -356,9 +356,10 @@ enum FixtureGenerator {
         let m = out.manifest
         try fm.createDirectory(at: dir.appendingPathComponent(m.cellprofiler.folder), withIntermediateDirectories: true)
         try FixtureIO.write(m.json(), to: dir.appendingPathComponent("manifest.json"))
-        try FixtureIO.planeData(out.red).write(to: dir.appendingPathComponent(m.planes.red))
-        try FixtureIO.planeData(out.green).write(to: dir.appendingPathComponent(m.planes.green))
-        try FixtureIO.planeData(out.nuclei).write(to: dir.appendingPathComponent(m.planes.nuclei))
+        let bits = m.bitsPerSample
+        try FixtureIO.planeData(out.red, bitDepth: bits).write(to: dir.appendingPathComponent(m.planes.red))
+        try FixtureIO.planeData(out.green, bitDepth: bits).write(to: dir.appendingPathComponent(m.planes.green))
+        try FixtureIO.planeData(out.nuclei, bitDepth: bits).write(to: dir.appendingPathComponent(m.planes.nuclei))
         try FixtureIO.write(FixtureIO.rle(out.cellLabels, width: m.width, height: m.height),
                             to: dir.appendingPathComponent(m.cells))
         if !out.engineered.isEmpty {
@@ -368,13 +369,13 @@ enum FixtureGenerator {
         // the exact calibration with setVoxelSize and checks it.
         // ImageJ channel order: 1 green, 2 red, 3 nuclei (the macro's defaults grnCh = 1, redCh = 2).
         try TIFFWriter.imageJHyperstack(planes: [out.green, out.red, out.nuclei], width: m.width, height: m.height,
-                                        pixelSizeMicrons: m.pixelSizeMicrons)
+                                        pixelSizeMicrons: m.pixelSizeMicrons, bitsPerSample: bits)
             .write(to: dir.appendingPathComponent(m.imagej.file))
         let cp = dir.appendingPathComponent(m.cellprofiler.folder)
         // CellProfiler's TIFFs are written by `generate` but not committed (identical to the raw planes).
-        try TIFFWriter.plain(out.nuclei, width: m.width, height: m.height).write(to: cp.appendingPathComponent(m.cellprofiler.nuclei))
-        try TIFFWriter.plain(out.red, width: m.width, height: m.height).write(to: cp.appendingPathComponent(m.cellprofiler.red))
-        try TIFFWriter.plain(out.green, width: m.width, height: m.height).write(to: cp.appendingPathComponent(m.cellprofiler.green))
+        try TIFFWriter.plain(out.nuclei, width: m.width, height: m.height, bitsPerSample: bits).write(to: cp.appendingPathComponent(m.cellprofiler.nuclei))
+        try TIFFWriter.plain(out.red, width: m.width, height: m.height, bitsPerSample: bits).write(to: cp.appendingPathComponent(m.cellprofiler.red))
+        try TIFFWriter.plain(out.green, width: m.width, height: m.height, bitsPerSample: bits).write(to: cp.appendingPathComponent(m.cellprofiler.green))
     }
 
     /// SplitMix64 (Steele, Lea & Flood 2014), as in the test target's SyntheticLC3.
