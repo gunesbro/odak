@@ -227,7 +227,10 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
         if rows != outline.selectedRowIndexes { outline.selectRowIndexes(rows, byExtendingSelection: false) }
         if let cursor = model.cursor, let node = nodes[cursor] {
             let row = outline.row(forItem: node)
-            if row >= 0 { outline.scrollRowToVisible(row) }
+            let visible = outline.rows(in: outline.visibleRect)
+            if row >= 0, !(visible.location..<(visible.location + visible.length)).contains(row) {
+                outline.scrollRowToVisible(row)
+            }
         }
         let descriptors = model.sort.map { [NSSortDescriptor(key: $0.column.rawValue, ascending: $0.ascending)] } ?? []
         if outline.sortDescriptors != descriptors { outline.sortDescriptors = descriptors }

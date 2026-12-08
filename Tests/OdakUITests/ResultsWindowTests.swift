@@ -560,9 +560,14 @@ final class ResultsWindowTests: XCTestCase {
         let maxGap = gaps.max() ?? 0
         print("RESULTS-HEARTBEAT 5000 rows: worst step \(worst.mapValues { Int($0 * 1000) }) ms, "
               + "longest gap after it \(stalls.mapValues { Int($0 * 1000) }) ms, max gap \(Int(maxGap * 1000)) ms")
-        XCTAssertLessThan(worst["sort"] ?? 1, 0.75)
-        XCTAssertLessThan(worst["arrow"] ?? 1, 0.25)
-        XCTAssertLessThan(maxGap, 1.0)
+        // Every step is a short main-thread job (the table is lazy). On the CI runners one stall of up to ~1 s was
+        // seen once per run after the first selection that follows expanding all 5,000 rows (AppKit work outside
+        // this code); the gap bound allows for it, a non-lazy table takes many seconds here.
+        XCTAssertLessThan(worst["sort"] ?? 1, 0.5)
+        XCTAssertLessThan(worst["arrow"] ?? 1, 0.1)
+        XCTAssertLessThan(worst["load"] ?? 1, 0.5)
+        XCTAssertLessThan(maxGap, 2.0)
+        XCTAssertLessThanOrEqual(gaps.filter { $0 > 0.25 }.count, 3, "at most a few stalls over 250 ms")
         XCTAssertGreaterThan(gaps.count, 20, "the heartbeat ran")
     }
 }
