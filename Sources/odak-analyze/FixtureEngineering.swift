@@ -13,6 +13,9 @@ extension FixtureGenerator {
         case black
         case ratioTie, ratioAbove, ratioBelow
         case redMinimumFloor, redMinimumCeil
+        /// 8-bit fixtures: saturated plateaus (R = 255) with G = 127 (red) / 128 (yellow), a 5×5 one, and even-sized
+        /// plateaus in a mirror-symmetric square (a flat DoG maximum; x, y = the plateau's top-left pixel).
+        case saturatedRed, saturatedYellow, saturatedPlateau, flatPlateau
     }
 
     struct EngineeredSpot: Sendable {

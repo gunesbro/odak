@@ -116,6 +116,11 @@ struct SegImage: Sendable {
         self.init(width: width, height: height, pixels: [Double](repeating: value, count: width * height))
     }
 
+    /// Rounds every sample to the nearest Float (a NumPy float32 array's storage).
+    mutating func roundToFloat() {
+        for i in 0..<pixels.count { pixels[i] = Double(Float(pixels[i])) }
+    }
+
     init(_ image: Image2D<Float>) {
         self.init(width: image.width, height: image.height, pixels: image.pixels.map { Double($0) })
     }
@@ -221,25 +226,32 @@ enum SegFilters {
         return (0...radius).map { phi[radius + $0] / sum }
     }
 
-    /// `scipy.ndimage.gaussian_filter(image, sigma, mode="constant", cval=0)` (axis 0, then axis 1).
-    static func scipyGaussian(_ image: SegImage, sigma: Double) -> SegImage {
+    /// `scipy.ndimage.gaussian_filter(image, sigma, mode="constant", cval=0)` (axis 0, then axis 1). With
+    /// `float32`, the input is a float32 array: SciPy writes each axis pass into a float32 output, so every pass is
+    /// rounded to Float.
+    static func scipyGaussian(_ image: SegImage, sigma: Double, float32: Bool = false) -> SegImage {
         guard sigma > 1e-15 else { return image }
         let w = scipyGaussianHalfKernel(sigma: sigma)
-        let vertical = correlateSymmetric(image, halfWeights: w, alongRows: false)
-        return correlateSymmetric(vertical, halfWeights: w, alongRows: true)
+        var vertical = correlateSymmetric(image, halfWeights: w, alongRows: false)
+        if float32 { vertical.roundToFloat() }
+        var out = correlateSymmetric(vertical, halfWeights: w, alongRows: true)
+        if float32 { out.roundToFloat() }
+        return out
     }
 
     /// centrosome `smooth.smooth_with_function_and_mask` with an all-true mask and the Gaussian above:
     /// `gaussian(image) / (gaussian(ones) + eps)`. This is how CellProfiler's `Threshold.apply_threshold`
     /// (threshold smoothing scale 1.3488 → sigma 1) and `Smooth` (Gaussian Filter) smooth an image.
-    static func smoothWithMask(_ image: SegImage, sigma: Double) -> SegImage {
+    /// With `float32` the image is CellProfiler's float32 array: the Gaussian's passes are rounded to Float (the
+    /// division by the float64 bleed is not).
+    static func smoothWithMask(_ image: SegImage, sigma: Double, float32: Bool = false) -> SegImage {
         guard sigma > 1e-15 else {
             // gaussian_filter is the identity here: image / (1 + eps)
             var out = image
             for i in 0..<out.pixels.count { out.pixels[i] = image.pixels[i] / (1 + Double.ulpOfOne) }
             return out
         }
-        var out = scipyGaussian(image, sigma: sigma)
+        var out = scipyGaussian(image, sigma: sigma, float32: float32)
         let bleed = correlateOnes(width: image.width, height: image.height,
                                   halfWeights: scipyGaussianHalfKernel(sigma: sigma))
         let eps = Double.ulpOfOne
@@ -254,14 +266,20 @@ enum SegFilters {
     /// `IdentifyPrimaryObjects.smooth_image` (CellProfiler 4.2.8) with an all-true mask: an unnormalised
     /// Gaussian of sigma `filterSize / 2.35`, truncated at `max(int(filterSize / 2), 1)`, applied with
     /// `convolve1d(mode="constant")` along axis 0 then 1, divided by the same filter applied to the mask.
-    static func cellProfilerSmooth(_ image: SegImage, filterSize: Double) -> SegImage {
+    /// With `float32` the image is CellProfiler's float32 array: each `convolve1d` pass writes a float32 output and the
+    /// quotient is stored back into a float32 array, so all three are rounded to Float.
+    static func cellProfilerSmooth(_ image: SegImage, filterSize: Double, float32: Bool = false) -> SegImage {
         guard filterSize != 0 else { return image }
         let sigma = filterSize / 2.35
         let half = max(Int(filterSize / 2.0), 1)
         let norm = 1 / (2.0 * Double.pi).squareRoot() / sigma
         let w = (0...half).map { k in norm * SegMath.exp(-0.5 * Double(k * k) / (sigma * sigma)) }
         func filter(_ x: SegImage) -> SegImage {
-            correlateSymmetric(correlateSymmetric(x, halfWeights: w, alongRows: false), halfWeights: w, alongRows: true)
+            var vertical = correlateSymmetric(x, halfWeights: w, alongRows: false)
+            if float32 { vertical.roundToFloat() }
+            var out = correlateSymmetric(vertical, halfWeights: w, alongRows: true)
+            if float32 { out.roundToFloat() }
+            return out
         }
         let edge = correlateOnes(width: image.width, height: image.height, halfWeights: w)
         var out = filter(image)
@@ -270,6 +288,7 @@ enum SegFilters {
                 for i in 0..<o.count { o[i] /= e[i] }
             }
         }
+        if float32 { out.roundToFloat() }
         return out
     }
 }
