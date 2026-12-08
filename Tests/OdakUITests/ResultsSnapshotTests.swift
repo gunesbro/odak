@@ -119,21 +119,9 @@ final class ResultsSnapshotTests: XCTestCase {
         own.contentView?.layoutSubtreeIfNeeded()
         own.displayIfNeeded()
         spin(0.1)
-        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(frame.width * scale),
-                                            pixelsHigh: Int(frame.height * scale), bitsPerSample: 8,
-                                            samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
-              let ownContext = NSGraphicsContext(bitmapImageRep: bitmap),
-              let context = NSGraphicsContext(bitmapImageRep: rep) else { return }
-        bitmap.size = frame.size
-        NSAppearance.current = own.effectiveAppearance
-        Self.drawTree(controller.view, into: ownContext, scale: scale)
-        composed = (own, bitmap, controller)
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = context
-        context.cgContext.scaleBy(x: scale, y: scale)
-        bitmap.draw(in: frame)
-        NSGraphicsContext.restoreGraphicsState()
+        // The capture itself is the plain `cacheDisplay` of the window (it draws the AppKit content now that the
+        // fill views no longer flood their dirty rect); this second window only serves the layout checks.
+        composed = (own, rep, controller)
         own.orderOut(nil)
         print("RESULTS-SNAPSHOT composed the AppKit content at \(frame.integral): \(controller.layoutReport)")
     }
@@ -201,6 +189,20 @@ final class ResultsSnapshotTests: XCTestCase {
         XCTAssertFalse(controller.chart.categories.isEmpty, "\(name): chart has data")
         XCTAssertFalse(controller.chart.isHiddenOrHasHiddenAncestor, "\(name): chart shown")
         XCTAssertGreaterThan(chartRect.width * chartRect.height, 40_000, "\(name): chart has room")
+        // And the pixels: the lower-left quarter of the capture (table rows) is not one flat colour.
+        if let data = rep.bitmapData {
+            let w = rep.pixelsWide, h = rep.pixelsHigh, bpr = rep.bytesPerRow, spp = rep.samplesPerPixel
+            func pixel(_ x: Int, _ y: Int) -> [UInt8] { (0..<3).map { data[y * bpr + x * spp + $0] } }
+            let reference = pixel(w / 4, h / 2)
+            var differing = 0, total = 0
+            for y in stride(from: h / 3, to: h - 40, by: 2) {
+                for x in stride(from: 10, to: w / 2, by: 2) {
+                    if pixel(x, y) != reference { differing += 1 }
+                    total += 1
+                }
+            }
+            XCTAssertGreaterThan(differing * 100 / max(total, 1), 5, "\(name): table pixels drawn")
+        }
     }
 
     @MainActor
