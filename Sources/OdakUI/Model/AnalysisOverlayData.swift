@@ -22,9 +22,68 @@ struct OverlayCell: Sendable, Equatable {
     var ratio: Double? { ResultsTable.ratio(yellow: yellow, red: red) }
 }
 
+/// One cell's shapes for the overlay (outline paths at every level of detail, number position, pixel spans), built
+/// once per cell record and shared by every geometry whose cells include that record unchanged, so a cell edit
+/// rebuilds only the cells it touched (N3).
+///
+/// `@unchecked Sendable`: immutable after init; `CGPath` is immutable and thread-safe.
+final class OverlayCellShape: @unchecked Sendable {
+    let record: CellRecord
+    let cell: OverlayCell
+    let outline: CGPath
+    /// The outline simplified at each of `OverlayGeometry.tolerances`.
+    let simplified: [CGPath]
+    /// The cell's pixel runs: (row, x0, x1 exclusive) triples.
+    let spans: [Int32]
+
+    init(record: CellRecord, cell: OverlayCell, outline: CGPath, simplified: [CGPath], spans: [Int32]) {
+        self.record = record
+        self.cell = cell
+        self.outline = outline
+        self.simplified = simplified
+        self.spans = spans
+    }
+
+    /// O(box area).
+    static func build(_ record: CellRecord, width: Int, height: Int, areaMicrons2: Double) -> OverlayCellShape {
+        let mask = record.mask(width: width, height: height)
+        let box = mask.bounds
+        var spans: [Int32] = []
+        var sumX = 0.0, sumY = 0.0, n = 0.0
+        if box.width > 0, box.height > 0 {
+            for y in box.minY..<box.maxY {
+                var x = box.minX
+                while x < box.maxX {
+                    guard mask.contains(x: x, y: y) else {
+                        x += 1
+                        continue
+                    }
+                    let start = x
+                    while x < box.maxX, mask.contains(x: x, y: y) { x += 1 }
+                    spans += [Int32(y), Int32(start), Int32(x)]
+                    let length = Double(x - start)
+                    sumX += (Double(start) + Double(x)) / 2 * length
+                    sumY += (Double(y) + 0.5) * length
+                    n += length
+                }
+            }
+        }
+        let loops = mask.outline.map { loop in loop.map { CGPoint(x: $0.x, y: $0.y) } }
+        let centroid = n > 0 ? CGPoint(x: sumX / n, y: sumY / n) : CGPoint(x: box.minX, y: box.minY)
+        let cell = OverlayCell(id: record.id, label: OverlayGeometry.labelPoint(centroid, mask: mask),
+                               bounds: CGRect(x: box.minX, y: box.minY, width: box.width, height: box.height),
+                               areaMicrons2: areaMicrons2)
+        return OverlayCellShape(record: record, cell: cell, outline: OverlayGeometry.path(loops),
+                                simplified: OverlayGeometry.tolerances.map { tolerance in
+                                    OverlayGeometry.path(loops.map { OverlayGeometry.simplify($0, tolerance: tolerance) })
+                                }, spans: spans)
+    }
+}
+
 /// The cells' shapes for the overlay, built off the main actor: outlines as vector paths in image space (zoom only
 /// transforms them), number positions, and a row-span index for hover hit-testing (a binary search in one image
-/// row, never a scan of the cells' pixels). Depends only on the cells, so a re-classification reuses it.
+/// row, never a scan of the cells' pixels). Depends only on the cells, so a re-classification reuses it, and a cell
+/// edit reuses every unchanged cell's shape (`OverlayCellShape`).
 ///
 /// `@unchecked Sendable`: immutable after `build`; `CGPath` is immutable and thread-safe.
 final class OverlayGeometry: @unchecked Sendable {
@@ -32,6 +91,8 @@ final class OverlayGeometry: @unchecked Sendable {
     let height: Int
     /// The cells without counts, in analysis order.
     let cells: [OverlayCell]
+    /// Per cell, parallel to `cells`.
+    let shapes: [OverlayCellShape]
     /// One closed path per cell (outer boundaries and holes), image space; parallel to `cells`.
     let outlines: [CGPath]
     /// Every cell's outline in one path (drawn with one stroke).
@@ -41,6 +102,8 @@ final class OverlayGeometry: @unchecked Sendable {
     /// Simplified outlines for zoomed-out views (coarsest last): marching-squares outlines have a vertex every half
     /// pixel, which costs far more to stroke than it shows once a pixel is smaller than a point.
     let simplified: [OutlineLevel]
+    /// How many cells' shapes this build made (the others were reused; tests).
+    let builtCells: Int
 
     struct OutlineLevel {
         /// Largest distance (image pixels) between the simplified and the full outline.
@@ -72,34 +135,47 @@ final class OverlayGeometry: @unchecked Sendable {
         let cell: Int32
     }
 
-    private init(width: Int, height: Int, cells: [OverlayCell], loops: [[[CGPoint]]], records: [CellRecord],
-                 rows: [[Span]]) {
+    /// Assembles the geometry from per-cell shapes: O(cells + spans).
+    private init(width: Int, height: Int, shapes: [OverlayCellShape], builtCells: Int) {
         self.width = width
         self.height = height
-        self.cells = cells
-        let full = Self.paths(loops)
-        outlines = full.outlines
-        allOutlines = full.all
-        simplified = Self.tolerances.map { tolerance in
-            let level = Self.paths(loops.map { $0.map { Self.simplify($0, tolerance: tolerance) } })
-            return OutlineLevel(tolerance: tolerance, outlines: level.outlines, all: level.all)
+        self.shapes = shapes
+        self.builtCells = builtCells
+        cells = shapes.map(\.cell)
+        records = shapes.map(\.record)
+        outlines = shapes.map(\.outline)
+        allOutlines = Self.combined(outlines)
+        simplified = Self.tolerances.indices.map { level in
+            let paths = shapes.map { $0.simplified[level] }
+            return OutlineLevel(tolerance: Self.tolerances[level], outlines: paths, all: Self.combined(paths))
         }
-        self.records = records
+        var rows = [[Span]](repeating: [], count: max(height, 0))
+        for (index, shape) in shapes.enumerated() {
+            let s = shape.spans
+            var k = 0
+            while k + 2 < s.count {
+                let y = Int(s[k])
+                if y >= 0, y < rows.count { rows[y].append(Span(x0: s[k + 1], x1: s[k + 2], cell: Int32(index))) }
+                k += 3
+            }
+        }
+        for y in rows.indices where rows[y].count > 1 { rows[y].sort { $0.x0 < $1.x0 } }
         self.rows = rows
     }
 
-    private static func paths(_ loops: [[[CGPoint]]]) -> (outlines: [CGPath], all: CGPath) {
-        let all = CGMutablePath()
-        let outlines = loops.map { cell -> CGPath in
-            let path = CGMutablePath()
-            for loop in cell where loop.count > 1 {
-                path.addLines(between: loop)
-                path.closeSubpath()
-            }
-            all.addPath(path)
-            return path
+    static func path(_ loops: [[CGPoint]]) -> CGPath {
+        let path = CGMutablePath()
+        for loop in loops where loop.count > 1 {
+            path.addLines(between: loop)
+            path.closeSubpath()
         }
-        return (outlines, all)
+        return path
+    }
+
+    private static func combined(_ paths: [CGPath]) -> CGPath {
+        let all = CGMutablePath()
+        for path in paths { all.addPath(path) }
+        return all
     }
 
     /// Ramer–Douglas–Peucker on a closed loop: split at the first point and the point farthest from it.
@@ -164,48 +240,31 @@ final class OverlayGeometry: @unchecked Sendable {
         width == analysis.width && height == analysis.height && records == analysis.cells
     }
 
-    /// O(Σ cell box area): call it off the main actor.
-    static func build(_ analysis: SeriesAnalysis, isCancelled: () -> Bool = { false }) -> OverlayGeometry? {
+    /// O(Σ box area of the cells not in `reuse`): call it off the main actor. Cells whose record is unchanged in
+    /// `reuse` (same image size) keep their shapes; with the very same cells, `reuse` itself is returned.
+    static func build(_ analysis: SeriesAnalysis, reuse: OverlayGeometry? = nil,
+                      isCancelled: () -> Bool = { false }) -> OverlayGeometry? {
+        if let reuse, reuse.fits(analysis) { return reuse }
         HeavyWorkProbe.note("analysis overlay")
         let width = analysis.width, height = analysis.height
-        var cells: [OverlayCell] = []
-        var loops: [[[CGPoint]]] = []
-        var rows = [[Span]](repeating: [], count: max(height, 0))
-        cells.reserveCapacity(analysis.cells.count)
-        loops.reserveCapacity(analysis.cells.count)
+        var old: [Int: OverlayCellShape] = [:]
+        if let reuse, reuse.width == width, reuse.height == height {
+            for shape in reuse.shapes { old[shape.record.id] = shape }
+        }
+        var shapes: [OverlayCellShape] = []
+        shapes.reserveCapacity(analysis.cells.count)
+        var built = 0
         for record in analysis.cells {
             if isCancelled() { return nil }
-            let mask = record.mask(width: width, height: height)
-            let index = Int32(cells.count)
-            let box = mask.bounds
-            var sumX = 0.0, sumY = 0.0, n = 0.0
-            if box.width > 0, box.height > 0 {
-                for y in box.minY..<box.maxY {
-                    var x = box.minX
-                    while x < box.maxX {
-                        guard mask.contains(x: x, y: y) else {
-                            x += 1
-                            continue
-                        }
-                        let start = x
-                        while x < box.maxX, mask.contains(x: x, y: y) { x += 1 }
-                        rows[y].append(Span(x0: Int32(start), x1: Int32(x), cell: index))
-                        let length = Double(x - start)
-                        sumX += (Double(start) + Double(x)) / 2 * length
-                        sumY += (Double(y) + 0.5) * length
-                        n += length
-                    }
-                }
+            let area = analysis.areaMicrons2(record)
+            if let shape = old[record.id], shape.record == record, shape.cell.areaMicrons2 == area {
+                shapes.append(shape)
+            } else {
+                shapes.append(OverlayCellShape.build(record, width: width, height: height, areaMicrons2: area))
+                built += 1
             }
-            loops.append(mask.outline.map { loop in loop.map { CGPoint(x: $0.x, y: $0.y) } })
-            let centroid = n > 0 ? CGPoint(x: sumX / n, y: sumY / n) : CGPoint(x: box.minX, y: box.minY)
-            cells.append(OverlayCell(id: record.id, label: labelPoint(centroid, mask: mask),
-                                     bounds: CGRect(x: box.minX, y: box.minY, width: box.width, height: box.height),
-                                     areaMicrons2: analysis.areaMicrons2(record)))
         }
-        for y in rows.indices where rows[y].count > 1 { rows[y].sort { $0.x0 < $1.x0 } }
-        return OverlayGeometry(width: width, height: height, cells: cells, loops: loops, records: analysis.cells,
-                               rows: rows)
+        return OverlayGeometry(width: width, height: height, shapes: shapes, builtCells: built)
     }
 
     /// The centroid when it lies in the cell, else the cell pixel nearest to it in its row (or column).
@@ -268,17 +327,10 @@ final class AnalysisOverlayData: @unchecked Sendable {
     func cellIndex(at q: CGPoint) -> Int? { geometry.cellIndex(at: q) }
 
     /// Builds the overlay of `analysis`, reusing `reuse` when it has the same cells (a re-classification changes
-    /// only the spots: O(spots)). Call it off the main actor.
+    /// only the spots: O(spots)) and its unchanged cells' shapes otherwise (a cell edit). Call it off the main actor.
     static func build(_ analysis: SeriesAnalysis, revision: UInt64, reuse: OverlayGeometry? = nil,
                       isCancelled: () -> Bool = { false }) -> AnalysisOverlayData? {
-        let geometry: OverlayGeometry
-        if let reuse, reuse.fits(analysis) {
-            geometry = reuse
-        } else if let built = OverlayGeometry.build(analysis, isCancelled: isCancelled) {
-            geometry = built
-        } else {
-            return nil
-        }
+        guard let geometry = OverlayGeometry.build(analysis, reuse: reuse, isCancelled: isCancelled) else { return nil }
         if isCancelled() { return nil }
         let counts = analysis.countsByCell
         let cells = geometry.cells.map { shape -> OverlayCell in
