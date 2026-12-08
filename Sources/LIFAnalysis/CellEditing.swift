@@ -182,7 +182,10 @@ public enum CellEdit {
 enum SegLineCut {
     static func traverse(from a: (x: Double, y: Double), to b: (x: Double, y: Double), within box: PixelRect,
                          _ visit: (Int, Int) -> Void) {
-        guard a.x.isFinite, a.y.isFinite, b.x.isFinite, b.y.isFinite, !box.isEmpty else { return }
+        // Non-finite or absurd coordinates (beyond ±1e9 px) cut nothing.
+        let limit = 1e9
+        guard a.x.isFinite, a.y.isFinite, b.x.isFinite, b.y.isFinite, !box.isEmpty,
+              abs(a.x) <= limit, abs(a.y) <= limit, abs(b.x) <= limit, abs(b.y) <= limit else { return }
         // Clip to the box grown by one pixel (Liang–Barsky) so far-away endpoints cost nothing.
         let lo = (x: Double(box.minX - 1), y: Double(box.minY - 1)), hi = (x: Double(box.maxX + 1), y: Double(box.maxY + 1))
         let dx = b.x - a.x, dy = b.y - a.y
@@ -197,6 +200,7 @@ enum SegLineCut {
         }
         guard t0 <= t1 else { return }
         let start = (x: a.x + t0 * dx, y: a.y + t0 * dy), end = (x: a.x + t1 * dx, y: a.y + t1 * dy)
+        guard start.x.isFinite, start.y.isFinite, end.x.isFinite, end.y.isFinite else { return }
         var x = Int(start.x.rounded(.down)), y = Int(start.y.rounded(.down))
         let endX = Int(end.x.rounded(.down)), endY = Int(end.y.rounded(.down))
         let stepX = dx > 0 ? 1 : (dx < 0 ? -1 : 0), stepY = dy > 0 ? 1 : (dy < 0 ? -1 : 0)
@@ -208,11 +212,14 @@ enum SegLineCut {
         let tDeltaX = stepX == 0 ? Double.infinity : 1 / abs(ex)
         let tDeltaY = stepY == 0 ? Double.infinity : 1 / abs(ey)
         if x >= box.minX, x < box.maxX, y >= box.minY, y < box.maxY { visit(x, y) }
+        // Walk pixel by pixel, never past the endpoint's pixel in either axis (that pixel is the last emitted):
+        // on a tie (an exact corner) step x first, unless x has already reached the end column.
         var remaining = abs(endX - x) + abs(endY - y) + 2
         while (x != endX || y != endY) && remaining > 0 {
             remaining -= 1
-            if tMaxX <= tMaxY {
-                // On a tie (exact corner) step x, emit that pixel, then the y step follows next iteration.
+            let canX = stepX != 0 && x != endX, canY = stepY != 0 && y != endY
+            if !canX && !canY { break }
+            if canX && (!canY || tMaxX <= tMaxY) {
                 x += stepX
                 tMaxX += tDeltaX
             } else {
