@@ -56,7 +56,7 @@ what you want, the AI connects to the program and makes the edits".
 
 ## Constraints and known data
 
-Verified from a real file (`20261201_hatali deneyler.lif`, 192 MB, 29
+Verified from a real file (`20261201_sample experiment.lif`, 192 MB, 29
 series):
 
 - LIF container: magic `0x70`, header block with UTF-16LE XML, followed by

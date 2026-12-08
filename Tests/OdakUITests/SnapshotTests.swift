@@ -50,7 +50,7 @@ final class SnapshotTests: XCTestCase {
     private typealias S = SyntheticLIFFile.Series
 
     private func sampleFile() throws -> URL {
-        let url = dir.appendingPathComponent("20261201_hatali deneyler.lif")
+        let url = dir.appendingPathComponent("20261201_sample experiment.lif")
         try SyntheticLIFFile.write([
             S(name: "rfp gfp lc3", width: 128, height: 128, channels: 3, depth: 5, luts: ["Blue", "Green", "Red"]),
             S(name: "rfp gfp lc3 1", width: 128, height: 128, channels: 3, depth: 5, luts: ["Blue", "Green", "Red"]),
@@ -228,7 +228,7 @@ final class SnapshotTests: XCTestCase {
         let recents = RecentFiles(defaults: UserDefaults(suiteName: "odak-snap-\(UUID().uuidString)")!)
         recents.note(RecentFile(path: "/Users/lab/20261124_lc3 flux.lif", seriesCount: 18, bytes: 141_000_000,
                                 opened: Date(timeIntervalSince1970: 1_795_000_000)))
-        recents.note(RecentFile(path: "/Users/lab/20261201_hatali deneyler.lif", seriesCount: 29,
+        recents.note(RecentFile(path: "/Users/lab/20261201_sample experiment.lif", seriesCount: 29,
                                 bytes: 192_000_000, opened: Date()))
         try snapshot("empty-state", size: CGSize(width: 1000, height: 720)) {
             EmptyStateView(recents: recents)
@@ -399,7 +399,7 @@ private struct LocalizedToolbarTitle: View {
 
     var body: some View {
         ToolbarTitle(title: "rfp gfp lc3",
-                     subtitle: ViewerFormat.subtitle(fileName: "20261201_hatali deneyler.lif",
+                     subtitle: ViewerFormat.subtitle(fileName: "20261201_sample experiment.lif",
                                                      metadata: LIFMetadata(magnification: 40, numericalAperture: 1.3,
                                                                            systemType: "TCS SP8"),
                                                      locale: l10n.locale))
