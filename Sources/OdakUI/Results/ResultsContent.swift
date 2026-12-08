@@ -32,6 +32,7 @@ final class ResultsFillView: NSView {
         self.fill = fill
         self.radius = radius
         super.init(frame: .zero)
+        clipsToBounds = true
     }
 
     @available(*, unavailable)
@@ -39,8 +40,10 @@ final class ResultsFillView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard radius > 0 else {
+            // Fill the bounds, never `dirtyRect`: since macOS 14 views do not clip to their bounds by default and
+            // the dirty rect can be far larger than the view, so a 1 pt separator would flood the whole window.
             fill.setFill()
-            dirtyRect.fill()
+            bounds.fill()
             return
         }
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.25, dy: 0.25), xRadius: radius, yRadius: radius)
