@@ -568,7 +568,7 @@ final class BatchExportJobTests: XCTestCase {
         XCTAssertTrue(texts(cancelled)[0].contains("already"), texts(cancelled)[0])
         let unknown = try await host.call(tool: "get_job", arguments: ["job": "job-nope"])
         XCTAssertTrue(unknown.isError)
-        XCTAssertTrue(texts(unknown)[0].contains("no export job"), texts(unknown)[0])
+        XCTAssertTrue(texts(unknown)[0].contains("no job with id"), texts(unknown)[0])
         let unknownCancel = try await host.call(tool: "cancel_job", arguments: ["job": "job-nope"])
         XCTAssertTrue(unknownCancel.isError)
     }

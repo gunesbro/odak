@@ -181,6 +181,35 @@ public final class BatchJobCenter: ObservableObject {
     public func dismiss(_ record: BatchJobRecord) {
         if current === record { current = nil }
     }
+
+    // MARK: Batch analyses (v1.1 Task D4)
+
+    /// Batch analyses of this session, newest last (kept like `records`).
+    @Published public private(set) var analysisJobs: [BatchAnalysisJob] = []
+    /// Per document: the batch analysis its windows show in the toolbar, until dismissed with Done.
+    @Published public private(set) var currentAnalyses: [DocumentID: BatchAnalysisJob] = [:]
+
+    public func analysisJob(id: String) -> BatchAnalysisJob? {
+        analysisJobs.first { $0.id == id }
+    }
+
+    /// The batch analysis of `document` that is still running or paused, if any.
+    public func runningAnalysis(of document: DocumentID) -> BatchAnalysisJob? {
+        analysisJobs.last { $0.documentID == document && !$0.isFinished }
+    }
+
+    func add(_ job: BatchAnalysisJob) {
+        analysisJobs.append(job)
+        while analysisJobs.count > Self.keep, let oldest = analysisJobs.firstIndex(where: { $0.isFinished }) {
+            analysisJobs.remove(at: oldest)
+        }
+        currentAnalyses[job.documentID] = job
+    }
+
+    /// Done: the toolbar stops showing the batch analysis (it stays available to `get_job`).
+    public func dismiss(_ job: BatchAnalysisJob) {
+        if currentAnalyses[job.documentID] === job { currentAnalyses[job.documentID] = nil }
+    }
 }
 
 extension ViewerState {
@@ -208,6 +237,18 @@ extension ViewerState {
         jobs.add(record)
         Task { await job.start() }
         return record
+    }
+
+    /// Starts a batch analysis of `document`'s series and lists it in `jobs`. Nil when a batch analysis of that
+    /// document is still running (one at a time: two would cancel each other's runs).
+    @discardableResult
+    public func startBatchAnalysis(_ spec: BatchAnalysisSpec, document: OpenDocument,
+                                   maxConcurrent: Int = 2) -> BatchAnalysisJob? {
+        guard jobs.runningAnalysis(of: document.id) == nil else { return nil }
+        let job = BatchAnalysisJob(document: document, spec: spec, maxConcurrent: maxConcurrent)
+        jobs.add(job)
+        job.start()
+        return job
     }
 
     /// "Retry Failed": a new job with the failed items of `record` and the same settings; nil when none failed.

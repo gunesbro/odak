@@ -71,7 +71,7 @@ final class MCPBridgeTests: XCTestCase {
         "list_documents", "open_file", "list_series", "select_series", "get_state", "set_channel", "auto_contrast",
         "set_z", "set_projection", "get_histogram", "get_snapshot", "export_image", "get_metadata",
         "solo_channel", "set_overlay", "apply_palette", "undo", "redo", "set_view_mode", "export_batch", "get_job",
-        "cancel_job", "analyze_puncta", "get_analysis", "list_presets",
+        "cancel_job", "analyze_puncta", "get_analysis", "list_presets", "analyze_batch",
     ]
 
     /// Series 0 "Stack": 64x48, 2 channels (Green, Red), depth 5. Series 1 "Plane": 32x32, 1 channel, depth 1.
@@ -169,7 +169,7 @@ final class MCPBridgeTests: XCTestCase {
     func testToolsListMatchesSpecNames() {
         let (host, _) = makeHost()
         XCTAssertEqual(host.tools.map(\.name), Self.specNames)
-        XCTAssertEqual(Set(host.tools.map(\.name)).count, 25)
+        XCTAssertEqual(Set(host.tools.map(\.name)).count, 26)
         XCTAssertEqual(ToolCatalog.all.map(\.name), Self.specNames)
     }
 

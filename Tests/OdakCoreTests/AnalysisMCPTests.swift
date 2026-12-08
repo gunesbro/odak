@@ -73,8 +73,9 @@ final class AnalysisMCPTests: XCTestCase {
     // MARK: - Tools
 
     func testToolsAreListedInCatalogOrder() throws {
-        XCTAssertEqual(Array(ToolCatalog.all.map(\.name).suffix(3)), ["analyze_puncta", "get_analysis", "list_presets"])
-        XCTAssertEqual(ToolCatalog.all.count, 25)
+        XCTAssertEqual(Array(ToolCatalog.all.map(\.name).suffix(4)),
+                       ["analyze_puncta", "get_analysis", "list_presets", "analyze_batch"])
+        XCTAssertEqual(ToolCatalog.all.count, 26)
         let schema = ToolCatalog.analyzePuncta.inputSchema
         XCTAssertEqual(schema["properties"]?["params"]?["type"], "object")
         XCTAssertEqual(schema["properties"]?["params"]?["additionalProperties"], false)
