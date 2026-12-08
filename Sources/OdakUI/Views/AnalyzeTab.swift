@@ -59,14 +59,14 @@ struct AnalyzeTab: View {
         } else if blocker == .unreadable {
             AnalyzeBanner(style: .warning, title: l10n["This series can’t be read, so it can’t be analysed."], message: nil)
         }
-        rolesCard
-        roleBanner(blocker)
-        presetCard
-        parametersCard
-        liveRow
-        runControls(blocker)
-        errorBanner
-        resultSection
+        AnyView(rolesCard)
+        AnyView(roleBanner(blocker))
+        AnyView(presetCard)
+        AnyView(parametersCard)
+        AnyView(liveRow)
+        AnyView(runControls(blocker))
+        AnyView(errorBanner)
+        AnyView(resultSection)
     }
 
     // MARK: Roles
@@ -376,7 +376,7 @@ struct AnalyzeTab: View {
         if let result = document.analysis(for: series) {
             let warnings = analysis.warnings(for: series)
             ForEach(Array(warnings.enumerated()), id: \.offset) { _, warning in
-                warningBanner(warning, warnings: warnings, result: result)
+                AnyView(warningBanner(warning, warnings: warnings, result: result))
             }
             if warnings.contains(.noPuncta) {
                 let c = result.counts()
@@ -385,7 +385,7 @@ struct AnalyzeTab: View {
                     .font(.system(size: 11).monospaced())
                     .foregroundStyle(.secondary)
             } else {
-                lastRunCard(result, warnings: warnings)
+                AnyView(lastRunCard(result, warnings: warnings))
             }
         }
     }
@@ -532,14 +532,19 @@ struct AnalyzeTab: View {
 
 // MARK: - Pieces
 
-/// A rounded card (as the Info tab's sections).
-struct AnalyzeCard<Content: View>: View {
-    var spacing: CGFloat = 8
-    @ViewBuilder let content: () -> Content
+/// A rounded card (as the Info tab's sections). Type-erased content keeps the tab's view types (and the binary) small.
+struct AnalyzeCard: View {
+    let spacing: CGFloat
+    let content: AnyView
     @Environment(\.colorScheme) private var colorScheme
 
+    init<Content: View>(spacing: CGFloat = 8, @ViewBuilder content: () -> Content) {
+        self.spacing = spacing
+        self.content = AnyView(content())
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: spacing) { content() }
+        VStack(alignment: .leading, spacing: spacing) { content }
             .padding(EdgeInsets(top: 10, leading: 12, bottom: 12, trailing: 12))
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -565,18 +570,25 @@ struct AnalyzeHeader: View {
 }
 
 /// An info (accent) or warning (orange) banner with optional buttons (AnalysisStates board).
-struct AnalyzeBanner<Actions: View>: View {
+struct AnalyzeBanner: View {
     enum Style { case info, warning }
     let style: Style
     let title: String
     let message: String?
-    let actions: Actions
+    let actions: AnyView?
 
-    init(style: Style, title: String, message: String?, @ViewBuilder actions: () -> Actions) {
+    init(style: Style, title: String, message: String?) {
         self.style = style
         self.title = title
         self.message = message
-        self.actions = actions()
+        actions = nil
+    }
+
+    init<Actions: View>(style: Style, title: String, message: String?, @ViewBuilder actions: () -> Actions) {
+        self.style = style
+        self.title = title
+        self.message = message
+        self.actions = AnyView(actions())
     }
 
     var body: some View {
@@ -594,7 +606,7 @@ struct AnalyzeBanner<Actions: View>: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
-            actions.padding(.leading, 25)
+            if let actions { actions.padding(.leading, 25) }
         }
         .padding(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -605,11 +617,6 @@ struct AnalyzeBanner<Actions: View>: View {
     }
 }
 
-extension AnalyzeBanner where Actions == EmptyView {
-    init(style: Style, title: String, message: String?) {
-        self.init(style: style, title: title, message: message) { EmptyView() }
-    }
-}
 
 /// One number of the last run: "148" over "◯ Yellow".
 struct AnalyzeStat: View {
