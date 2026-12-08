@@ -931,6 +931,7 @@ final class AnalysisServiceTests: XCTestCase {
         heartbeat.start()
         for tick in 0..<40 {   // a slider being dragged, with saves landing in between
             try doc.setChannel(2, max: 2000 + tick * 10)
+            try await Task.sleep(nanoseconds: 10_000_000)   // ~100 ticks a second, as a drag sends them
             if tick % 10 == 9 { await doc.flushSidecar() }
         }
         await doc.flushSidecar()

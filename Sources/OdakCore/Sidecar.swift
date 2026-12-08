@@ -179,7 +179,8 @@ enum Sidecar {
         var out = Data("{\"analysis\":{".utf8)
         for (n, key) in blobs.keys.sorted().enumerated() {
             if n > 0 { out.append(UInt8(ascii: ",")) }
-            out.append(try compact.encode(key))
+            let encodedKey = try compact.encode(key)
+            out.append(encodedKey)
             out.append(UInt8(ascii: ":"))
             out.append(blobs[key]!)
         }
