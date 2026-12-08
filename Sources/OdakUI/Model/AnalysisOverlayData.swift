@@ -73,7 +73,9 @@ final class OverlayCellShape: @unchecked Sendable {
         let cell = OverlayCell(id: record.id, label: OverlayGeometry.labelPoint(centroid, mask: mask),
                                bounds: CGRect(x: box.minX, y: box.minY, width: box.width, height: box.height),
                                areaMicrons2: areaMicrons2)
-        return OverlayCellShape(record: record, cell: cell, outline: OverlayGeometry.path(loops),
+        // At ≥ 100 % zoom the outline is the mask's exact pixel boundary (owner ruling R3); the marching-squares loops
+        // only feed the zoomed-out simplifications (≤ 0.6 pt off on screen).
+        return OverlayCellShape(record: record, cell: cell, outline: OverlayGeometry.path(OverlayGeometry.pixelEdgeLoops(mask)),
                                 simplified: OverlayGeometry.tolerances.map { tolerance in
                                     OverlayGeometry.path(loops.map { OverlayGeometry.simplify($0, tolerance: tolerance) })
                                 }, spans: spans)
@@ -170,6 +172,70 @@ final class OverlayGeometry: @unchecked Sendable {
             path.closeSubpath()
         }
         return path
+    }
+
+    /// The mask's boundary along pixel edges: closed loops of pixel corners (outer boundaries clockwise on screen, y
+    /// down; holes anticlockwise), with corners on straight runs dropped. Filling the loops with the even–odd rule gives
+    /// back exactly the mask; pixels touching only diagonally stay in one loop (8-connected, as the labelling).
+    /// O(box area).
+    static func pixelEdgeLoops(_ mask: CellMask) -> [[CGPoint]] {
+        let box = mask.bounds
+        guard box.width > 0, box.height > 0 else { return [] }
+        let columns = box.width + 1, corners = columns * (box.height + 1)
+        @inline(__always) func key(_ x: Int, _ y: Int) -> Int { (y - box.minY) * columns + (x - box.minX) }
+        // Directed edges with the cell on their right (y down); a corner starts at most two of them.
+        var from: [Int] = [], to: [Int] = []
+        var first = [Int](repeating: -1, count: corners), second = [Int](repeating: -1, count: corners)
+        func add(_ ax: Int, _ ay: Int, _ bx: Int, _ by: Int) {
+            let a = key(ax, ay)
+            if first[a] < 0 { first[a] = from.count } else { second[a] = from.count }
+            from.append(a)
+            to.append(key(bx, by))
+        }
+        for y in box.minY..<box.maxY {
+            for x in box.minX..<box.maxX where mask.contains(x: x, y: y) {
+                if !mask.contains(x: x, y: y - 1) { add(x, y, x + 1, y) }
+                if !mask.contains(x: x + 1, y: y) { add(x + 1, y, x + 1, y + 1) }
+                if !mask.contains(x: x, y: y + 1) { add(x + 1, y + 1, x, y + 1) }
+                if !mask.contains(x: x - 1, y: y) { add(x, y + 1, x, y) }
+            }
+        }
+        @inline(__always) func point(_ k: Int) -> (x: Int, y: Int) { (k % columns + box.minX, k / columns + box.minY) }
+        func direction(_ e: Int) -> (x: Int, y: Int) {
+            let a = point(from[e]), b = point(to[e])
+            return (b.x - a.x, b.y - a.y)
+        }
+        var used = [Bool](repeating: false, count: from.count)
+        var loops: [[CGPoint]] = []
+        for start in from.indices where !used[start] {
+            var chain: [Int] = []
+            var e = start
+            while !used[e] {
+                used[e] = true
+                chain.append(e)
+                let a = first[to[e]], b = second[to[e]]
+                let open = [a, b].filter { $0 >= 0 && !used[$0] }
+                guard let next = open.first else { break }
+                if open.count == 2 {
+                    // A corner shared by two diagonal pixels: turn left, which keeps them in one loop.
+                    let d = direction(e), c = direction(open[1])
+                    e = d.x * c.y - d.y * c.x < 0 ? open[1] : next
+                } else {
+                    e = next
+                }
+            }
+            // Keep only the corners where the direction changes.
+            var loop: [CGPoint] = []
+            for (i, edge) in chain.enumerated() {
+                let previous = direction(chain[(i + chain.count - 1) % chain.count]), current = direction(edge)
+                if previous != current {
+                    let p = point(from[edge])
+                    loop.append(CGPoint(x: p.x, y: p.y))
+                }
+            }
+            if loop.count >= 3 { loops.append(loop) }
+        }
+        return loops
     }
 
     private static func combined(_ paths: [CGPath]) -> CGPath {

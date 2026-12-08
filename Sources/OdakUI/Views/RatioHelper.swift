@@ -88,6 +88,11 @@ struct RatioPreview {
     let cell: Int
     /// Spot centre (image pixels), mRFP, GFP.
     let spots: [(point: CGPoint, red: Double, green: Double)]
+    /// Dim (black) spots, drawn as grey crosses: the threshold never changes them.
+    let black: [CGPoint]
+    /// The cell's outline and number position (image pixels), from the overlay.
+    let outline: CGPath?
+    let label: CGPoint?
 }
 
 @MainActor
@@ -156,7 +161,12 @@ final class RatioHelperModel: ObservableObject {
             guard s.cls != .black, rect.contains(p) else { return nil }
             return (p, Double(s.red), Double(s.green))
         }
-        return RatioPreview(image: crop, rect: rect, cell: cell.id, spots: spots)
+        let black = a.spots.filter { $0.cls == .black }.map { CGPoint(x: Double($0.x) + 0.5, y: Double($0.y) + 0.5) }
+            .filter { rect.contains($0) }
+        let data = analysis.overlay.data
+        let index = data?.cells.firstIndex { $0.id == cell.id }
+        return RatioPreview(image: crop, rect: rect, cell: cell.id, spots: spots, black: black,
+                            outline: index.flatMap { data?.outlines[$0] }, label: index.flatMap { data?.cells[$0].label })
     }
 
     /// Sets the threshold and re-classifies the analysis at once (the overlay and counts recolour live).
@@ -380,7 +390,10 @@ private struct RatioHistogramView: View {
                     let text = context.resolve(Text(verbatim: label).font(.system(size: 11, weight: .semibold).monospaced())
                         .foregroundColor(colorScheme == .dark ? .black : .white))
                     let textSize = text.measure(in: size)
-                    let pill = CGRect(x: x - textSize.width / 2 - 6, y: top - 21, width: textSize.width + 12, height: 18)
+                    // The value stays inside the box at the ends of the axis.
+                    let pillWidth = textSize.width + 12
+                    let pill = CGRect(x: min(max(x - pillWidth / 2, 0), size.width - pillWidth), y: top - 21,
+                                      width: pillWidth, height: 18)
                     context.fill(Path(roundedRect: pill, cornerRadius: 9), with: .foreground)
                     context.draw(text, at: CGPoint(x: pill.midX, y: pill.midY), anchor: .center)
                 }
@@ -429,11 +442,33 @@ private struct RatioPreviewView: View {
                     Image(decorative: preview.image, scale: 1).resizable().interpolation(.none)
                     Canvas { context, size in
                         let k = size.width / preview.rect.width
+                        let toView = CGAffineTransform(scaleX: k, y: k)
+                            .translatedBy(x: -preview.rect.minX, y: -preview.rect.minY)
+                        if let outline = preview.outline {
+                            context.stroke(Path(outline).applying(toView), with: .color(.white.opacity(0.82)),
+                                           lineWidth: 1.5)
+                        }
+                        for p in preview.black.map({ $0.applying(toView) }) {
+                            var cross = Path()
+                            cross.move(to: CGPoint(x: p.x - 3.5, y: p.y - 3.5))
+                            cross.addLine(to: CGPoint(x: p.x + 3.5, y: p.y + 3.5))
+                            cross.move(to: CGPoint(x: p.x + 3.5, y: p.y - 3.5))
+                            cross.addLine(to: CGPoint(x: p.x - 3.5, y: p.y + 3.5))
+                            context.stroke(cross, with: .color(Color(white: 0.78)), lineWidth: 1.5)
+                        }
                         for spot in preview.spots {
                             let p = CGPoint(x: (spot.point.x - preview.rect.minX) * k, y: (spot.point.y - preview.rect.minY) * k)
                             let color = spot.red > spot.green * r ? AnalysisColors.red : AnalysisColors.yellow
                             context.stroke(Path(ellipseIn: CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10)),
                                            with: .color(color), lineWidth: 2)
+                        }
+                        if let label = preview.label?.applying(toView) {
+                            let pill = Path(roundedRect: AnalysisOverlayGeometry.labelPill(preview.cell, center: label),
+                                            cornerRadius: 8.5)
+                            context.fill(pill, with: .color(.black.opacity(0.62)))
+                            context.stroke(pill, with: .color(.white.opacity(0.55)), lineWidth: 0.8)
+                            context.draw(Text(verbatim: "\(preview.cell)").font(.system(size: 12, weight: .bold))
+                                .foregroundColor(.white), at: label, anchor: .center)
                         }
                     }
                 }

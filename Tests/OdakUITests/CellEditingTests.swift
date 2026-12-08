@@ -461,6 +461,44 @@ final class CellEditingTests: XCTestCase {
         XCTAssertTrue(OverlayGeometry.build(base, reuse: full) === full, "the same cells: the same geometry")
     }
 
+    /// Owner ruling R3: at ≥ 100 % zoom a cell's outline is its exact pixel boundary (edited cells included).
+    func testOutlinesAreTheExactPixelBoundary() throws {
+        let rows = ["##....#.",
+                    "##...#..",
+                    "######..",
+                    "#....#..",
+                    "#.##.#..",
+                    "#....#..",
+                    "######.."]
+        let w = rows[0].count, h = rows.count
+        let bits = rows.flatMap { $0.map { $0 == "#" } }
+        let mask = CellMask(id: 1, width: 20, height: 20, bounds: PixelRect(minX: 3, minY: 2, maxX: 3 + w, maxY: 2 + h),
+                            localBits: bits)
+        let loops = OverlayGeometry.pixelEdgeLoops(mask)
+        XCTAssertTrue(loops.joined().allSatisfy { $0.x == $0.x.rounded() && $0.y == $0.y.rounded() },
+                      "corners on pixel edges, never between pixel centres")
+        let path = OverlayGeometry.path(loops)
+        for y in 0..<20 {
+            for x in 0..<20 {
+                XCTAssertEqual(path.contains(CGPoint(x: Double(x) + 0.5, y: Double(y) + 0.5), using: .evenOdd),
+                               mask.contains(x: x, y: y), "pixel \(x), \(y)")
+            }
+        }
+        let square = CellMask(id: 2, width: 20, height: 20, bounds: PixelRect(minX: 1, minY: 1, maxX: 4, maxY: 3),
+                              localBits: [Bool](repeating: true, count: 6))
+        XCTAssertEqual(OverlayGeometry.pixelEdgeLoops(square),
+                       [[CGPoint(x: 1, y: 1), CGPoint(x: 4, y: 1), CGPoint(x: 4, y: 3), CGPoint(x: 1, y: 3)]])
+        // The overlay strokes these when zoomed in; the zoomed-out levels stay simplified.
+        let zero = IJStatistics(pixelCount: 0, mean: 0, standardDeviation: 0)
+        let analysis = SeriesAnalysis(series: 0, seriesName: "s", z: 0, depth: 1, width: 20, height: 20,
+                                      pixelSizeMicrons: 0.5, presetName: "p", parameters: PunctaParameters(),
+                                      segmentation: SegmentationParameters(), roles: ChannelRoles(nuclei: 0, red: 2, green: 1),
+                                      cellOrigin: .manual, cells: [CellRecord(mask, redStatistics: zero)], spots: [],
+                                      dogStandardDeviation: 1, prominence: 2)
+        let geometry = try XCTUnwrap(OverlayGeometry.build(analysis))
+        XCTAssertEqual(geometry.outlines(scale: 1).outlines[0], path)
+    }
+
     @MainActor
     func testCanvasHandsPressesAndKeysToTheEditor() throws {
         @MainActor
