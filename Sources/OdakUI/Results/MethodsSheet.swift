@@ -1,130 +1,120 @@
-import SwiftUI
 import AppKit
 import Combine
 import LIFKit
 import OdakCore
 
-/// The methods sheet (MethodsSheet board): the puncta steps, how cells were made and changed by hand, the
-/// parameter table with CSV names, references with DOI links, and the generated paragraph with Copy Methods Text.
-/// It describes one analysis; when the series it was opened for differ in parameters a pop-up chooses which, and a
-/// note says when they were analysed with different presets. Built with AppKit (`MethodsSheetController`: a much
-/// smaller binary than the SwiftUI version), hosted in SwiftUI by this wrapper.
-struct MethodsSheet: NSViewRepresentable {
-    let model: MethodsModel
-    let onDone: () -> Void
-
-    init(model: MethodsModel, onDone: @escaping () -> Void) {
-        self.model = model
-        self.onDone = onDone
-    }
-
-    func makeCoordinator() -> MethodsSheetController {
-        MethodsSheetController(model: model, l10n: L10n(code: "en"), onDone: onDone)
-    }
-
-    func makeNSView(context: Context) -> NSView {
-        context.coordinator.l10n = context.environment.l10n
-        context.coordinator.locale = context.environment.locale
-        context.coordinator.rebuild()
-        return context.coordinator.view
-    }
-
-    func updateNSView(_ view: NSView, context: Context) {
-        let l10n = context.environment.l10n
-        if l10n != context.coordinator.l10n {
-            context.coordinator.l10n = l10n
-            context.coordinator.locale = context.environment.locale
-            context.coordinator.rebuild()
-        }
-    }
-
-    static let size = NSSize(width: 900, height: 820)
-}
-
-/// Builds the methods sheet's views and keeps them in step with the model (choice, language).
+/// The methods sheet (MethodsSheet board), in AppKit: the puncta steps, how cells were made and changed by hand,
+/// the parameter table with CSV names, references with DOI links, and the generated paragraph with Copy Methods
+/// Text. It describes one set of analyses with the same parameters; when the series it was opened for differ in
+/// parameters a pop-up chooses which, and a note says when they were analysed with different presets. When an
+/// analysis it describes changes while it is open (a new run, an edit, cleared), it says so and stops copying.
 @MainActor
 final class MethodsSheetController: NSObject {
+    static let size = NSSize(width: 900, height: 860)
+
     let model: MethodsModel
     var l10n: L10n
-    var locale = Locale(identifier: "en")
+    var locale: Locale
     let onDone: () -> Void
+    /// True while every described analysis is still the one in its document (nil: never changes; tests).
+    var isCurrent: (() -> Bool)?
     let view = ResultsFillView(MethodsSheetController.windowColor)
     private var copyButton: NSButton?
-    private var observation: AnyCancellable?
+    private var observations: [AnyCancellable] = []
+    private(set) var stale = false
 
     init(model: MethodsModel, l10n: L10n, onDone: @escaping () -> Void) {
         self.model = model
         self.l10n = l10n
+        self.locale = l10n.locale
         self.onDone = onDone
         super.init()
         view.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            view.widthAnchor.constraint(equalToConstant: MethodsSheet.size.width),
-            view.heightAnchor.constraint(equalToConstant: MethodsSheet.size.height),
+            view.widthAnchor.constraint(equalToConstant: Self.size.width),
+            view.heightAnchor.constraint(greaterThanOrEqualToConstant: 560),
         ])
-        observation = model.objectWillChange.sink { [weak self] _ in
+        observations.append(model.objectWillChange.sink { [weak self] _ in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.rebuild() } }
-        }
+        })
+    }
+
+    /// Re-checks the described analyses whenever `publisher` fires (documents' analyses changed).
+    func observe(_ publisher: ObservableObjectPublisher) {
+        observations.append(publisher.sink { [weak self] _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.checkCurrent() } }
+        })
+    }
+
+    func checkCurrent() {
+        guard !stale, let isCurrent, !isCurrent() else { return }
+        stale = true
+        rebuild()
     }
 
     // MARK: Building
 
     func rebuild() {
         view.subviews.forEach { $0.removeFromSuperview() }
-        let a = model.analysis
+        let choice = model.current
+        let a = choice.analysis
 
-        let header = column([
+        var headerViews: [NSView] = [
             text(l10n["Methods"], size: 15, weight: .semibold),
-            text(subtitle(a), size: 12, color: .secondaryLabelColor, width: 852),
-        ], spacing: 4)
+            text(subtitle(choice.analyses), size: 12, color: .secondaryLabelColor, width: 852),
+        ]
         if model.choices.count > 1 {
             let popup = NSPopUpButton(frame: .zero, pullsDown: false)
             popup.controlSize = .small
-            for choice in model.choices { popup.addItem(withTitle: choiceLabel(choice)) }
-            popup.selectItem(at: model.choiceIndex)
+            for c in model.choices { popup.addItem(withTitle: choiceLabel(c)) }
+            popup.selectItem(at: min(model.choiceIndex, model.choices.count - 1))
             popup.target = self
             popup.action = #selector(choiceChanged(_:))
             popup.setAccessibilityLabel(l10n["Describe"])
-            header.addArrangedSubview(popup)
+            headerViews.append(popup)
         }
         if model.presetsDiffer {
-            header.addArrangedSubview(text("⚠︎ " + l10n.format("These series were analysed with different presets: %@.",
-                                                               model.presetNames.joined(separator: ", ")),
-                                           size: 11, color: Self.warn, width: 852))
+            headerViews.append(text("⚠︎ " + l10n.format("These series were analysed with different presets: %@.",
+                                                        model.presetNames.joined(separator: ", ")),
+                                    size: 11, color: Self.warn, width: 852))
         }
+        if stale {
+            headerViews.append(text("⚠︎ " + l10n["An analysis described here has changed since this sheet opened. Close and open Methods again."],
+                                    size: 11, color: Self.warn, width: 852))
+        }
+        let header = column(headerViews, spacing: 4)
 
+        let cardWidth: CGFloat = 436
         let left = column([
             card(l10n["PUNCTA — AUTO-QC COUNTER"],
                  l10n["Port of autoQC_counter.ijm @ 3af7b6a (MIT), Singh, Ball & Ganley 2020"],
-                 numbered(MethodsWording.steps(a, l10n))),
+                 numbered(MethodsWording.steps(a, l10n), width: cardWidth - 4), width: cardWidth),
             card(l10n["CELLS — CELLPROFILER-STYLE"],
                  l10n.format("Matches CellProfiler %@ IdentifyPrimary/SecondaryObjects", MethodsText.cellProfilerVersion),
-                 numbered(MethodsWording.cellLines(a, l10n))
+                 numbered(MethodsWording.cellLines(a, l10n), width: cardWidth - 4)
                     + [text("✎ " + MethodsWording.editLine(a, l10n), size: 12,
-                            color: a.edits.isEmpty ? .secondaryLabelColor : Self.warn, width: 440)]),
+                            color: a.edits.isEmpty ? .secondaryLabelColor : Self.warn, width: cardWidth - 4)],
+                 width: cardWidth),
             heading(l10n["PARAMETERS"]),
-            parameterGrid(a),
+            parameterGrid(choice),
             text(l10n["The same values head every exported CSV as “# key: value” lines."], size: 11,
                  color: .secondaryLabelColor, width: 460),
         ], spacing: 14)
-        for card in left.arrangedSubviews.prefix(2) {
-            card.widthAnchor.constraint(equalTo: left.widthAnchor).isActive = true
-        }
         let leftScroll = NSScrollView()
         leftScroll.hasVerticalScroller = true
         leftScroll.autohidesScrollers = true
         leftScroll.drawsBackground = false
-        let flipped = FlippedView()
-        flipped.addSubview(left)
+        let document = FlippedView()
+        document.translatesAutoresizingMaskIntoConstraints = false
         left.translatesAutoresizingMaskIntoConstraints = false
-        flipped.translatesAutoresizingMaskIntoConstraints = false
-        leftScroll.documentView = flipped
+        document.addSubview(left)
+        leftScroll.documentView = document
         NSLayoutConstraint.activate([
-            left.topAnchor.constraint(equalTo: flipped.topAnchor),
-            left.leadingAnchor.constraint(equalTo: flipped.leadingAnchor),
-            left.trailingAnchor.constraint(equalTo: flipped.trailingAnchor, constant: -4),
-            left.bottomAnchor.constraint(equalTo: flipped.bottomAnchor, constant: -8),
-            flipped.widthAnchor.constraint(equalTo: leftScroll.contentView.widthAnchor),
+            left.topAnchor.constraint(equalTo: document.topAnchor),
+            left.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            left.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -8),
+            document.widthAnchor.constraint(equalTo: leftScroll.contentView.widthAnchor),
+            document.topAnchor.constraint(equalTo: leftScroll.contentView.topAnchor),
         ])
 
         let language = NSSegmentedControl(labels: [l10n["English"], l10n["Turkish"]], trackingMode: .selectOne,
@@ -137,17 +127,14 @@ final class MethodsSheetController: NSObject {
         languageRow.spacing = 8
 
         let paragraph = NSTextView()
-        paragraph.string = model.paragraph()
         paragraph.isEditable = false
         paragraph.isSelectable = true
         paragraph.drawsBackground = false
-        let base = NSFont.systemFont(ofSize: 12.5)
-        paragraph.font = NSFont(descriptor: base.fontDescriptor.withDesign(.serif) ?? base.fontDescriptor, size: 12.5)
-        paragraph.textColor = .labelColor
         paragraph.textContainerInset = NSSize(width: 10, height: 10)
         paragraph.isVerticallyResizable = true
         paragraph.autoresizingMask = [.width]
         paragraph.textContainer?.widthTracksTextView = true
+        paragraph.textStorage?.setAttributedString(Self.paragraphText(model.paragraph()))
         paragraph.setAccessibilityLabel(l10n["METHODS TEXT"])
         let paragraphScroll = NSScrollView()
         paragraphScroll.documentView = paragraph
@@ -155,25 +142,36 @@ final class MethodsSheetController: NSObject {
         paragraphScroll.autohidesScrollers = true
         paragraphScroll.borderType = .noBorder
         paragraphScroll.drawsBackground = false
-        let paragraphBox = box(paragraphScroll, radius: 8)
-        paragraphBox.heightAnchor.constraint(equalToConstant: 330).isActive = true
+        let paragraphBox = ResultsFillView(Self.raised, radius: 8)
+        paragraphScroll.translatesAutoresizingMaskIntoConstraints = false
+        paragraphBox.addSubview(paragraphScroll)
+        NSLayoutConstraint.activate([
+            paragraphScroll.topAnchor.constraint(equalTo: paragraphBox.topAnchor, constant: 1),
+            paragraphScroll.bottomAnchor.constraint(equalTo: paragraphBox.bottomAnchor, constant: -1),
+            paragraphScroll.leadingAnchor.constraint(equalTo: paragraphBox.leadingAnchor, constant: 1),
+            paragraphScroll.trailingAnchor.constraint(equalTo: paragraphBox.trailingAnchor, constant: -1),
+        ])
+        // As tall as the text needs (the whole paragraph in view), shrinking with the sheet on small screens.
+        let fitting = Self.textHeight(paragraph.textStorage, width: 356 - 2 - 20 - 10) + 28
+        let tall = paragraphBox.heightAnchor.constraint(equalToConstant: fitting)
+        tall.priority = .defaultLow
+        tall.isActive = true
+        paragraphBox.heightAnchor.constraint(greaterThanOrEqualToConstant: 120).isActive = true
 
         let copy = NSButton(title: l10n["Copy Methods Text"], target: self, action: #selector(copyText(_:)))
         copy.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)
         copy.imagePosition = .imageLeading
         copy.toolTip = l10n["Copy the paragraph above with its references"]
+        copy.isEnabled = !stale
         copyButton = copy
 
-        let references = NSTextView()
-        references.isEditable = false
+        let references = NSTextField(labelWithAttributedString: referenceText())
         references.isSelectable = true
-        references.drawsBackground = false
-        references.textContainerInset = .zero
-        references.textContainer?.lineFragmentPadding = 0
-        references.textStorage?.setAttributedString(referenceText())
+        references.allowsEditingTextAttributes = true
+        references.lineBreakMode = .byWordWrapping
+        references.maximumNumberOfLines = 0
+        references.preferredMaxLayoutWidth = 356
         references.setAccessibilityLabel(l10n["REFERENCES"])
-        references.translatesAutoresizingMaskIntoConstraints = false
-        references.heightAnchor.constraint(equalToConstant: 200).isActive = true
 
         let right = column([
             column([heading(l10n["METHODS TEXT"]),
@@ -183,9 +181,12 @@ final class MethodsSheetController: NSObject {
             heading(l10n["REFERENCES"]), references,
         ], spacing: 8)
         right.setCustomSpacing(14, after: copy)
-        for v in [paragraphBox, references] { v.widthAnchor.constraint(equalTo: right.widthAnchor).isActive = true }
+        for v in [paragraphBox, references] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            v.widthAnchor.constraint(equalToConstant: 356).isActive = true
+        }
 
-        let footer = text(footerText(a), size: 11, color: .secondaryLabelColor)
+        let footer = text(footerText(choice.analyses), size: 11, color: .secondaryLabelColor)
         let done = NSButton(title: l10n["Done"], target: self, action: #selector(done(_:)))
         done.keyEquivalent = "\r"
         let separator = NSBox()
@@ -205,6 +206,7 @@ final class MethodsSheetController: NSObject {
             leftScroll.bottomAnchor.constraint(equalTo: separator.topAnchor, constant: -14),
             right.topAnchor.constraint(equalTo: leftScroll.topAnchor),
             right.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
+            right.bottomAnchor.constraint(lessThanOrEqualTo: separator.topAnchor, constant: -14),
             right.widthAnchor.constraint(equalToConstant: 356),
             separator.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -219,25 +221,52 @@ final class MethodsSheetController: NSObject {
 
     // MARK: Pieces
 
-    static let warn = NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? ResultsPalette.hex(0xffb340) : ResultsPalette.hex(0xa35200)
-    }
-    static let raised = NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? ResultsPalette.hex(0x303032) : NSColor.white
-    }
-    static let windowColor = NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? ResultsPalette.hex(0x1e1e20) : ResultsPalette.hex(0xececee)
+    static let warn = ResultsPalette.dynamic(0xffb340, 0xa35200)
+    static let raised = ResultsPalette.dynamic(0x303032, 0xffffff)
+    static let windowColor = ResultsPalette.dynamic(0x1e1e20, 0xececee)
+
+    /// The paragraph in the serif face; the σ₁/σ₂ subscript digits in the system face (the serif face has none, and
+    /// the fallback spaced them widely).
+    static func paragraphText(_ string: String) -> NSAttributedString {
+        let base = NSFont.systemFont(ofSize: 12.5)
+        let serif = NSFont(descriptor: base.fontDescriptor.withDesign(.serif) ?? base.fontDescriptor, size: 12.5) ?? base
+        let style = NSMutableParagraphStyle()
+        style.lineHeightMultiple = 1.15
+        let text = NSMutableAttributedString(string: string, attributes: [
+            .font: serif, .foregroundColor: NSColor.labelColor, .paragraphStyle: style,
+        ])
+        let ns = string as NSString
+        for digit in ["₁", "₂"] {
+            var location = 0
+            while location < ns.length {
+                let found = ns.range(of: digit, options: [], range: NSRange(location: location, length: ns.length - location))
+                guard found.location != NSNotFound else { break }
+                text.addAttribute(.font, value: base, range: found)
+                location = found.location + found.length
+            }
+        }
+        return text
     }
 
-    /// A label; `width` > 0 wraps it at that width (AppKit labels need it to size their height).
+    static func textHeight(_ storage: NSTextStorage?, width: CGFloat) -> CGFloat {
+        guard let storage else { return 200 }
+        let rect = storage.boundingRect(with: NSSize(width: width, height: 10_000),
+                                        options: [.usesLineFragmentOrigin, .usesFontLeading])
+        return ceil(rect.height)
+    }
+
+    /// A label (selectable, so a value can be copied); `width` > 0 wraps it at that width.
     private func text(_ string: String, size: CGFloat, weight: NSFont.Weight = .regular,
                       color: NSColor = .labelColor, width: CGFloat = 0) -> NSTextField {
         let field = width > 0 ? NSTextField(wrappingLabelWithString: string) : NSTextField(labelWithString: string)
-        if width > 0 { field.preferredMaxLayoutWidth = width }
         field.font = NSFont.systemFont(ofSize: size, weight: weight)
         field.textColor = color
-        field.isSelectable = false
-        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.isSelectable = true
+        if width > 0 {
+            field.preferredMaxLayoutWidth = width
+            field.translatesAutoresizingMaskIntoConstraints = false
+            field.widthAnchor.constraint(equalToConstant: width).isActive = true
+        }
         return field
     }
 
@@ -253,34 +282,29 @@ final class MethodsSheetController: NSObject {
         return stack
     }
 
-    private func numbered(_ items: [String]) -> [NSView] {
-        items.enumerated().map { index, item in text("\(index + 1).  " + item, size: 12, width: 440) }
+    private func numbered(_ items: [String], width: CGFloat) -> [NSView] {
+        items.enumerated().map { index, item in text("\(index + 1).  " + item, size: 12, width: width) }
     }
 
-    private func box(_ content: NSView, radius: CGFloat) -> NSView {
-        let box = NSBox()
-        box.boxType = .custom
-        box.cornerRadius = radius
-        box.borderColor = .separatorColor
-        box.borderWidth = 0.5
-        box.fillColor = Self.raised
-        box.contentViewMargins = .zero
-        box.titlePosition = .noTitle
-        box.contentView = content
-        box.translatesAutoresizingMaskIntoConstraints = false
-        return box
+    /// A rounded card (board `.card`) holding a heading, a subtitle and `items`.
+    private func card(_ title: String, _ subtitle: String, _ items: [NSView], width: CGFloat) -> NSView {
+        let stack = column([column([heading(title), text(subtitle, size: 11, color: .secondaryLabelColor,
+                                                         width: width - 4)], spacing: 2)] + items, spacing: 6)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let card = ResultsFillView(Self.raised, radius: 9)
+        card.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 10),
+            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
+            card.widthAnchor.constraint(equalToConstant: width + 24),
+        ])
+        return card
     }
 
-    private func card(_ title: String, _ subtitle: String, _ items: [NSView]) -> NSView {
-        let stack = column([column([heading(title), text(subtitle, size: 11, color: .secondaryLabelColor, width: 440)],
-                                   spacing: 2)]
-                           + items, spacing: 6)
-        stack.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 12, right: 12)
-        return box(stack, radius: 9)
-    }
-
-    private func parameterGrid(_ a: SeriesAnalysis) -> NSView {
-        let rows = MethodsWording.parameterRows(a, zStepMicrons: model.current.zStepMicrons, l10n)
+    private func parameterGrid(_ choice: MethodsModel.Choice) -> NSView {
+        let rows = MethodsWording.parameterRows(choice.analyses, zStepMicrons: choice.zStepMicrons, l10n)
         var cells: [[NSView]] = [[l10n["Parameter"], l10n["Value"], l10n["CSV name"]].map {
             text($0, size: 11, weight: .semibold, color: .secondaryLabelColor)
         }]
@@ -295,26 +319,32 @@ final class MethodsSheetController: NSObject {
         return grid
     }
 
-    private func subtitle(_ a: SeriesAnalysis) -> String {
-        let date = a.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(locale))
-        return l10n.format("How these numbers were made · %@ · analysed %@", Self.version(a), date)
+    /// "How these numbers were made · Odak 1.1.0 (214) · analysed 8 Dec 2026, 14:32" (a date range for several).
+    private func subtitle(_ analyses: [SeriesAnalysis]) -> String {
+        let facts = MethodsText.SeriesFacts(analyses)
+        let style = Date.FormatStyle(date: .abbreviated, time: .shortened).locale(locale)
+        var date = facts.firstDate.formatted(style)
+        let last = facts.lastDate.formatted(style)
+        if last != date { date += " – " + last }
+        return l10n.format("How these numbers were made · %@ · analysed %@", Self.version(analyses), date)
     }
 
-    static func version(_ a: SeriesAnalysis) -> String {
+    static func version(_ analyses: [SeriesAnalysis]) -> String {
+        let versions = MethodsText.SeriesFacts(analyses).versions
         if let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String, !build.isEmpty,
-           a.odakVersion == LIFKit.version {
-            return "Odak \(a.odakVersion) (\(build))"
+           versions == LIFKit.version {
+            return "Odak \(versions) (\(build))"
         }
-        return "Odak \(a.odakVersion)"
+        return "Odak \(versions)"
     }
 
-    private func footerText(_ a: SeriesAnalysis) -> String {
-        "\(Self.version(a)) · auto-QC counter 3af7b6a · "
+    private func footerText(_ analyses: [SeriesAnalysis]) -> String {
+        "\(Self.version(analyses)) · auto-QC counter 3af7b6a · "
             + l10n.format("CellProfiler %@ pipeline", MethodsText.cellProfilerVersion)
     }
 
     private func choiceLabel(_ choice: MethodsModel.Choice) -> String {
-        let a = choice.analysis
+        let a = choice.analyses[0]
         return l10n.format("%@ · rThresh %@ · %lld series", a.presetName, MethodsText.decimal(a.parameters.rThresh, 2),
                            choice.subjects.count)
     }
@@ -356,12 +386,17 @@ final class MethodsSheetController: NSObject {
         model.language = sender.selectedSegment == 1 ? .tr : .en
     }
 
-    @objc private func copyText(_ sender: Any?) {
+    @objc func copyText(_ sender: Any?) {
+        guard !stale else { return }
         ResultsCenter.copy(model.fullText())
         copyButton?.title = l10n["Copied"]
+        let title = l10n["Copy Methods Text"]
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            MainActor.assumeIsolated { self?.copyButton?.title = title }
+        }
     }
 
-    @objc private func done(_ sender: Any?) { onDone() }
+    @objc func done(_ sender: Any?) { onDone() }
 }
 
 /// A top-down document view for the left column's scroll view.
@@ -369,25 +404,37 @@ private final class FlippedView: NSView {
     override var isFlipped: Bool { true }
 }
 
-/// Presents the methods sheet on a viewer window (AppKit sheet: the viewer's SwiftUI hierarchy stays untouched).
+/// The sheet's window: Escape closes it like Done.
+private final class MethodsSheetWindow: NSWindow {
+    var onCancel: () -> Void = {}
+    override func cancelOperation(_ sender: Any?) { onCancel() }
+}
+
+/// Presents the methods sheet on a viewer or the results window.
 @MainActor
 enum MethodsSheetPresenter {
     /// The sheets on screen and their controllers (kept alive while shown).
     private static var shown: [ObjectIdentifier: MethodsSheetController] = [:]
 
-    static func present(_ model: MethodsModel, on parent: NSWindow, l10n: L10n) {
+    static func present(_ model: MethodsModel, on parent: NSWindow, l10n: L10n,
+                        isCurrent: (() -> Bool)? = nil, changes: ObservableObjectPublisher? = nil) {
         guard parent.attachedSheet == nil else { return }
-        let sheet = NSWindow(contentRect: NSRect(origin: .zero, size: MethodsSheet.size), styleMask: [.titled],
-                             backing: .buffered, defer: false)
+        let available = (parent.screen ?? NSScreen.main)?.visibleFrame.height ?? MethodsSheetController.size.height
+        let height = min(MethodsSheetController.size.height, max(560, available - 60))
+        let sheet = MethodsSheetWindow(contentRect: NSRect(x: 0, y: 0, width: MethodsSheetController.size.width,
+                                                           height: height),
+                                       styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        sheet.contentMinSize = NSSize(width: MethodsSheetController.size.width, height: 560)
         let key = ObjectIdentifier(sheet)
         let controller = MethodsSheetController(model: model, l10n: l10n) { [weak parent, weak sheet] in
             if let parent, let sheet { parent.endSheet(sheet) }
-            shown[key] = nil
         }
-        controller.locale = l10n.locale
+        controller.isCurrent = isCurrent
+        if let changes { controller.observe(changes) }
+        sheet.onCancel = { [weak controller] in controller?.done(nil) }
         controller.rebuild()
         sheet.contentView = controller.view
         shown[key] = controller
-        parent.beginSheet(sheet)
+        parent.beginSheet(sheet) { _ in MainActor.assumeIsolated { shown[key] = nil } }
     }
 }

@@ -1,39 +1,17 @@
-import SwiftUI
 import AppKit
 import Combine
 import OdakCore
 
-/// The results table: an `NSOutlineView` (AppKit keeps the binary small, draws only the rows in view and brings
-/// keyboard navigation, type-select, column sorting and accessibility with it). Conditions are the top level,
-/// series under them (summary rows, bold, with an editable condition combo box offering the labels in use), cells
-/// under their series. ↑/↓ move, ←/→ collapse/expand, Space toggles, Return or a double-click reveals the row in
-/// the viewer, ⌘C copies the selected rows (all rows when none), the context menu has Copy Row, Reveal in Viewer
-/// and Export CSV…. State (sort, collapsed groups, selection) lives in `ResultsModel`.
-struct ResultsTableView: NSViewRepresentable {
-    let model: ResultsModel
-
-    func makeCoordinator() -> ResultsOutlineController { ResultsOutlineController(model: model) }
-
-    func makeNSView(context: Context) -> NSScrollView {
-        context.coordinator.l10n = context.environment.l10n
-        context.coordinator.locale = context.environment.locale
-        return context.coordinator.scroll
-    }
-
-    func updateNSView(_ view: NSScrollView, context: Context) {
-        context.coordinator.update(l10n: context.environment.l10n, locale: context.environment.locale)
-    }
-}
-
-/// The outline view with the table's keys.
+/// The outline view with the table's keys: Return reveals a cell row in the viewer and edits a series row's
+/// condition label, ⌘Return always reveals, Space opens or closes a group, ⌘C copies.
 final class ResultsOutlineView: NSOutlineView {
-    var onReturn: () -> Void = {}
+    var onReturn: (_ command: Bool) -> Void = { _ in }
     var onSpace: () -> Void = {}
     var onCopy: () -> Void = {}
 
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
-        case 36, 76: onReturn()
+        case 36, 76: onReturn(event.modifierFlags.contains(.command))
         case 49: onSpace()
         default: super.keyDown(with: event)
         }
@@ -59,6 +37,16 @@ final class ResultsRowView: NSTableRowView {
     }
 }
 
+/// A series row's condition label editor; it knows its series, so a commit after the table reloaded (the row
+/// gone or reused) still goes to the right series.
+final class ResultsConditionBox: NSComboBox {
+    var seriesID = ""
+}
+
+/// The results table: an `NSOutlineView` (small binary, draws only the rows in view, native keyboard navigation,
+/// type-select, column sorting and accessibility). Conditions are the top level, series under them (summary rows,
+/// bold, with an editable condition combo box offering the labels in use), cells under their series. State (sort,
+/// collapsed groups, selection) lives in `ResultsModel`; this controller syncs both ways, touching only what changed.
 @MainActor
 final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     final class Node: NSObject {
@@ -78,23 +66,26 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
         }
     }
 
-    static let groupColor = NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? ResultsPalette.hex(0x2a2a2c) : ResultsPalette.hex(0xe6e6e9)
-    }
+    static let groupColor = ResultsPalette.dynamic(0x2a2a2c, 0xe6e6e9)
+    static let conditionColumn = NSUserInterfaceItemIdentifier(ResultsModel.Column.condition.rawValue)
 
     let model: ResultsModel
     let outline = ResultsOutlineView()
     let scroll = NSScrollView()
     var l10n = L10n(code: "en")
     var locale = Locale(identifier: "en")
+    /// Announces a notice (VoiceOver) and shows it in the status bar.
+    var announce: (String) -> Void = { _ in }
     private var roots: [Node] = []
-    private var nodes: [String: Node] = [:]
     private var shownRevision = -1
     private var syncing = false
     private var observation: AnyCancellable?
     private var pending = false
-    /// The collapsed sets last applied to the outline (expansion is redone only when they change).
-    private var appliedCollapse: (series: Set<String>, conditions: Set<String>)?
+    /// The model state last applied to (or read from) the outline: only differences are applied.
+    private var appliedSeries: Set<String>?
+    private var appliedConditions: Set<String>?
+    private var appliedSelection: Set<String> = []
+    private var appliedCursor: String?
 
     init(model: ResultsModel) {
         self.model = model
@@ -124,12 +115,17 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
         outline.delegate = self
         outline.target = self
         outline.doubleAction = #selector(doubleClicked(_:))
-        outline.onReturn = { [weak self] in self?.revealSelection() }
+        outline.onReturn = { [weak self] command in self?.returnPressed(command: command) }
         outline.onSpace = { [weak self] in self?.toggleSelection() }
         outline.onCopy = { [weak self] in self?.copy(header: true) }
         let menu = NSMenu()
         menu.delegate = self
         outline.menu = menu
+        let headerMenu = NSMenu()
+        let original = NSMenuItem(title: "Original Order", action: #selector(originalOrder(_:)), keyEquivalent: "")
+        original.target = self
+        headerMenu.addItem(original)
+        outline.headerView?.menu = headerMenu
         scroll.documentView = outline
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -143,19 +139,23 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
     // MARK: Model → view
 
     func update(l10n: L10n, locale: Locale) {
-        let changed = l10n != self.l10n || locale != self.locale
+        let first = outline.tableColumns.first?.title.isEmpty ?? true
+        guard first || l10n != self.l10n || locale != self.locale else { return }
         self.l10n = l10n
         self.locale = locale
-        if changed || outline.tableColumns.first?.headerCell.stringValue.isEmpty == true {
-            for column in outline.tableColumns {
-                guard let c = ResultsModel.Column(rawValue: column.identifier.rawValue) else { continue }
-                column.title = ResultsModel.columnTitle(c, l10n)
-                column.headerToolTip = column.title
-            }
-            outline.setAccessibilityLabel(l10n["Results"])
-            outline.reloadData()
-            applyState()
+        for column in outline.tableColumns {
+            guard let c = ResultsModel.Column(rawValue: column.identifier.rawValue) else { continue }
+            column.title = ResultsModel.columnTitle(c, l10n)
+            column.headerToolTip = column.title
         }
+        outline.headerView?.menu?.items.first?.title = l10n["Original Order"]
+        outline.setAccessibilityLabel(l10n["Results"])
+        outline.reloadData()
+        appliedSeries = nil
+        appliedConditions = nil
+        appliedSelection = []
+        appliedCursor = nil
+        applyState()
     }
 
     private func scheduleSync() {
@@ -165,75 +165,93 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.pending = false
-                if self.model.revision != self.shownRevision { self.reload() } else { self.applyState() }
+                self.sync()
             }
         }
     }
 
+    /// Applies the model now (tests; otherwise once per main-actor turn after a change).
+    func sync() {
+        if model.revision != shownRevision { reload() } else { applyState() }
+    }
+
     private func reload() {
         shownRevision = model.revision
-        var map: [String: Node] = [:]
         roots = model.sections.enumerated().map { si, section in
             let node = Node(id: ResultsLine.condition(section.condition), level: 0, section: si)
             node.children = section.series.enumerated().map { gi, group in
                 let series = Node(id: ResultsLine.series(group.key), level: 1, section: si, group: gi)
                 series.children = group.rows.enumerated().map { ri, row in
-                    let cell = Node(id: ResultsLine.cell(group.key, row.cell), level: 2, section: si, group: gi, row: ri)
-                    map[cell.id] = cell
-                    return cell
+                    Node(id: ResultsLine.cell(group.key, row.cell), level: 2, section: si, group: gi, row: ri)
                 }
-                map[series.id] = series
                 return series
             }
-            map[node.id] = node
             return node
         }
-        nodes = map
         syncing = true
         outline.reloadData()
         syncing = false
-        appliedCollapse = nil
+        appliedSeries = nil
+        appliedConditions = nil
+        appliedSelection = []
+        appliedCursor = nil
         applyState()
     }
 
-    /// Expansion, selection and the sort indicator from the model.
+    /// Expansion, selection and the sort indicator from the model, changing only what differs from the outline.
     private func applyState() {
         syncing = true
         defer { syncing = false }
-        let collapse = (series: model.collapsedSeries, conditions: model.collapsedConditions)
-        if appliedCollapse?.series != collapse.series || appliedCollapse?.conditions != collapse.conditions {
-            appliedCollapse = collapse
-            for root in roots {
-                let rootOpen = !(model.sections.indices.contains(root.section)
-                                 && collapse.conditions.contains(model.sections[root.section].condition))
-                // A series' state is set while its condition is open, then the condition is closed if it should be.
-                if !outline.isItemExpanded(root) { outline.expandItem(root) }
-                for series in root.children {
-                    let open = !collapse.series.contains(series.id)
-                    if open != outline.isItemExpanded(series) {
-                        if open { outline.expandItem(series) } else { outline.collapseItem(series) }
-                    }
+        let series = model.collapsedSeries, conditions = model.collapsedConditions
+        if series != appliedSeries || conditions != appliedConditions {
+            NSAnimationContext.beginGrouping()
+            NSAnimationContext.current.duration = 0
+            for root in roots where model.sections.indices.contains(root.section) {
+                let open = !conditions.contains(model.sections[root.section].condition)
+                if open {
+                    if !outline.isItemExpanded(root) { outline.expandItem(root) }
+                    applySeriesState(of: root)
+                } else if outline.isItemExpanded(root) {
+                    outline.collapseItem(root)
                 }
-                if !rootOpen { outline.collapseItem(root) }
             }
+            NSAnimationContext.endGrouping()
+            appliedSeries = series
+            appliedConditions = conditions
         }
-        var rows = IndexSet()
-        for id in model.selection {
-            if let node = nodes[id] {
-                let row = outline.row(forItem: node)
-                if row >= 0 { rows.insert(row) }
+        // Selection: one pass over the shown rows, only when the model's selection is not the outline's own.
+        if model.selection != appliedSelection || model.cursor != appliedCursor {
+            var rows = IndexSet()
+            var cursorRow = -1
+            if !model.selection.isEmpty || model.cursor != nil {
+                for row in 0..<outline.numberOfRows {
+                    guard let node = outline.item(atRow: row) as? Node else { continue }
+                    if model.selection.contains(node.id) { rows.insert(row) }
+                    if node.id == model.cursor { cursorRow = row }
+                }
             }
-        }
-        if rows != outline.selectedRowIndexes { outline.selectRowIndexes(rows, byExtendingSelection: false) }
-        if let cursor = model.cursor, let node = nodes[cursor] {
-            let row = outline.row(forItem: node)
-            let visible = outline.rows(in: outline.visibleRect)
-            if row >= 0, !(visible.location..<(visible.location + visible.length)).contains(row) {
-                outline.scrollRowToVisible(row)
+            if rows != outline.selectedRowIndexes { outline.selectRowIndexes(rows, byExtendingSelection: false) }
+            if cursorRow >= 0 {
+                let visible = outline.rows(in: outline.visibleRect)
+                if !(visible.location..<(visible.location + visible.length)).contains(cursorRow) {
+                    outline.scrollRowToVisible(cursorRow)
+                }
             }
+            appliedSelection = model.selection
+            appliedCursor = model.cursor
         }
         let descriptors = model.sort.map { [NSSortDescriptor(key: $0.column.rawValue, ascending: $0.ascending)] } ?? []
         if outline.sortDescriptors != descriptors { outline.sortDescriptors = descriptors }
+    }
+
+    /// Opens or closes the series of an open condition as the model says.
+    private func applySeriesState(of root: Node) {
+        for series in root.children {
+            let open = !model.collapsedSeries.contains(series.id)
+            if open != outline.isItemExpanded(series) {
+                if open { outline.expandItem(series) } else { outline.collapseItem(series) }
+            }
+        }
     }
 
     // MARK: Data source
@@ -277,30 +295,39 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
             switch column {
             case .image: return label(section.condition, column, weight: .semibold)
             case .series:
-                return label(l10n.format("%lld series", section.series.count) + " · "
-                             + l10n.format("%lld cells", section.cells), column, secondary: true, size: 11)
+                var text = l10n.format("%lld series", section.series.count) + " · "
+                    + l10n.format("%lld cells", section.cells)
+                let sets = section.parameterSets
+                if sets > 1 { text += "  ⚠︎ " + l10n.format("%lld parameter sets", sets) }
+                let view = label(text, column, secondary: true, size: 11)
+                if sets > 1 {
+                    view.textField?.textColor = MethodsSheetController.warn
+                    view.toolTip = l10n["The series in this condition were counted with different parameters; its pooled numbers mix methods."]
+                }
+                return view
             default: return nil
             }
         case 1:
             guard section.series.indices.contains(node.group) else { return nil }
-            let group = section.series[node.group]
-            let s = group.summary
-            if column == .condition { return conditionBox(group) }
+            let g = section.series[node.group]
+            if column == .condition { return conditionBox(g) }
             let text: String
             switch column {
-            case .image: text = s.file
-            case .series: text = s.seriesName
-            case .slice: text = String(s.slice)
-            case .cell: text = "Σ \(s.cells)"
-            case .area: text = format.area(s.areaMicrons2)
-            case .yellow: text = format.int(s.yellow)
-            case .red: text = format.int(s.red)
-            case .black: text = format.int(s.black)
-            case .total: text = format.int(s.total)
-            case .ratio: text = format.ratio(s.ratio)
-            case .condition: text = s.condition
+            case .image: text = g.file
+            case .series: text = g.seriesName
+            case .slice: text = String(g.slice)
+            case .cell: text = "Σ \(g.cells)"
+            case .area: text = format.area(g.areaMicrons2)
+            case .yellow: text = format.int(g.yellow)
+            case .red: text = format.int(g.red)
+            case .black: text = format.int(g.black)
+            case .total: text = format.int(g.total)
+            case .ratio: text = format.ratio(g.ratio)
+            case .condition: text = g.condition
             }
-            return label(text, column, weight: column == .image ? .medium : .semibold)
+            let view = label(text, column, weight: column == .image ? .medium : .semibold)
+            if column == .cell { view.textField?.setAccessibilityLabel(l10n.format("%lld cells", g.cells)) }
+            return view
         default:
             guard section.series.indices.contains(node.group),
                   section.series[node.group].rows.indices.contains(node.row) else { return nil }
@@ -322,7 +349,7 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
     }
 
     private func label(_ text: String, _ column: ResultsModel.Column, weight: NSFont.Weight = .regular,
-                       secondary: Bool = false, size: CGFloat = 12) -> NSView {
+                       secondary: Bool = false, size: CGFloat = 12) -> NSTableCellView {
         let id = NSUserInterfaceItemIdentifier("label")
         let cell = outline.makeView(withIdentifier: id, owner: nil) as? NSTableCellView ?? {
             let cell = NSTableCellView()
@@ -339,8 +366,10 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
             ])
             return cell
         }()
+        cell.toolTip = nil
         let field = cell.textField
         field?.stringValue = text
+        field?.setAccessibilityLabel(nil)
         let numeric = ResultsColumns.isNumeric(column)
         field?.alignment = numeric ? .right : .left
         field?.font = numeric ? NSFont.monospacedDigitSystemFont(ofSize: size - 0.5, weight: weight)
@@ -351,33 +380,43 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
 
     private func conditionBox(_ group: ResultsModel.SeriesGroup) -> NSView {
         let id = NSUserInterfaceItemIdentifier("condition")
-        let box = outline.makeView(withIdentifier: id, owner: nil) as? NSComboBox ?? {
-            let box = NSComboBox()
+        let box = outline.makeView(withIdentifier: id, owner: nil) as? ResultsConditionBox ?? {
+            let box = ResultsConditionBox()
             box.identifier = id
             box.controlSize = .small
-            box.font = .systemFont(ofSize: 12)
+            box.font = NSFont.systemFont(ofSize: 12)
             box.completes = true
             box.isButtonBordered = false
             box.target = self
             box.action = #selector(conditionEdited(_:))
+            // Leaving the field saves too, not only Return.
+            (box.cell as? NSComboBoxCell)?.sendsActionOnEndEditing = true
             return box
         }()
+        box.seriesID = ResultsLine.series(group.key)
         box.removeAllItems()
         box.addItems(withObjectValues: model.conditionSuggestions)
-        box.stringValue = group.summary.condition
+        box.stringValue = group.condition
         box.toolTip = l10n["Existing labels"]
-        box.setAccessibilityLabel(l10n.format("Condition label for %@", group.summary.seriesName))
+        box.setAccessibilityLabel(l10n.format("Condition label for %@", group.seriesName))
         return box
     }
 
-    @objc private func conditionEdited(_ sender: NSComboBox) {
-        let row = outline.row(for: sender)
-        guard row >= 0, let node = outline.item(atRow: row) as? Node,
-              case .series(let key)? = ResultsLine.parse(node.id) else { return }
-        let value = sender.stringValue
-        guard value.trimmingCharacters(in: .whitespacesAndNewlines)
-                != model.sections[node.section].series[node.group].summary.condition else { return }
+    @objc func conditionEdited(_ sender: NSComboBox) {
+        guard let box = sender as? ResultsConditionBox, case .series(let key)? = ResultsLine.parse(box.seriesID),
+              let current = model.condition(of: key) else { return }
+        let value = box.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value != current else { return }
         model.setCondition(value, for: key)
+        announce(l10n.format("Condition label set to %@", value.isEmpty ? l10n["the default"] : value))
+    }
+
+    /// Edit Condition Label…: focuses the series row's condition field.
+    func editCondition(row: Int) {
+        guard row >= 0, let node = outline.item(atRow: row) as? Node, node.level == 1,
+              let column = outline.tableColumns.firstIndex(where: { $0.identifier == Self.conditionColumn }),
+              let box = outline.view(atColumn: column, row: row, makeIfNecessary: true) as? NSComboBox else { return }
+        outline.window?.makeFirstResponder(box)
     }
 
     // MARK: View → model
@@ -388,12 +427,12 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
         for row in outline.selectedRowIndexes {
             if let node = outline.item(atRow: row) as? Node { ids.insert(node.id) }
         }
-        syncing = true
+        let cursor = outline.selectedRow >= 0 ? (outline.item(atRow: outline.selectedRow) as? Node)?.id : nil
+        // Recorded as applied, so the model's change notification does not walk the rows back.
+        appliedSelection = ids
+        appliedCursor = cursor ?? model.cursor
         model.selection = ids
-        if outline.selectedRow >= 0, let node = outline.item(atRow: outline.selectedRow) as? Node {
-            model.cursor = node.id
-        }
-        syncing = false
+        if let cursor { model.cursor = cursor }
     }
 
     func outlineViewItemDidExpand(_ notification: Notification) { expansionChanged(notification, expanded: true) }
@@ -402,6 +441,14 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
     private func expansionChanged(_ notification: Notification, expanded: Bool) {
         guard !syncing, let node = notification.userInfo?["NSObject"] as? Node else { return }
         model.setExpanded(node.id, expanded)
+        if node.level == 0, expanded {
+            // Its series open or closed as they were.
+            syncing = true
+            applySeriesState(of: node)
+            syncing = false
+        }
+        appliedSeries = model.collapsedSeries
+        appliedConditions = model.collapsedConditions
     }
 
     @objc private func doubleClicked(_ sender: Any?) {
@@ -410,9 +457,13 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
         model.reveal(node.id)
     }
 
-    private func revealSelection() {
+    private func returnPressed(command: Bool) {
         guard outline.selectedRow >= 0, let node = outline.item(atRow: outline.selectedRow) as? Node else { return }
-        model.reveal(node.id)
+        if node.level == 1, !command {
+            editCondition(row: outline.selectedRow)
+        } else {
+            model.reveal(node.id)
+        }
     }
 
     private func toggleSelection() {
@@ -425,7 +476,7 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
         ResultsCenter.copy(model.tsv(l10n: l10n, onlySelected: !model.selection.isEmpty, header: header))
     }
 
-    // MARK: Context menu
+    // MARK: Menus
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
@@ -437,13 +488,14 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
         func item(_ title: String, _ action: Selector) -> NSMenuItem {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
+            item.representedObject = row
             return item
         }
         menu.addItem(item(l10n["Copy Row"], #selector(copyRows(_:))))
         let reveal = item(l10n["Reveal in Viewer"], #selector(revealClicked(_:)))
         reveal.isEnabled = node.level > 0
-        reveal.representedObject = node.id
         menu.addItem(reveal)
+        if node.level == 1 { menu.addItem(item(l10n["Edit Condition Label…"], #selector(editClicked(_:)))) }
         menu.addItem(.separator())
         menu.addItem(item(l10n["Export CSV…"], #selector(exportClicked(_:))))
         menu.autoenablesItems = false
@@ -452,10 +504,17 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
     @objc private func copyRows(_ sender: Any?) { copy(header: false) }
 
     @objc private func revealClicked(_ sender: NSMenuItem) {
-        if let id = sender.representedObject as? String { model.reveal(id) }
+        guard let row = sender.representedObject as? Int, let node = outline.item(atRow: row) as? Node else { return }
+        model.reveal(node.id)
+    }
+
+    @objc private func editClicked(_ sender: NSMenuItem) {
+        if let row = sender.representedObject as? Int { editCondition(row: row) }
     }
 
     @objc private func exportClicked(_ sender: Any?) {
         ResultsCenter.shared.exportCSV(l10n: l10n, parent: outline.window)
     }
+
+    @objc private func originalOrder(_ sender: Any?) { model.sort = nil }
 }

@@ -10,32 +10,40 @@ public struct MethodsSubject: Sendable {
     public var analysis: SeriesAnalysis
     /// Z step, µm (the parameter table's "z 3.00 µm"); nil when unknown.
     public var zStepMicrons: Double?
+    /// Where the analysis lives (to tell when it changed under an open sheet); nil in tests.
+    public var key: ResultsSeriesKey?
 
-    public init(file: String, analysis: SeriesAnalysis, zStepMicrons: Double? = nil) {
+    public init(file: String, analysis: SeriesAnalysis, zStepMicrons: Double? = nil, key: ResultsSeriesKey? = nil) {
         self.file = file
         self.analysis = analysis
         self.zStepMicrons = zStepMicrons
+        self.key = key
     }
 
     public init(_ source: ResultsSource) {
-        self.init(file: source.item.file, analysis: source.item.analysis, zStepMicrons: source.zStepMicrons)
+        self.init(file: source.item.file, analysis: source.item.analysis, zStepMicrons: source.zStepMicrons,
+                  key: source.key)
     }
 }
 
-/// The methods sheet's state (MethodsSheet board): which analysis it describes and in which language the
-/// paragraph is written. Series analysed with the same parameters (preset, puncta and segmentation values,
-/// channel roles, cell origin) are described together: the text is the first one's, with the manual edits of all
-/// of them added up, so the paragraph discloses every hand correction. Series with other parameters get their own
-/// entry in a picker; a note says when the series were analysed with different presets.
+/// The methods sheet's state (MethodsSheet board): which analyses it describes and in which language. Series
+/// analysed with the same parameters (preset, puncta and segmentation values, channel roles, cell origin) are
+/// described together: what differs between them (slices, pixel sizes, Odak versions, dates) is written as ranges
+/// and their manual edits are added up (`MethodsText.paragraph(for: [SeriesAnalysis])`), so the text holds for each
+/// of them. Series with other parameters get their own entry ("choice"); `allChoicesText` describes every choice.
 @MainActor
 public final class MethodsModel: ObservableObject {
     public struct Choice: Identifiable, Sendable {
         public let id: Int
         public let subjects: [MethodsSubject]
-        /// The first subject's analysis with the manual edits of all subjects summed.
-        public let analysis: SeriesAnalysis
-        public var zStepMicrons: Double? { subjects.first?.zStepMicrons }
-        public var first: MethodsSubject { subjects[0] }
+        public var analyses: [SeriesAnalysis] { subjects.map(\.analysis) }
+        /// The first analysis with the edits of all summed (cell lines and the edit line).
+        public var analysis: SeriesAnalysis {
+            var a = subjects[0].analysis
+            a.edits = MethodsText.SeriesFacts(analyses).edits
+            return a
+        }
+        public var zStepMicrons: Double? { subjects.count == 1 ? subjects[0].zStepMicrons : nil }
     }
 
     public enum Language: String, CaseIterable, Sendable { case en, tr }
@@ -43,8 +51,7 @@ public final class MethodsModel: ObservableObject {
     public let subjects: [MethodsSubject]
     public let choices: [Choice]
     public var choiceIndex = 0 { willSet { objectWillChange.send() } }
-    /// The paragraph's language (the sheet's "Text language"; English by default: methods are mostly written in
-    /// English).
+    /// The paragraph's language (English by default: methods are mostly written in English).
     public var language: Language = .en { willSet { objectWillChange.send() } }
 
     /// `subjects` must not be empty.
@@ -65,21 +72,33 @@ public final class MethodsModel: ObservableObject {
     public var presetsDiffer: Bool { presetNames.count > 1 }
 
     public func paragraph(_ language: Language? = nil) -> String {
-        Self.paragraph(for: analysis, language: language ?? self.language)
+        Self.paragraph(for: current.analyses, language: language ?? self.language)
     }
 
-    /// The paragraph and the reference list ("Copy Methods Text").
+    /// The paragraph and the reference list of the current choice (the sheet's Copy Methods Text).
     public func fullText(_ language: Language? = nil) -> String {
-        Self.fullText(for: analysis, language: language ?? self.language)
+        Self.withReferences(paragraph(language), language ?? self.language)
     }
 
-    public static func paragraph(for a: SeriesAnalysis, language: Language) -> String {
-        language == .tr ? MethodsWording.turkishParagraph(for: a) : MethodsText.paragraph(for: a)
+    /// Every choice: one paragraph each, headed by the series it covers and its preset and red/green threshold, then
+    /// the references once (Copy Methods Text without the sheet, when the series differ in parameters).
+    public func allChoicesText(_ language: Language = .en, l10n: L10n) -> String {
+        guard choices.count > 1 else { return fullText(language) }
+        let parts = choices.map { choice -> String in
+            let names = choice.subjects.map { "\($0.analysis.seriesName) (\($0.file))" }.joined(separator: ", ")
+            let head = l10n.format("Series %@ — preset %@, rThresh %@:", names, choice.analyses[0].presetName,
+                                   MethodsText.decimal(choice.analyses[0].parameters.rThresh, 2))
+            return head + "\n" + Self.paragraph(for: choice.analyses, language: language)
+        }
+        return Self.withReferences(parts.joined(separator: "\n\n"), language)
     }
 
-    public static func fullText(for a: SeriesAnalysis, language: Language) -> String {
-        guard language == .tr else { return MethodsText.fullText(for: a) }
-        return MethodsWording.turkishParagraph(for: a) + "\n\nKaynaklar\n"
+    public static func paragraph(for analyses: [SeriesAnalysis], language: Language) -> String {
+        language == .tr ? MethodsWording.turkishParagraph(for: analyses) : MethodsText.paragraph(for: analyses)
+    }
+
+    static func withReferences(_ text: String, _ language: Language) -> String {
+        text + (language == .tr ? "\n\nKaynaklar\n" : "\n\nReferences\n")
             + MethodsText.references.map(\.citation).joined(separator: "\n")
     }
 
@@ -111,47 +130,13 @@ public final class MethodsModel: ObservableObject {
                 members.append([s])
             }
         }
-        return members.enumerated().map { index, list in
-            var a = list[0].analysis
-            var edits = EditSummary()
-            for s in list {
-                let e = s.analysis.edits
-                edits.deleted += e.deleted
-                edits.merged += e.merged
-                edits.split += e.split
-                edits.addedByClick += e.addedByClick
-                edits.addedByDrawing += e.addedByDrawing
-                edits.outlinesEdited += e.outlinesEdited
-            }
-            a.edits = edits
-            return Choice(id: index, subjects: list, analysis: a)
-        }
+        return members.enumerated().map { Choice(id: $0.offset, subjects: $0.element) }
     }
 }
 
-/// The methods sheet's localised wording: steps, cell lines, the manual-edit line, the parameter table and the
-/// Turkish paragraph. Numbers are written as in the paragraph and the CSV ("." decimals) in every language.
+/// The methods sheet's localised wording that the core does not have (cell lines, the edit line) and the Turkish
+/// paragraph. Numbers are written as in the paragraph and the CSV ("." decimals) in every language.
 enum MethodsWording {
-    static func microns(_ value: Double, _ decimals: Int = 2) -> String {
-        MethodsText.decimal(value, decimals) + " µm"
-    }
-
-    static func steps(_ a: SeriesAnalysis, _ l10n: L10n) -> [String] {
-        let p = a.parameters
-        return [
-            l10n["Median filter, radius 1 px, on all channels"],
-            l10n.format("Difference of Gaussians on median-filtered mRFP: σ₁ %@, σ₂ %@ (%@ × spot size)",
-                        microns(p.spotSizeMicrons), microns(p.spotSizeMicrons * PunctaParameters.dogMultiplier),
-                        MethodsText.number(PunctaParameters.dogMultiplier)),
-            l10n.format("Peak threshold = %@ × SD of the whole DoG image", MethodsText.number(p.peakNstd)),
-            l10n["Local maxima of the DoG inside each cell, prominence ≥ peak threshold"],
-            l10n.format("Red minimum per cell = mean + %@ × SD of median-filtered mRFP in that cell",
-                        MethodsText.number(p.redMinimumSD)),
-            l10n.format("Each maximum: R < red minimum → black; R > G × %@ → red-only; else yellow",
-                        MethodsText.decimal(p.rThresh, 2)),
-        ]
-    }
-
     static func channel(_ index: Int?, _ l10n: L10n) -> String {
         index.map { l10n.format("Ch%lld", $0 + 1) } ?? "—"
     }
@@ -205,51 +190,55 @@ enum MethodsWording {
         let key: String
     }
 
-    static func parameterRows(_ a: SeriesAnalysis, zStepMicrons: Double?, _ l10n: L10n) -> [ParameterRow] {
-        let p = a.parameters
-        var slice = l10n.format("%lld of %lld", a.z + 1, a.depth)
-        if let step = zStepMicrons, a.depth > 1 {
-            slice += " · z " + microns(Double(a.z) * step)
+    /// The parameter table (the core's, worded in the UI language); the preset row says when its red/green threshold
+    /// was confirmed in the ratio helper.
+    static func parameterRows(_ analyses: [SeriesAnalysis], zStepMicrons: Double?, _ l10n: L10n,
+                              presets: AnalysisPresetStore = .shared) -> [ParameterRow] {
+        let localized: MethodsText.Localizer = { l10n[$0] }
+        return MethodsText.parameters(for: analyses, zStepMicrons: zStepMicrons, localized: localized).map { row in
+            var value = row.value
+            if row.key == "preset", presets.preset(named: value)?.rThreshConfirmed == true {
+                value += " " + l10n["(rThresh confirmed)"]
+            }
+            return ParameterRow(label: row.label, value: value, key: row.key)
         }
-        var roles: [String] = []
-        if let n = a.roles.nuclei { roles.append(l10n["Nuclei"] + " " + channel(n, l10n)) }
-        if let r = a.roles.red { roles.append("mRFP " + channel(r, l10n)) }
-        if let g = a.roles.green { roles.append("GFP " + channel(g, l10n)) }
-        return [
-            ParameterRow(label: l10n["Spot size"], value: microns(p.spotSizeMicrons), key: "spotSize"),
-            ParameterRow(label: l10n["Spot sensitivity"], value: MethodsText.decimal(p.peakNstd, 1) + " " + l10n["SD"],
-                         key: "peakNstd"),
-            ParameterRow(label: l10n["Dim-spot cutoff"], value: MethodsText.decimal(p.redMinimumSD, 1) + " " + l10n["SD"],
-                         key: "redMinimumSD"),
-            ParameterRow(label: l10n["Red/green threshold"], value: MethodsText.decimal(p.rThresh, 2), key: "rThresh"),
-            ParameterRow(label: l10n["Median radius"], value: "1 px · " + l10n["fixed"], key: "medianRadius"),
-            ParameterRow(label: l10n["DoG multiplier"],
-                         value: MethodsText.number(PunctaParameters.dogMultiplier) + " · " + l10n["fixed"],
-                         key: "DoGmultiplier"),
-            ParameterRow(label: l10n["Propagation λ"], value: MethodsText.number(a.segmentation.propagationLambda),
-                         key: "lambda"),
-            ParameterRow(label: l10n["Pixel size"], value: microns(a.pixelSizeMicrons, 3), key: "pixelSize"),
-            ParameterRow(label: l10n["Slice"], value: slice, key: "slice"),
-            ParameterRow(label: l10n["Channels"], value: roles.joined(separator: " · "), key: "channels"),
-            ParameterRow(label: l10n["Preset"], value: a.presetName, key: "preset"),
-        ]
+    }
+
+    static func steps(_ a: SeriesAnalysis, _ l10n: L10n) -> [String] {
+        MethodsText.steps(for: a, localized: { l10n[$0] })
+    }
+
+    static func microns(_ value: Double, _ decimals: Int = 2) -> String {
+        MethodsText.microns(value, decimals: decimals)
     }
 
     // MARK: Turkish paragraph
 
     /// The methods paragraph in Turkish: the same facts and numbers as `MethodsText.paragraph`.
-    static func turkishParagraph(for a: SeriesAnalysis) -> String {
+    static func turkishParagraph(for a: SeriesAnalysis) -> String { turkishParagraph(for: [a]) }
+
+    /// Analyses with the same parameters (the first one's values; slices, pixel sizes and versions as ranges, edits
+    /// summed), as `MethodsText.paragraph(for:)`.
+    static func turkishParagraph(for analyses: [SeriesAnalysis]) -> String {
+        guard var a = analyses.first else { return "" }
+        let facts = MethodsText.SeriesFacts(analyses)
+        a.edits = facts.edits
         let p = a.parameters
         let s = a.segmentation
-        var text = "Noktacıklar, Odak \(a.odakVersion) ile auto-QC counter’ın (Singh, Ball & Ganley, 2020; "
+        var text = "Noktalar, Odak \(facts.versions) ile auto-QC counter’ın (Singh, Ball & Ganley, 2020; "
             + "doi:10.17504/protocols.io.bnzamf2e; \(MethodsText.macroSource)) bir uyarlaması kullanılarak sayıldı. "
-        text += "Tek bir konfokal kesitte (\(a.depth) kesitin \(a.z + 1).’si; piksel boyutu "
-            + "\(microns(a.pixelSizeMicrons, 3))) tüm kanallara medyan filtre (yarıçap 1 px) uygulandı. "
-        text += "Noktacıklar mRFP kanalında, Gauss farkı görüntüsünün (σ₁ = \(microns(p.spotSizeMicrons)), σ₂ = "
+        if facts.count == 1 {
+            text += "Tek bir konfokal kesitte (kesit \(a.z + 1)/\(a.depth); piksel boyutu \(facts.pixelSize)) tüm "
+                + "kanallara medyan filtre (yarıçap 1 px) uygulandı. "
+        } else {
+            text += "Her görüntünün tek bir konfokal kesitinde (\(facts.count) görüntü; kesit \(facts.slices)/"
+                + "\(facts.depths); piksel boyutu \(facts.pixelSize)) tüm kanallara medyan filtre (yarıçap 1 px) uygulandı. "
+        }
+        text += "Noktalar mRFP kanalında, Gauss farkı görüntüsünün (σ₁ = \(microns(p.spotSizeMicrons)), σ₂ = "
             + "\(microns(p.spotSizeMicrons * PunctaParameters.dogMultiplier))) en az \(MethodsText.number(p.peakNstd)) SS "
             + "belirginliğe sahip yerel maksimumları olarak saptandı. "
         text += "Her hücrede mRFP değeri hücre ortalaması + \(MethodsText.number(p.redMinimumSD)) SS’nin altında kalan "
-            + "noktacıklar reddedildi; kalanlar mRFP > \(MethodsText.decimal(p.rThresh, 1)) × GFP ise yalnız kırmızı "
+            + "noktalar reddedildi; kalanlar mRFP > \(MethodsText.decimal(p.rThresh, 1)) × GFP ise yalnız kırmızı "
             + "(otolizozom), değilse sarı (otofagozom) olarak sınıflandırıldı. "
         switch a.cellOrigin {
         case .nuclei:
@@ -269,7 +258,7 @@ enum MethodsWording {
             if e.addedByClick > 0 {
                 how.append("\(e.addedByClick) hücre bir tıklamadan, mRFP + GFP görüntüsü üzerinde yayılımla "
                     + "(λ = \(MethodsText.number(s.propagationLambda)), \(MethodsText.number(s.maxClickRadiusMicrons)) µm "
-                    + "içinde; Jones ve ark., 2005) çıkarıldı")
+                    + "içinde; Jones ve ark., 2005) belirlendi")
             }
             if e.addedByDrawing > 0 { how.append("\(e.addedByDrawing) hücre elle çizildi") }
             text += "Hücreler elle işaretlendi" + (how.isEmpty ? "." : ": " + turkishList(how) + ".")
@@ -281,7 +270,7 @@ enum MethodsWording {
 
     static func turkishEditParts(_ e: EditSummary, includeAdded: Bool) -> [String] {
         var parts: [String] = []
-        if e.deleted > 0 { parts.append("\(e.deleted) hücre çıkarıldı") }
+        if e.deleted > 0 { parts.append("\(e.deleted) hücre silindi") }
         if e.merged > 0 { parts.append("\(e.merged) birleştirme yapıldı") }
         if e.split > 0 { parts.append("\(e.split) hücre bölündü") }
         if includeAdded, e.added > 0 { parts.append("\(e.added) hücre eklendi") }

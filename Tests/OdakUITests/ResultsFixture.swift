@@ -15,13 +15,15 @@ enum ResultsFixture {
                          width: Int = 128, height: Int = 128, pixelSize: Double = 1,
                          preset: String = AnalysisPreset.defaultName,
                          parameters: PunctaParameters = PunctaParameters(), edits: EditSummary = EditSummary(),
-                         origin: CellOrigin = .nuclei) -> SeriesAnalysis {
-        let columns = max(1, width / 16)
+                         origin: CellOrigin = .nuclei, cellSpacing: Int = 16, cellSize: Int = 8,
+                         version: String = "1.1.0", date: Date = ResultsFixture.date) -> SeriesAnalysis {
+        let columns = max(1, width / cellSpacing)
         var records: [CellRecord] = []
         var spots: [Spot] = []
         for (k, c) in cells.enumerated() {
-            let x0 = (k % columns) * 16, y0 = ((k / columns) * 16) % max(16, height - 16)
-            let w = 8 + k % 8, h = 10 + k % 5
+            let x0 = (k % columns) * cellSpacing, y0 = ((k / columns) * cellSpacing) % max(cellSpacing, height - cellSpacing)
+            let step = max(1, cellSize / 16)
+            let w = cellSize + k % 8 * step, h = cellSize + 2 + k % 5 * step
             let mask = CellMask(id: k + 1, width: width, height: height,
                                 bounds: PixelRect(minX: x0, minY: y0, maxX: x0 + w, maxY: y0 + h),
                                 localBits: Array(repeating: true, count: w * h))
@@ -40,7 +42,7 @@ enum ResultsFixture {
                               pixelSizeMicrons: pixelSize, presetName: preset, parameters: parameters,
                               segmentation: SegmentationParameters(), roles: ChannelRoles(nuclei: 0, red: 2, green: 1),
                               cellOrigin: origin, cells: records, spots: spots, dogStandardDeviation: 10,
-                              prominence: 20, edits: edits, odakVersion: "1.1.0", date: date)
+                              prominence: 20, edits: edits, odakVersion: version, date: date)
     }
 
     static func source(_ a: SeriesAnalysis, condition: String, file: String = "exp.lif", document: Int = 1,
@@ -60,8 +62,8 @@ enum ResultsFixture {
     }
 
     /// The board's experiment: Control, Bafilomycin and Torin1, two series each (22, 20 and 23 cells), in
-    /// "20261201_hatali deneyler.lif".
-    static let boardFile = "20261201_hatali deneyler.lif"
+    /// "20261201_sample experiment.lif".
+    static let boardFile = "20261201_sample experiment.lif"
 
     static func boardSources() -> [ResultsSource] {
         var edits = EditSummary()
@@ -73,8 +75,10 @@ enum ResultsFixture {
             ("rfp gfp lc3 4", "Torin1", 12, 13, 26), ("rfp gfp lc3 5", "Torin1", 11, 13, 26),
         ]
         return specs.enumerated().map { i, spec in
+            // Pixel size 0.142 µm (SP8 40x); cells of about 150 × 160 px ≈ 500 µm².
             let a = analysis(series: i, name: spec.0, cells: counts(spec.2, yellow: spec.3, red: spec.4, seed: i),
-                             pixelSize: 1.5, edits: i == 0 ? edits : EditSummary())
+                             width: 1024, height: 1024, pixelSize: 0.142, edits: i == 0 ? edits : EditSummary(),
+                             cellSpacing: 200, cellSize: 150)
             return source(a, condition: spec.1, file: boardFile)
         }
     }

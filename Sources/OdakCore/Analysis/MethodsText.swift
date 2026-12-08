@@ -41,50 +41,137 @@ public enum MethodsText {
                     + "Man Cybern. 9:62–66"),
     ]
 
-    /// The steps of the puncta method with this analysis' values (the methods sheet's numbered list).
-    public static func steps(for a: SeriesAnalysis) -> [String] {
+    /// Looks up a wording template (an English key) in the UI's language; English: the key itself.
+    public typealias Localizer = @Sendable (String) -> String
+
+    static func fill(_ template: String, _ localized: Localizer, _ arguments: CVarArg...) -> String {
+        String(format: localized(template), locale: nil, arguments: arguments)
+    }
+
+    /// The steps of the puncta method with this analysis' values (the methods sheet's numbered list), worded by
+    /// `localized` (numbers always with ".").
+    public static func steps(for a: SeriesAnalysis, localized: Localizer = { $0 }) -> [String] {
         let p = a.parameters
         return [
-            "Median filter, radius 1 px, on all channels",
-            "Difference of Gaussians on median-filtered mRFP: σ₁ \(microns(p.spotSizeMicrons)), σ₂ "
-                + "\(microns(p.spotSizeMicrons * PunctaParameters.dogMultiplier)) "
-                + "(\(number(PunctaParameters.dogMultiplier)) × spot size)",
-            "Peak threshold = \(number(p.peakNstd)) × SD of the whole DoG image",
-            "Local maxima of the DoG inside each cell, prominence ≥ peak threshold",
-            "Red minimum per cell = mean + \(number(p.redMinimumSD)) × SD of median-filtered mRFP in that cell",
-            "Each maximum: R < red minimum → black; R > G × \(decimal(p.rThresh, 2)) → red-only; else yellow",
+            localized("Median filter, radius 1 px, on all channels"),
+            fill("Difference of Gaussians on median-filtered mRFP: σ₁ %@, σ₂ %@ (%@ × spot size)", localized,
+                 microns(p.spotSizeMicrons), microns(p.spotSizeMicrons * PunctaParameters.dogMultiplier),
+                 number(PunctaParameters.dogMultiplier)),
+            fill("Peak threshold = %@ × SD of the whole DoG image", localized, number(p.peakNstd)),
+            localized("Local maxima of the DoG inside each cell, prominence ≥ peak threshold"),
+            fill("Red minimum per cell = mean + %@ × SD of median-filtered mRFP in that cell", localized,
+                 number(p.redMinimumSD)),
+            fill("Each maximum: R < red minimum → black; R > G × %@ → red-only; else yellow", localized,
+                 decimal(p.rThresh, 2)),
         ]
     }
 
-    /// The parameter table of the methods sheet: (label, value, macro or Odak key).
+    /// The parameter table of the methods sheet: (label, value, macro or Odak key) for one analysis.
     public static func parameters(for a: SeriesAnalysis) -> [(label: String, value: String, key: String)] {
+        parameters(for: [a])
+    }
+
+    /// The parameter table for analyses made with the same parameters (the first one's values): the slice and the
+    /// pixel size, which can differ between them, are given as ranges ("3–5 of 8"). `zStepMicrons` adds the slice's
+    /// z position for a single analysis.
+    public static func parameters(for analyses: [SeriesAnalysis], zStepMicrons: Double? = nil,
+                                  localized: Localizer = { $0 }) -> [(label: String, value: String, key: String)] {
+        guard let a = analyses.first else { return [] }
         let p = a.parameters
+        let facts = SeriesFacts(analyses)
+        var slice = fill("%@ of %@", localized, facts.slices, facts.depths)
+        if facts.count == 1, let step = zStepMicrons, a.depth > 1 {
+            slice += " · z " + microns(Double(a.z) * step)
+        }
+        let fixed = localized(" (fixed)")
         return [
-            ("Spot size", microns(p.spotSizeMicrons), "spotSize"),
-            ("Spot sensitivity", number(p.peakNstd) + " SD", "peakNstd"),
-            ("Dim-spot cutoff", number(p.redMinimumSD) + " SD", "redMinimumSD"),
-            ("Red/green threshold", decimal(p.rThresh, 2), "rThresh"),
-            ("Median radius", "1 px (fixed)", "medianRadius"),
-            ("DoG multiplier", number(PunctaParameters.dogMultiplier) + " (fixed)", "DoGmultiplier"),
-            ("Propagation λ", number(a.segmentation.propagationLambda), "lambda"),
-            ("Nucleus diameter", "\(number(a.segmentation.nucleusDiameterMicrons.lowerBound))–"
+            (localized("Spot size"), microns(p.spotSizeMicrons), "spotSize"),
+            (localized("Spot sensitivity"), number(p.peakNstd) + " " + localized("SD"), "peakNstd"),
+            (localized("Dim-spot cutoff"), number(p.redMinimumSD) + " " + localized("SD"), "redMinimumSD"),
+            (localized("Red/green threshold"), decimal(p.rThresh, 2), "rThresh"),
+            (localized("Median radius"), "1 px" + fixed, "medianRadius"),
+            (localized("DoG multiplier"), number(PunctaParameters.dogMultiplier) + fixed, "DoGmultiplier"),
+            (localized("Propagation λ"), number(a.segmentation.propagationLambda), "lambda"),
+            (localized("Nucleus diameter"), "\(number(a.segmentation.nucleusDiameterMicrons.lowerBound))–"
                 + "\(number(a.segmentation.nucleusDiameterMicrons.upperBound)) µm", "nucleusDiameter"),
-            ("Pixel size", microns(a.pixelSizeMicrons, decimals: 3), "pixelSize"),
-            ("Slice", "\(a.z + 1) of \(a.depth)", "slice"),
-            ("Channels", roleText(a.roles), "channels"),
-            ("Preset", a.presetName, "preset"),
+            (localized("Pixel size"), facts.pixelSize, "pixelSize"),
+            (localized("Slice"), slice, "slice"),
+            (localized("Channels"), roleText(a.roles, localized), "channels"),
+            (localized("Preset"), a.presetName, "preset"),
         ]
+    }
+
+    /// What can differ between analyses described together (same parameters): their number, slices, depths, pixel
+    /// sizes, Odak versions and dates, and their manual edits summed.
+    public struct SeriesFacts: Sendable {
+        public let count: Int
+        /// "4" or "3–5" (1-based).
+        public let slices: String
+        /// "8" or "5–8".
+        public let depths: String
+        /// "0.142 µm" or "0.142–0.284 µm".
+        public let pixelSize: String
+        /// "1.1.0" or "1.0.1, 1.1.0".
+        public let versions: String
+        public let firstDate: Date
+        public let lastDate: Date
+        public let edits: EditSummary
+
+        public init(_ analyses: [SeriesAnalysis]) {
+            count = analyses.count
+            slices = Self.range(analyses.map { $0.z + 1 })
+            depths = Self.range(analyses.map(\.depth))
+            let sizes = analyses.map(\.pixelSizeMicrons)
+            let low = sizes.min() ?? 0, high = sizes.max() ?? 0
+            let lowText = microns(low, decimals: 3), highText = microns(high, decimals: 3)
+            pixelSize = lowText == highText ? lowText : lowText.replacingOccurrences(of: " µm", with: "") + "–" + highText
+            versions = Array(Set(analyses.map(\.odakVersion))).sorted().joined(separator: ", ")
+            let dates = analyses.map(\.date)
+            firstDate = dates.min() ?? Date()
+            lastDate = dates.max() ?? Date()
+            var e = EditSummary()
+            for a in analyses {
+                e.deleted += a.edits.deleted
+                e.merged += a.edits.merged
+                e.split += a.edits.split
+                e.addedByClick += a.edits.addedByClick
+                e.addedByDrawing += a.edits.addedByDrawing
+                e.outlinesEdited += a.edits.outlinesEdited
+            }
+            edits = e
+        }
+
+        /// "4" for one value, "3–5" for several.
+        public static func range(_ values: [Int]) -> String {
+            guard let low = values.min(), let high = values.max() else { return "" }
+            return low == high ? String(low) : "\(low)–\(high)"
+        }
     }
 
     /// The paragraph for a paper's methods section: every parameter value, pixel size, slice, how cells were made
     /// and corrected, the Odak version and the references.
     public static func paragraph(for a: SeriesAnalysis) -> String {
+        paragraph(for: [a])
+    }
+
+    /// The paragraph for analyses made with the same parameters (the first one's values). What differs between them
+    /// is given as ranges ("one confocal slice per image (6 images; slices 3–5 of 8; pixel size 0.142–0.284 µm)",
+    /// "Odak 1.0.1, 1.1.0") and their manual edits are added up, so the text holds for every one of them.
+    public static func paragraph(for analyses: [SeriesAnalysis]) -> String {
+        guard var a = analyses.first else { return "" }
+        let facts = SeriesFacts(analyses)
+        a.edits = facts.edits
         let p = a.parameters
         let s = a.segmentation
-        var text = "Puncta were counted in Odak \(a.odakVersion) with a port of the auto-QC counter (Singh, Ball & "
+        var text = "Puncta were counted in Odak \(facts.versions) with a port of the auto-QC counter (Singh, Ball & "
             + "Ganley, 2020; doi:10.17504/protocols.io.bnzamf2e; \(macroSource)). "
-        text += "On a single confocal slice (slice \(a.z + 1) of \(a.depth); pixel size "
-            + "\(microns(a.pixelSizeMicrons, decimals: 3))), all channels were median-filtered (radius 1 px). "
+        if facts.count == 1 {
+            text += "On a single confocal slice (slice \(a.z + 1) of \(a.depth); pixel size "
+                + "\(facts.pixelSize)), all channels were median-filtered (radius 1 px). "
+        } else {
+            text += "On one confocal slice per image (\(facts.count) images; slice \(facts.slices) of \(facts.depths); "
+                + "pixel size \(facts.pixelSize)), all channels were median-filtered (radius 1 px). "
+        }
         let sigma1 = microns(p.spotSizeMicrons)
         let sigma2 = microns(p.spotSizeMicrons * PunctaParameters.dogMultiplier)
         text += "Puncta were detected on the mRFP channel as local maxima of a difference-of-Gaussians image "
@@ -110,7 +197,11 @@ public enum MethodsText {
 
     /// The paragraph followed by the reference list.
     public static func fullText(for a: SeriesAnalysis) -> String {
-        paragraph(for: a) + "\n\nReferences\n" + references.map(\.citation).joined(separator: "\n")
+        fullText(for: [a])
+    }
+
+    public static func fullText(for analyses: [SeriesAnalysis]) -> String {
+        paragraph(for: analyses) + "\n\nReferences\n" + references.map(\.citation).joined(separator: "\n")
     }
 
     // MARK: Sentences
@@ -183,7 +274,7 @@ public enum MethodsText {
     }
 
     /// µm with 2 to `decimals` decimals ("0.10 µm", "0.142 µm").
-    static func microns(_ value: Double, decimals: Int = 2) -> String {
+    public static func microns(_ value: Double, decimals: Int = 2) -> String {
         trimmed(fixed(value, max(decimals, 4)), keep: decimals) + " µm"
     }
 
@@ -201,11 +292,12 @@ public enum MethodsText {
         channel.map { "channel \($0 + 1)" } ?? fallback
     }
 
-    static func roleText(_ r: ChannelRoles) -> String {
+    static func roleText(_ r: ChannelRoles, _ localized: Localizer = { $0 }) -> String {
+        func ch(_ i: Int) -> String { fill("Ch%lld", localized, i + 1) }
         var parts: [String] = []
-        if let n = r.nuclei { parts.append("nuclei Ch\(n + 1)") }
-        if let red = r.red { parts.append("mRFP Ch\(red + 1)") }
-        if let green = r.green { parts.append("GFP Ch\(green + 1)") }
+        if let n = r.nuclei { parts.append(localized("nuclei") + " " + ch(n)) }
+        if let red = r.red { parts.append("mRFP " + ch(red)) }
+        if let green = r.green { parts.append("GFP " + ch(green)) }
         return parts.joined(separator: " · ")
     }
 }

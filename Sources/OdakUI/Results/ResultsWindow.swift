@@ -8,13 +8,14 @@ import OdakCore
 /// right, the methods/preset line at the bottom. Toolbar: title and scope, Copy, Methods ⓘ, Export CSV…. The
 /// content is AppKit (`ResultsContent`): a far smaller binary than SwiftUI rows, and a native table.
 public struct ResultsWindow: View {
-    @ObservedObject var center: ResultsCenter
-    @ObservedObject var model: ResultsModel
+    let center: ResultsCenter
+    /// Only what the toolbar shows (not every selection change in the table).
+    @ObservedObject var status: ResultsStatus
     @Environment(\.l10n) private var l10n
 
     public init(center: ResultsCenter = .shared) {
         self.center = center
-        model = center.model
+        status = center.status
     }
 
     public var body: some View {
@@ -22,7 +23,10 @@ public struct ResultsWindow: View {
             .frame(minWidth: 900, minHeight: 480)
             .navigationTitle(l10n["Results"])
             .toolbar { toolbar }
-            .onAppear { model.rebuildNow() }
+            .onAppear {
+                center.model.rebuildNow()
+                center.status.update(from: center.model)
+            }
     }
 
     @ToolbarContentBuilder
@@ -33,34 +37,34 @@ public struct ResultsWindow: View {
                     Text(l10n["Results"]).font(.system(size: 13, weight: .semibold))
                     Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }
-                Picker(l10n["Scope"], selection: $model.scope) {
+                Picker(l10n["Scope"], selection: Binding(get: { status.scope }, set: { center.model.scope = $0 })) {
                     Text(l10n["All analysed series"]).tag(ResultsModel.Scope.all)
-                    ForEach(model.analysedFiles, id: \.id) { file in
-                        Text(file.name).tag(ResultsModel.Scope.document(file.id))
+                    ForEach(Array(status.fileIDs.indices), id: \.self) { i in
+                        Text(status.fileNames[i]).tag(ResultsModel.Scope.document(status.fileIDs[i]))
                     }
                 }
                 .labelsHidden()
                 .fixedSize()
-                .disabled(model.isEmpty)
+                .disabled(status.isEmpty)
                 .help(l10n["Which series the table, chart and export include"])
             }
         }
         ToolbarItemGroup(placement: .primaryAction) {
             Button {
-                ResultsCenter.copy(model.tsv(l10n: l10n))
+                ResultsCenter.copy(center.model.tsv(l10n: l10n))
                 center.show(notice: l10n["Table copied"])
             } label: {
                 Label(l10n["Copy"], systemImage: "doc.on.doc").labelStyle(.titleAndIcon)
             }
             .help(l10n["Copy table as tab-separated text (⌘C)"])
-            .disabled(model.isEmpty)
+            .disabled(status.isEmpty)
             Button {
                 center.showMethodsSheet(parent: NSApp.keyWindow)
             } label: {
                 Label(l10n["Methods (how these numbers were made)"], systemImage: "info.circle").labelStyle(.iconOnly)
             }
             .help(l10n["Methods (how these numbers were made)"])
-            .disabled(model.isEmpty)
+            .disabled(status.isEmpty)
             Button {
                 center.exportCSV(l10n: l10n, parent: NSApp.keyWindow)
             } label: {
@@ -68,19 +72,13 @@ public struct ResultsWindow: View {
             }
             .buttonStyle(.borderedProminent)
             .help(l10n["Export per-cell CSV with the methods header"])
-            .disabled(model.isEmpty)
+            .disabled(status.isEmpty)
         }
     }
 
     private var subtitle: String {
-        let files = model.fileCount
-        let head: String
-        if files == 1, let name = model.scopedSources.first?.item.file {
-            head = name
-        } else {
-            head = l10n.format("%lld files", files)
-        }
-        return [head, l10n.format("%lld series", model.seriesCount), l10n.format("%lld cells", model.cellCount)]
+        let head = status.fileCount == 1 ? status.firstFile : l10n.format("%lld files", status.fileCount)
+        return [head, l10n.format("%lld series", status.seriesCount), l10n.format("%lld cells", status.cellCount)]
             .joined(separator: " · ")
     }
 }

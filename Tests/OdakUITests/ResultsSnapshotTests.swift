@@ -9,6 +9,7 @@ import LIFRender
 /// Task D3 snapshots (CI artifact `ui-snapshots`): the results window over the board's three-condition experiment
 /// (Control, Bafilomycin, Torin1; analyses built in-test), English and Turkish, light and dark, in a titled window
 /// so its toolbar is in the picture; the methods sheet; and the README shot `readme/readme-results-light.png`.
+/// Every results-window shot also checks that the table drew rows and the chart drew (not just a blank area).
 final class ResultsSnapshotTests: XCTestCase {
     private static let variants: [(lang: String, dark: Bool)] = [("en", false), ("en", true), ("tr", false), ("tr", true)]
     private let suite = "odak-results-snap-\(UUID().uuidString)"
@@ -27,34 +28,30 @@ final class ResultsSnapshotTests: XCTestCase {
 
     @MainActor
     private func spin(_ seconds: TimeInterval) {
-        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
     }
 
-    /// The board's state: Bafilomycin's second series collapsed, the Torin1 series sorted as loaded, a row selected.
+    /// The board's state: two series collapsed, a row selected.
     @MainActor
     private func boardCenter() -> ResultsCenter {
         let center = ResultsCenter(viewer: ViewerState(renderService: RenderService()), follows: false)
         center.model.setSources(ResultsFixture.boardSources())
         let groups = center.model.sections.flatMap(\.series)
         center.model.collapsedSeries = [ResultsLine.series(groups[3].key), ResultsLine.series(groups[5].key)]
-        center.model.click(ResultsLine.cell(groups[0].key, 3))
+        center.model.selection = [ResultsLine.cell(groups[0].key, 3)]
+        center.status.update(from: center.model)
         return center
     }
 
-    /// Hosts `view` in a window (titled with its toolbar, or borderless) and captures it at `scale`.
+    /// A window of `size` (titled with the SwiftUI toolbar, or borderless) showing `content`, captured at `scale`.
     @MainActor
-    private func capture<V: View>(_ view: V, size: CGSize, dark: Bool, lang: String, titled: Bool,
-                                  scale: CGFloat = 1) throws -> NSBitmapImageRep {
+    private func capture(_ content: NSView, size: CGSize, dark: Bool, titled: Bool, scale: CGFloat = 1,
+                         check: ((NSWindow, NSBitmapImageRep) -> Void)? = nil) throws -> NSBitmapImageRep {
         let app = NSApplication.shared
         if app.activationPolicy() != .regular { _ = app.setActivationPolicy(.regular) }
         let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        let hosting = NSHostingView(rootView: view
-            .localized(L10n(code: lang))
-            .defaultAppStorage(defaults)
-            .frame(width: size.width, height: size.height)
-            .environment(\.controlActiveState, .key))
-        hosting.appearance = appearance
-        if titled { hosting.sceneBridgingOptions = [.toolbars] }
+        content.appearance = appearance
         let style: NSWindow.StyleMask = titled ? [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
                                                : [.borderless]
         let window = SnapshotWindow(contentRect: CGRect(origin: CGPoint(x: 20, y: 20), size: size), styleMask: style,
@@ -65,11 +62,12 @@ final class ResultsSnapshotTests: XCTestCase {
             window.toolbarStyle = .unified
             window.titleVisibility = .hidden
         }
-        window.contentView = hosting
+        window.contentView = content
+        window.setContentSize(size)
         ActiveAppearance.tag(window)
         window.orderFrontRegardless()
         window.makeKeyAndOrderFront(nil)
-        spin(0.8)
+        spin(1.0)
         window.contentView?.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
         spin(0.2)
@@ -86,7 +84,56 @@ final class ResultsSnapshotTests: XCTestCase {
                                                  colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         rep.size = bounds.size
         view.cacheDisplay(in: bounds, to: rep)
+        check?(window, rep)
         return rep
+    }
+
+    /// The SwiftUI results window in a hosting view (its toolbar bridged into a titled window).
+    @MainActor
+    private func resultsView(_ center: ResultsCenter, lang: String) -> NSView {
+        let hosting = NSHostingView(rootView: ResultsWindow(center: center)
+            .localized(L10n(code: lang))
+            .defaultAppStorage(defaults)
+            .environment(\.controlActiveState, .key))
+        hosting.sceneBridgingOptions = [.toolbars]
+        return hosting
+    }
+
+    /// Distinct colours in `rect` (window points, origin bottom left) of a capture of `window`'s frame view.
+    @MainActor
+    static func distinctColours(_ rep: NSBitmapImageRep, _ rect: CGRect, window: NSWindow) -> Int {
+        let scale = CGFloat(rep.pixelsWide) / window.frame.width
+        let height = window.frame.height
+        var seen = Set<UInt32>()
+        let x0 = Int(rect.minX * scale), x1 = Int(rect.maxX * scale)
+        let y0 = Int((height - rect.maxY) * scale), y1 = Int((height - rect.minY) * scale)
+        guard x1 > x0, y1 > y0 else { return 0 }
+        for y in stride(from: max(0, y0), to: min(rep.pixelsHigh, y1), by: max(1, (y1 - y0) / 80)) {
+            for x in stride(from: max(0, x0), to: min(rep.pixelsWide, x1), by: max(1, (x1 - x0) / 80)) {
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                seen.insert(UInt32(c.redComponent * 255) << 16 | UInt32(c.greenComponent * 255) << 8
+                            | UInt32(c.blueComponent * 255))
+            }
+        }
+        return seen.count
+    }
+
+    /// S1: the table drew rows and the chart drew dots (fails on a blank content area).
+    @MainActor
+    private func assertContentDrawn(_ window: NSWindow, _ rep: NSBitmapImageRep, _ name: String) {
+        guard let outline = window.contentView?.firstSubview(of: ResultsOutlineView.self),
+              let chart = window.contentView?.firstSubview(of: ResultsChartView.self) else {
+            XCTFail("\(name): no table or chart in the window")
+            return
+        }
+        let tableRect = outline.enclosingScrollView.map { $0.convert($0.bounds, to: nil) } ?? .zero
+        let chartRect = chart.convert(chart.bounds, to: nil)
+        print("RESULTS-SNAPSHOT \(name): rows \(outline.numberOfRows), table \(tableRect.integral), "
+              + "chart \(chartRect.integral) \(chart.categories.count) categories, window \(window.frame.size)")
+        XCTAssertGreaterThan(outline.numberOfRows, 10, "\(name): rows in the table")
+        XCTAssertGreaterThan(tableRect.height, 200, "\(name): the table has room")
+        XCTAssertGreaterThan(Self.distinctColours(rep, tableRect, window: window), 6, "\(name): table rows drawn")
+        XCTAssertGreaterThan(Self.distinctColours(rep, chartRect, window: window), 6, "\(name): chart drawn")
     }
 
     @MainActor
@@ -100,10 +147,11 @@ final class ResultsSnapshotTests: XCTestCase {
     }
 
     @MainActor
-    private func variants<V: View>(_ name: String, size: CGSize, titled: Bool, _ view: () -> V) throws {
+    private func variants(_ name: String, size: CGSize, titled: Bool, content: (String) -> NSView,
+                          check: ((NSWindow, NSBitmapImageRep) -> Void)? = nil) throws {
         var reps: [NSBitmapImageRep] = []
         for variant in Self.variants {
-            let rep = try capture(view(), size: size, dark: variant.dark, lang: variant.lang, titled: titled)
+            let rep = try capture(content(variant.lang), size: size, dark: variant.dark, titled: titled, check: check)
             try save(rep, "\(name)-\(variant.lang)-\(variant.dark ? "dark" : "light").png")
             reps.append(rep)
         }
@@ -116,49 +164,61 @@ final class ResultsSnapshotTests: XCTestCase {
     @MainActor
     func testResultsWindow() throws {
         let center = boardCenter()
-        try variants("results-window", size: CGSize(width: 1280, height: 820), titled: true) {
-            ResultsWindow(center: center)
-        }
+        try variants("results-window", size: CGSize(width: 1280, height: 820), titled: true,
+                     content: { resultsView(center, lang: $0) },
+                     check: { assertContentDrawn($0, $1, "results-window") })
         let empty = ResultsCenter(viewer: ViewerState(renderService: RenderService()), follows: false)
-        try variants("results-window-empty", size: CGSize(width: 1000, height: 520), titled: true) {
-            ResultsWindow(center: empty)
-        }
+        try variants("results-window-empty", size: CGSize(width: 1000, height: 520), titled: true,
+                     content: { resultsView(empty, lang: $0) })
     }
 
     @MainActor
-    func testResultsChartBars() throws {
+    func testResultsWindowBars() throws {
         let center = boardCenter()
         center.model.chartStyle = .bars
         center.model.chartGrouping = .series
-        center.model.scope = .all
-        try variants("results-window-bars", size: CGSize(width: 1280, height: 820), titled: true) {
-            ResultsWindow(center: center)
-        }
+        try variants("results-window-bars", size: CGSize(width: 1280, height: 820), titled: true,
+                     content: { resultsView(center, lang: $0) },
+                     check: { assertContentDrawn($0, $1, "results-window-bars") })
+    }
+
+    /// The methods sheet as it ships (the AppKit controller's view).
+    @MainActor
+    private func methodsView(_ model: MethodsModel, lang: String) -> NSView {
+        let controller = MethodsSheetController(model: model, l10n: L10n(code: lang)) {}
+        controller.rebuild()
+        return controller.view
     }
 
     @MainActor
     func testMethodsSheet() throws {
         let sources = ResultsFixture.boardSources()
         let subjects = sources.map(MethodsSubject.init)
-        try variants("methods-sheet", size: CGSize(width: 900, height: 820), titled: false) {
-            MethodsSheet(model: MethodsModel(subjects: [subjects[0]])) {}
-        }
-        // Mixed presets: the picker and the note.
+        try variants("methods-sheet", size: MethodsSheetController.size, titled: false,
+                     content: { methodsView(MethodsModel(subjects: [subjects[0]]), lang: $0) })
+        // Mixed presets: the picker and the note; the Turkish paragraph.
         var other = sources[2].item.analysis
         other.presetName = "Confocal 63x"
         other.parameters.rThresh = 2.5
-        let mixed = MethodsModel(subjects: [subjects[0], MethodsSubject(file: sources[2].item.file, analysis: other)])
-        mixed.language = .tr
-        try variants("methods-sheet-mixed", size: CGSize(width: 900, height: 820), titled: false) {
-            MethodsSheet(model: mixed) {}
-        }
+        try variants("methods-sheet-mixed", size: MethodsSheetController.size, titled: false, content: { lang in
+            let mixed = MethodsModel(subjects: [subjects[0], subjects[1],
+                                                MethodsSubject(file: sources[2].item.file, analysis: other)])
+            mixed.language = .tr
+            return methodsView(mixed, lang: lang)
+        })
+        // The paragraph fits its box (no cut-off text) and the subscripts use the system face.
+        let text = MethodsSheetController.paragraphText(MethodsText.paragraph(for: sources[0].item.analysis))
+        let range = (text.string as NSString).range(of: "₁")
+        let font = text.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont
+        XCTAssertEqual(font?.familyName, NSFont.systemFont(ofSize: 12).familyName)
+        XCTAssertTrue(text.string.contains("pixel size 0.142 µm"))
     }
 
     @MainActor
     func testReadmeResults() throws {
         let center = boardCenter()
-        let rep = try capture(ResultsWindow(center: center), size: CGSize(width: 1280, height: 820), dark: false,
-                              lang: "en", titled: true, scale: 2)
+        let rep = try capture(resultsView(center, lang: "en"), size: CGSize(width: 1280, height: 820), dark: false,
+                              titled: true, scale: 2, check: { assertContentDrawn($0, $1, "readme-results") })
         try save(rep, "readme-results-light.png", folder: ReadmeSnapshotTests.outputDirectory, minBytes: 20_000)
     }
 }

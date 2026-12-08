@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 import UniformTypeIdentifiers
 import LIFKit
 import LIFMCP
@@ -16,6 +17,39 @@ public struct RevealedCell: Equatable, Sendable {
     public let z: Int
 }
 
+/// What the toolbar and the menu items show, published only when it changes (not for a selection, a scroll or a
+/// collapsed group), so they are not rebuilt on every key press in the table.
+@MainActor
+public final class ResultsStatus: ObservableObject {
+    public private(set) var isEmpty = true
+    public private(set) var fileCount = 0
+    public private(set) var firstFile = ""
+    public private(set) var seriesCount = 0
+    public private(set) var cellCount = 0
+    public private(set) var fileIDs: [DocumentID] = []
+    public private(set) var fileNames: [String] = []
+    public private(set) var scope: ResultsModel.Scope = .all
+
+    func update(from model: ResultsModel) {
+        let files = model.analysedFiles
+        let ids = files.map(\.id), names = files.map(\.name)
+        let first = model.scopedSources.first?.item.file ?? ""
+        let changed = isEmpty != model.isEmpty || fileCount != model.fileCount || firstFile != first
+            || seriesCount != model.seriesCount || cellCount != model.cellCount || fileIDs != ids
+            || fileNames != names || scope != model.scope
+        guard changed else { return }
+        objectWillChange.send()
+        isEmpty = model.isEmpty
+        fileCount = model.fileCount
+        firstFile = first
+        seriesCount = model.seriesCount
+        cellCount = model.cellCount
+        fileIDs = ids
+        fileNames = names
+        scope = model.scope
+    }
+}
+
 /// The app's one results window: its model, opening it, export, copying the methods text, revealing a row in its
 /// viewer window. Owned here (not by the window's view) so the menu commands work while the window is closed.
 @MainActor
@@ -25,6 +59,7 @@ public final class ResultsCenter: ObservableObject {
     public static let shared = ResultsCenter(viewer: .shared)
 
     public let model: ResultsModel
+    public let status = ResultsStatus()
     let viewer: ViewerState
     /// The last revealed cell (for the analysis overlay's highlight; observe `objectWillChange`).
     public var revealedCell: RevealedCell? { willSet { objectWillChange.send() } }
@@ -39,11 +74,28 @@ public final class ResultsCenter: ObservableObject {
 
     private var openWindowAction: OpenWindowAction?
     private var noticeTask: Task<Void, Never>?
+    private var observation: AnyCancellable?
+    private var statusPending = false
 
     /// `follows`: the model reads `viewer`'s documents (false: tests feed it with `setSources`).
     init(viewer: ViewerState, follows: Bool = true) {
         self.viewer = viewer
         model = ResultsModel(viewer: follows ? viewer : nil)
+        observation = model.objectWillChange.sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.scheduleStatus() }
+        }
+    }
+
+    private func scheduleStatus() {
+        guard !statusPending else { return }
+        statusPending = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.statusPending = false
+                self.status.update(from: self.model)
+            }
+        }
     }
 
     /// The menu bar's `openWindow` (captured once, like `OpenCoordinator.captureOpenWindow`).
@@ -98,28 +150,42 @@ public final class ResultsCenter: ObservableObject {
     public func methodsSubjects(window: WindowModel?) -> [MethodsSubject] {
         if let doc = window?.document, let a = doc.currentAnalysis {
             let step = doc.seriesInfo.zStepMicrons.map(abs)
-            return [MethodsSubject(file: doc.file.url.lastPathComponent, analysis: a, zStepMicrons: step)]
+            return [MethodsSubject(file: doc.file.url.lastPathComponent, analysis: a, zStepMicrons: step,
+                                   key: ResultsSeriesKey(document: doc.id, series: doc.selectedSeries))]
         }
         return resultsMethodsSubjects()
     }
 
     /// The selected series of the results window, else every one in its scope.
     public func resultsMethodsSubjects() -> [MethodsSubject] {
+        model.rebuildNow()
         let selected = model.selectedSeries
         return (selected.isEmpty ? model.scopedSources : selected).map(MethodsSubject.init)
+    }
+
+    /// True while every subject's analysis is still the one in its document.
+    func isCurrent(_ subjects: [MethodsSubject]) -> Bool {
+        subjects.allSatisfy { s in
+            guard let key = s.key else { return true }
+            return viewer.documents.first { $0.id == key.document }?.analysis(for: key.series) == s.analysis
+        }
     }
 
     public func canCopyMethods(window: WindowModel?) -> Bool {
         window?.document?.currentAnalysis != nil || !model.sources.isEmpty
     }
 
-    /// Copy Methods Text: the English paragraph and references of the analysis `methodsSubjects` picks.
+    /// Copy Methods Text: the paragraph and references of the analyses `methodsSubjects` picks. When they were
+    /// analysed with different parameters, one paragraph per parameter set, each headed by its series. Returns the
+    /// number of parameter sets described (0: nothing to describe).
     @discardableResult
-    public func copyMethodsText(window: WindowModel?, language: MethodsModel.Language = .en) -> Bool {
+    public func copyMethodsText(window: WindowModel?, language: MethodsModel.Language = .en,
+                                l10n: L10n = L10n(code: "en")) -> Int {
         let subjects = methodsSubjects(window: window)
-        guard !subjects.isEmpty else { return false }
-        Self.copy(MethodsModel(subjects: subjects).fullText(language))
-        return true
+        guard !subjects.isEmpty else { return 0 }
+        let methods = MethodsModel(subjects: subjects)
+        Self.copy(methods.allChoicesText(language, l10n: l10n))
+        return methods.choices.count
     }
 
     /// Opens the methods sheet on `parent` (the results window) for its selection (or scope).
@@ -128,7 +194,10 @@ public final class ResultsCenter: ObservableObject {
         guard !subjects.isEmpty else { return }
         let methods = MethodsModel(subjects: subjects)
         self.methods = methods
-        if let parent { MethodsSheetPresenter.present(methods, on: parent, l10n: Self.appL10n) }
+        guard let parent else { return }
+        MethodsSheetPresenter.present(methods, on: parent, l10n: Self.appL10n,
+                                      isCurrent: { [weak self] in self?.isCurrent(subjects) ?? true },
+                                      changes: model.objectWillChange)
     }
 
     static func copy(_ text: String) {
@@ -142,23 +211,26 @@ public final class ResultsCenter: ObservableObject {
     public var canExport: Bool { !model.scopedSources.isEmpty }
 
     /// Export CSV…: a save panel (sheet on `parent`) with the option to save the per-spot table as a second file;
-    /// writing runs off the main actor. `done` gets the files written (or nil on cancel or failure).
-    public func exportCSV(l10n: L10n, parent: NSWindow?, done: (@MainActor @Sendable ([URL]?) -> Void)? = nil) {
+    /// what is written is read when the panel closes (the table as shown then) and written off the main actor.
+    /// `document` limits the export to that file (from a viewer window). `done` gets the files written (or nil).
+    public func exportCSV(l10n: L10n, parent: NSWindow?, document: DocumentID? = nil,
+                          done: (@MainActor @Sendable ([URL]?) -> Void)? = nil) {
         model.rebuildNow()
-        let content = model.exportContent
-        guard !content.items.isEmpty else {
+        guard !model.exportContent(document: document).items.isEmpty else {
             NSSound.beep()
             done?(nil)
             return
         }
         let store = exportStore
-        let lifURL = model.singleFileURL ?? model.scopedSources.first?.fileURL
+        let lifURL = document.flatMap { id in model.sources.first { $0.document == id }?.fileURL }
+            ?? model.singleFileURL
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.commaSeparatedText]
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
-        panel.nameFieldStringValue = ResultsCSVExport.defaultName(fileURL: model.singleFileURL, l10n: l10n)
-        panel.directoryURL = ResultsCSVExport.initialFolder(store: store, lifURL: lifURL)
+        panel.nameFieldStringValue = ResultsCSVExport.defaultName(fileURL: lifURL, l10n: l10n)
+        panel.directoryURL = ResultsCSVExport.initialFolder(store: store,
+                                                            lifURL: lifURL ?? model.scopedSources.first?.fileURL)
         let check = NSButton(checkboxWithTitle: l10n["Also save the per-spot table as a second file"], target: nil,
                              action: nil)
         check.state = store.defaults.bool(forKey: ResultsCSVExport.spotsKey) ? .on : .off
@@ -168,6 +240,7 @@ public final class ResultsCenter: ObservableObject {
         accessory.addSubview(check)
         panel.accessoryView = accessory
         Task { @MainActor [weak self] in
+            guard let self else { return }
             let response: NSApplication.ModalResponse
             if let parent {
                 response = await panel.beginSheetModal(for: parent)
@@ -181,14 +254,26 @@ public final class ResultsCenter: ObservableObject {
             let spots = check.state == .on
             store.defaults.set(spots, forKey: ResultsCSVExport.spotsKey)
             store.defaults.set(url.deletingLastPathComponent().path, forKey: ResultsCSVExport.folderKey)
-            let spotsURL = spots ? ResultsCSVExport.spotsURL(for: url) : nil
-            let items = content.items, rows = content.rows
+            var spotsURL = spots ? ResultsCSVExport.spotsURL(for: url) : nil
+            if let target = spotsURL, ResultsCSVExport.exists(target) {
+                switch await Self.askAboutSpotsFile(target, parent: parent, l10n: l10n) {
+                case .alertFirstButtonReturn: break   // replace
+                case .alertSecondButtonReturn: spotsURL = resolveConflict(target, policy: .addNumber)
+                default:
+                    done?(nil)
+                    return
+                }
+            }
+            // The table as it is now (an analysis may have changed while the panel was open).
+            self.model.rebuildNow()
+            let content = self.model.exportContent(document: document)
+            let items = content.items, rows = content.rows, spotsTarget = spotsURL
             let result = await Task.detached(priority: .userInitiated) {
-                try ResultsCSVExport.write(items: items, rows: rows, to: url, spotsURL: spotsURL)
+                try ResultsCSVExport.write(items: items, rows: rows, to: url, spotsURL: spotsTarget)
             }.result
             switch result {
             case .success(let urls):
-                self?.show(notice: urls.count == 1 ? l10n["Saved 1 file"] : l10n.format("Saved %lld files", urls.count))
+                self.show(notice: urls.count == 1 ? l10n["Saved 1 file"] : l10n.format("Saved %lld files", urls.count))
                 done?(urls)
             case .failure(let error):
                 let alert = NSAlert()
@@ -198,6 +283,18 @@ public final class ResultsCenter: ObservableObject {
                 done?(nil)
             }
         }
+    }
+
+    /// "…_spots.csv already exists": Replace (first button), Keep Both (second) or Cancel.
+    static func askAboutSpotsFile(_ url: URL, parent: NSWindow?, l10n: L10n) async -> NSApplication.ModalResponse {
+        let alert = NSAlert()
+        alert.messageText = l10n.format("“%@” already exists. Replace it?", url.lastPathComponent)
+        alert.informativeText = l10n["It holds the per-spot table of an earlier export."]
+        alert.addButton(withTitle: l10n["Replace"])
+        alert.addButton(withTitle: l10n["Keep Both"])
+        alert.addButton(withTitle: l10n["Cancel"])
+        if let parent { return await alert.beginSheetModal(for: parent) }
+        return alert.runModal()
     }
 
     // MARK: Language
@@ -239,8 +336,7 @@ enum ResultsCommands {
     @MainActor
     static func perform(_ id: String, _ target: (any CommandWindow)?) {
         let l10n = (target as? UICommandTarget)?.l10n ?? ResultsCenter.appL10n
-        let window = window(target)
-        run(id, window: window, l10n: l10n)
+        run(id, window: window(target), l10n: l10n)
     }
 
     /// Runs a results command for `window` (nil: no viewer window is key).
@@ -251,13 +347,17 @@ enum ResultsCommands {
         case AnalysisCommandID.showResults:
             center.showWindow()
         case AnalysisCommandID.copyMethods:
-            if center.copyMethodsText(window: window) {
-                window?.toasts.show(l10n["Methods text copied"])
-            } else {
+            let sets = center.copyMethodsText(window: window, l10n: l10n)
+            guard sets > 0 else {
                 NSSound.beep()
+                return
             }
+            let message = sets == 1 ? l10n["Methods text copied"]
+                : l10n.format("Methods text copied: %lld parameter sets, one paragraph each", sets)
+            if let window { window.toasts.show(message) } else { center.show(notice: message) }
         case AnalysisCommandID.exportCSV:
-            center.exportCSV(l10n: l10n, parent: window?.hostWindow ?? NSApp.keyWindow) { urls in
+            let document = window?.document?.currentAnalysis != nil ? window?.document?.id : nil
+            center.exportCSV(l10n: l10n, parent: window?.hostWindow ?? NSApp.keyWindow, document: document) { urls in
                 if let urls, let window {
                     let message = urls.count == 1 ? l10n["Saved 1 file"] : l10n.format("Saved %lld files", urls.count)
                     window.toasts.show(message, reveal: urls)
@@ -285,26 +385,27 @@ struct ResultsCommandGroups: Commands {
         // As in `OdakCommands`: the menu bar exists before any window; hand its `openWindow` over once.
         let _ = ResultsCenter.shared.captureOpenWindow(openWindow)
         CommandGroup(after: .importExport) {
-            ResultsMenuItem(id: AnalysisCommandID.exportCSV, l10n: l10n, window: window, model: ResultsCenter.shared.model)
+            ResultsMenuItem(id: AnalysisCommandID.exportCSV, l10n: l10n, window: window, status: ResultsCenter.shared.status)
         }
         CommandGroup(after: .pasteboard) {
             ResultsMenuItem(id: AnalysisCommandID.copyMethods, l10n: l10n, window: window,
-                            model: ResultsCenter.shared.model)
+                            status: ResultsCenter.shared.status)
         }
         CommandGroup(after: .windowArrangement) {
             Divider()
             ResultsMenuItem(id: AnalysisCommandID.showResults, l10n: l10n, window: window,
-                            model: ResultsCenter.shared.model)
+                            status: ResultsCenter.shared.status)
         }
     }
 }
 
-/// One results command as a menu item (observes the results so its enabled state follows the analyses).
+/// One results command as a menu item (enabled state from `ResultsStatus`, which changes only when results come
+/// or go).
 struct ResultsMenuItem: View {
     let id: String
     let l10n: L10n
     let window: WindowModel?
-    @ObservedObject var model: ResultsModel
+    @ObservedObject var status: ResultsStatus
 
     var body: some View {
         Button(AppCommands.title(id, l10n)) { ResultsCommands.run(id, window: window, l10n: l10n) }
@@ -314,8 +415,8 @@ struct ResultsMenuItem: View {
 
     private var enabled: Bool {
         switch id {
-        case AnalysisCommandID.copyMethods: return window?.document?.currentAnalysis != nil || !model.sources.isEmpty
-        case AnalysisCommandID.exportCSV: return !model.scopedSources.isEmpty
+        case AnalysisCommandID.copyMethods: return window?.document?.currentAnalysis != nil || !status.isEmpty
+        case AnalysisCommandID.exportCSV: return !status.isEmpty
         default: return true
         }
     }

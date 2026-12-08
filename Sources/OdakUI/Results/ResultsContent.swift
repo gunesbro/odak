@@ -22,7 +22,8 @@ struct ResultsContent: NSViewRepresentable {
     }
 }
 
-/// A view filled with a (dynamic) colour, redrawn for the current appearance.
+/// A view filled with a (dynamic) colour, redrawn for the current appearance; with a radius, a rounded card with a
+/// hairline border.
 final class ResultsFillView: NSView {
     var fill: NSColor
     var radius: CGFloat = 0
@@ -53,27 +54,21 @@ final class ResultsFillView: NSView {
 
 @MainActor
 final class ResultsContentController: NSObject {
-    static func dynamic(_ dark: UInt32, _ light: UInt32) -> NSColor {
-        NSColor(name: nil) { appearance in
-            ResultsPalette.hex(appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light)
-        }
-    }
-
-    static let barColor = dynamic(0x2b2b2d, 0xf6f6f7)
-    static let sideColor = dynamic(0x242426, 0xf0f0f2)
-    static let raisedColor = dynamic(0x303032, 0xffffff)
+    static let barColor = ResultsPalette.dynamic(0x2b2b2d, 0xf6f6f7)
+    static let sideColor = ResultsPalette.dynamic(0x242426, 0xf0f0f2)
+    static let raisedColor = ResultsPalette.dynamic(0x303032, 0xffffff)
 
     let center: ResultsCenter
     var model: ResultsModel { center.model }
     let view = ResultsFillView(ResultsContentController.raisedColor)
-    private let table: ResultsOutlineController
+    let table: ResultsOutlineController
+    let chart = ResultsChartView()
     private let content = NSView()
     private let sidebar = NSStackView()
     private let chartTitle = NSTextField(labelWithString: "")
     private let grouping = NSSegmentedControl()
     private let legend = NSTextField(labelWithString: "")
     private let style = NSSegmentedControl()
-    private let chart = NSHostingView(rootView: AnyView(EmptyView()))
     private let summaryTitle = NSTextField(labelWithString: "")
     private let summary = NSGridView()
     private let note = NSTextField(wrappingLabelWithString: "")
@@ -86,6 +81,7 @@ final class ResultsContentController: NSObject {
     private var observations: [AnyCancellable] = []
     private var pending = false
     private var built = false
+    private var shownNotice: String?
     /// What the chart and summary last showed (redrawn only when the table's data or the chart's options change,
     /// not for a selection or a collapsed group).
     private var shownChart: (revision: Int, grouping: ResultsModel.ChartGrouping, style: ResultsModel.ChartStyle,
@@ -95,6 +91,7 @@ final class ResultsContentController: NSObject {
         self.center = center
         table = ResultsOutlineController(model: center.model)
         super.init()
+        table.announce = { [weak center] text in center?.show(notice: text) }
         observations = [
             center.model.objectWillChange.sink { [weak self] _ in MainActor.assumeIsolated { self?.schedule() } },
             center.objectWillChange.sink { [weak self] _ in MainActor.assumeIsolated { self?.schedule() } },
@@ -114,11 +111,14 @@ final class ResultsContentController: NSObject {
 
     func update(l10n: L10n, locale: Locale) {
         if !built { build() }
-        let changed = l10n != self.l10n || locale != self.locale
+        let changed = l10n != self.l10n || locale != self.locale || !built
         self.l10n = l10n
         self.locale = locale
         table.update(l10n: l10n, locale: locale)
-        if changed || !built { relabel() }
+        if changed {
+            relabel()
+            shownChart = nil
+        }
         built = true
         refresh()
     }
@@ -170,7 +170,8 @@ final class ResultsContentController: NSObject {
             sidebar.addArrangedSubview(v)
         }
         sidebar.setCustomSpacing(6, after: summaryTitle)
-        for row in [titleRow, legendRow, chartBox] {
+        for row in [titleRow, legendRow, chartBox, note] as [NSView] {
+            row.translatesAutoresizingMaskIntoConstraints = false
             row.widthAnchor.constraint(equalToConstant: 348).isActive = true
         }
 
@@ -235,15 +236,18 @@ final class ResultsContentController: NSObject {
             sidebar.topAnchor.constraint(equalTo: side.topAnchor),
             sidebar.leadingAnchor.constraint(equalTo: side.leadingAnchor),
             sidebar.trailingAnchor.constraint(equalTo: side.trailingAnchor),
-            chart.widthAnchor.constraint(equalToConstant: ResultsChart.size.width),
-            chart.heightAnchor.constraint(equalToConstant: ResultsChart.size.height),
+            sidebar.bottomAnchor.constraint(lessThanOrEqualTo: side.bottomAnchor),
+            chart.widthAnchor.constraint(equalToConstant: ResultsChartView.size.width),
+            chart.heightAnchor.constraint(equalToConstant: ResultsChartView.size.height),
             chart.centerXAnchor.constraint(equalTo: chartBox.centerXAnchor),
             chart.centerYAnchor.constraint(equalTo: chartBox.centerYAnchor),
-            chartBox.heightAnchor.constraint(equalToConstant: ResultsChart.size.height + 16),
+            chartBox.heightAnchor.constraint(equalToConstant: ResultsChartView.size.height + 16),
             empty.centerXAnchor.constraint(equalTo: content.centerXAnchor),
             empty.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            // The content never collapses below a usable size, whatever size SwiftUI proposes first.
+            view.widthAnchor.constraint(greaterThanOrEqualToConstant: 900),
+            view.heightAnchor.constraint(greaterThanOrEqualToConstant: 440),
         ])
-        content.setAccessibilityElement(false)
     }
 
     private func relabel() {
@@ -261,25 +265,25 @@ final class ResultsContentController: NSObject {
         emptyBody.stringValue = l10n["Analyse a series in the inspector’s Analyze tab (⌥⌘A); its cells appear here, grouped by condition."]
     }
 
-    /// "● Yellow  ● Red-only  ▬ mean ± SD".
+    /// "● Yellow  ● Red-only  ▬ mean ± SD of cells".
     private func legendText() -> NSAttributedString {
         let out = NSMutableAttributedString()
         let font = NSFont.systemFont(ofSize: 11)
         func add(_ s: String, _ color: NSColor) {
             out.append(NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: color]))
         }
-        add("● ", ResultsPalette.hex(0xffd60a))
+        add("● ", ResultsPalette.yellow)
         add(l10n["Yellow"] + "   ", .secondaryLabelColor)
-        add("● ", ResultsPalette.hex(0xff453a))
+        add("● ", ResultsPalette.red)
         add(l10n["Red-only"] + "   ", .secondaryLabelColor)
         add("▬ ", .labelColor)
-        add(l10n["mean ± SD"], .secondaryLabelColor)
+        add(l10n["mean ± SD of cells"], .secondaryLabelColor)
         return out
     }
 
     // MARK: Refreshing
 
-    private func refresh() {
+    func refresh() {
         guard built else { return }
         let isEmpty = model.isEmpty
         empty.isHidden = !isEmpty
@@ -292,11 +296,20 @@ final class ResultsContentController: NSObject {
         if shownChart?.revision != state.revision || shownChart?.grouping != state.grouping
             || shownChart?.style != state.style || shownChart?.language != state.language {
             shownChart = state
-            chart.rootView = AnyView(ResultsChart(categories: model.chartCategories, style: model.chartStyle)
-                .environment(\.l10n, l10n).environment(\.locale, locale))
+            chart.l10n = l10n
+            chart.locale = locale
+            chart.grouping = model.chartGrouping
+            chart.style = model.chartStyle
+            chart.categories = model.chartCategories
             rebuildSummary()
         }
         status.stringValue = center.notice ?? statusText()
+        if let notice = center.notice, notice != shownNotice {
+            NSAccessibility.post(element: status, notification: .announcementRequested,
+                                 userInfo: [.announcement: notice,
+                                            .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        }
+        shownNotice = center.notice
     }
 
     private func rebuildSummary() {
@@ -313,8 +326,13 @@ final class ResultsContentController: NSObject {
         summary.addRow(with: [l10n["Condition"], l10n["Cells"], l10n["Yellow / cell"], l10n["Red / cell"], l10n["Y/R"]]
             .map { cell($0, header: true) })
         for section in model.sections {
-            let name = cell(section.condition)
-            name.font = .systemFont(ofSize: 12, weight: .medium)
+            let mixed = section.parameterSets > 1
+            let name = cell((mixed ? "⚠︎ " : "") + section.condition)
+            name.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+            if mixed {
+                name.textColor = MethodsSheetController.warn
+                name.toolTip = l10n["The series in this condition were counted with different parameters; its pooled numbers mix methods."]
+            }
             summary.addRow(with: [name, cell(format.int(section.cells)), cell(format.mean(section.meanYellowPerCell)),
                                   cell(format.mean(section.meanRedPerCell)), cell(format.ratio(section.ratio), bold: true)])
         }
@@ -324,19 +342,16 @@ final class ResultsContentController: NSObject {
         }
     }
 
-    /// "Preset Tandem LC3 · rThresh 2.00 · Odak 1.1.0 · each CSV starts with this methods header".
+    /// "Preset Tandem LC3 · rThresh 2.00 · Odak 1.1.0 · each CSV starts with this methods header"; "Parameters vary"
+    /// when any counted parameter differs between the series.
     private func statusText() -> String {
         let analyses = model.scopedSources.map(\.item.analysis)
-        guard !analyses.isEmpty else { return "Odak " + LIFKit.version }
-        let presets = Set(analyses.map(\.presetName))
-        let thresholds = Set(analyses.map { MethodsText.decimal($0.parameters.rThresh, 2) })
+        guard let first = analyses.first else { return "Odak " + LIFKit.version }
         let versions = Set(analyses.map(\.odakVersion))
-        return [
-            presets.count == 1 ? l10n.format("Preset %@", presets.first ?? "") : l10n["Presets vary"],
-            thresholds.count == 1 ? "rThresh " + (thresholds.first ?? "") : l10n["rThresh varies"],
-            "Odak " + versions.sorted().joined(separator: ", "),
-            l10n["each CSV starts with this methods header"],
-        ].joined(separator: " · ")
+        let head = model.parametersVary ? l10n["Parameters vary (see the CSV columns)"]
+            : l10n.format("Preset %@", first.presetName) + " · rThresh " + MethodsText.decimal(first.parameters.rThresh, 2)
+        return [head, "Odak " + versions.sorted().joined(separator: ", "),
+                l10n["each CSV starts with this methods header"]].joined(separator: " · ")
     }
 
     // MARK: Actions
@@ -347,5 +362,12 @@ final class ResultsContentController: NSObject {
 
     @objc private func styleChanged(_ sender: NSSegmentedControl) {
         model.chartStyle = sender.selectedSegment == 1 ? .bars : .dots
+    }
+
+    /// Layout facts for tests (frames in window coordinates).
+    var layoutReport: String {
+        func frame(_ v: NSView) -> String { "\(v.convert(v.bounds, to: nil).integral)\(v.isHidden ? " hidden" : "")" }
+        return "view \(frame(view)) content \(frame(content)) table \(frame(table.scroll)) rows "
+            + "\(table.outline.numberOfRows) sidebar \(frame(sidebar)) chart \(frame(chart)) empty \(frame(empty))"
     }
 }

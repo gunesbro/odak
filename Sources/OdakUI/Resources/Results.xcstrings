@@ -1,6 +1,26 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    " (fixed)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " (sabit)"
+          }
+        }
+      }
+    },
+    "%@ of %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ / %@"
+          }
+        }
+      }
+    },
     "%@ results": {
       "localizations": {
         "tr": {
@@ -146,7 +166,7 @@
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld tanesi tıklamayla, (mRFP + GFP) / 2 üzerinde yayılımla çıkarıldı, λ %@, %@ µm içinde"
+            "value": "%lld tanesi tıklamayla, (mRFP + GFP) / 2 üzerinde yayılımla sınırları belirlendi, λ %@, %@ µm içinde"
           }
         }
       }
@@ -157,6 +177,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld sınır yeniden çizildi"
+          }
+        }
+      }
+    },
+    "%lld parameter sets": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld parametre seti"
+          }
+        }
+      }
+    },
+    "(rThresh confirmed)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(rThresh onaylandı)"
           }
         }
       }
@@ -177,6 +217,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nokta başına tabloyu da ikinci bir dosya olarak kaydet"
+          }
+        }
+      }
+    },
+    "An analysis described here has changed since this sheet opened. Close and open Methods again.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Burada anlatılan bir analiz bu sayfa açıldıktan sonra değişti. Kapatıp Yöntem’i yeniden açın."
           }
         }
       }
@@ -207,6 +257,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "KOŞULA GÖRE"
+          }
+        }
+      }
+    },
+    "Bar chart of mean yellow and red-only puncta per cell, by series": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre başına ortalama sarı ve yalnız kırmızı noktaların seriye göre çubuk grafiği"
+          }
+        }
+      }
+    },
+    "Bar chart of mean yellow and red-only puncta per cell, grouped by condition": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre başına ortalama sarı ve yalnız kırmızı noktaların koşula göre çubuk grafiği"
           }
         }
       }
@@ -281,16 +351,6 @@
         }
       }
     },
-    "Cell %lld of %@: area %@ µm², %lld yellow, %lld red-only, %lld black, total %lld, yellow/red %@": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%2$@ hücre %1$lld: alan %3$@ µm², %4$lld sarı, %5$lld yalnız kırmızı, %6$lld siyah, toplam %7$lld, sarı/kırmızı %8$@"
-          }
-        }
-      }
-    },
     "CellProfiler %@ pipeline": {
       "localizations": {
         "tr": {
@@ -361,22 +421,22 @@
         }
       }
     },
-    "Condition %@, %lld series, %lld cells": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Koşul %@, %lld seri, %lld hücre"
-          }
-        }
-      }
-    },
     "Condition label for %@": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
             "value": "Koşul etiketi: %@"
+          }
+        }
+      }
+    },
+    "Condition label set to %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koşul etiketi %@ olarak ayarlandı"
           }
         }
       }
@@ -451,6 +511,16 @@
         }
       }
     },
+    "Dot plot of yellow and red-only puncta per cell, by series": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre başına sarı ve yalnız kırmızı noktaların seriye göre nokta grafiği"
+          }
+        }
+      }
+    },
     "Dot plot of yellow and red-only puncta per cell, grouped by condition": {
       "localizations": {
         "tr": {
@@ -477,6 +547,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Her maksimum: R < kırmızı alt sınır → siyah; R > G × %@ → yalnız kırmızı; değilse sarı"
+          }
+        }
+      }
+    },
+    "Edit Condition Label…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koşul Etiketini Düzenle…"
           }
         }
       }
@@ -531,22 +611,32 @@
         }
       }
     },
-    "Hide cells": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hücreleri gizle"
-          }
-        }
-      }
-    },
     "How these numbers were made · %@ · analysed %@": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
             "value": "Bu sayılar nasıl elde edildi · %@ · analiz %@"
+          }
+        }
+      }
+    },
+    "It holds the per-spot table of an earlier export.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Önceki bir dışa aktarımın nokta başına tablosunu içeriyor."
+          }
+        }
+      }
+    },
+    "Keep Both": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "İkisini de Koru"
           }
         }
       }
@@ -631,6 +721,16 @@
         }
       }
     },
+    "Methods text copied: %lld parameter sets, one paragraph each": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yöntem metni kopyalandı: %lld parametre seti, her biri için bir paragraf"
+          }
+        }
+      }
+    },
     "No cell outlines were changed by hand": {
       "localizations": {
         "tr": {
@@ -651,16 +751,6 @@
         }
       }
     },
-    "Nuclei": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Çekirdek"
-          }
-        }
-      }
-    },
     "Nuclei (%@): Gaussian smoothing, Otsu two-class global threshold, holes filled, declumped by intensity, %@, diameter %@–%@ µm": {
       "localizations": {
         "tr": {
@@ -671,12 +761,22 @@
         }
       }
     },
-    "Odak %@": {
+    "Nucleus diameter": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Odak %@"
+            "value": "Çekirdek çapı"
+          }
+        }
+      }
+    },
+    "Original Order": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Özgün Sıra"
           }
         }
       }
@@ -707,6 +807,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Parametre"
+          }
+        }
+      }
+    },
+    "Parameters vary (see the CSV columns)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parametreler farklı (CSV sütunlarına bakın)"
           }
         }
       }
@@ -747,16 +857,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Hazır ayar %@"
-          }
-        }
-      }
-    },
-    "Presets vary": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hazır ayarlar farklı"
           }
         }
       }
@@ -891,52 +991,12 @@
         }
       }
     },
-    "Series %@ of %@: %lld cells, %lld yellow, %lld red-only, %lld black, yellow/red %@": {
+    "Series %@ — preset %@, rThresh %@:": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%2$@ dosyasında %1$@ serisi: %3$lld hücre, %4$lld sarı, %5$lld yalnız kırmızı, %6$lld siyah, sarı/kırmızı %7$@"
-          }
-        }
-      }
-    },
-    "Show cells": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hücreleri göster"
-          }
-        }
-      }
-    },
-    "Sorted ascending": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Artan sıralı"
-          }
-        }
-      }
-    },
-    "Sorted descending": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Azalan sıralı"
-          }
-        }
-      }
-    },
-    "Sorts the table by this column": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tabloyu bu sütuna göre sıralar"
+            "value": "Seriler %@ — hazır ayar %@, rThresh %@:"
           }
         }
       }
@@ -997,6 +1057,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Aynı değerler dışa aktarılan her CSV’nin başında “# anahtar: değer” satırları olarak yer alır."
+          }
+        }
+      }
+    },
+    "The series in this condition were counted with different parameters; its pooled numbers mix methods.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu koşuldaki seriler farklı parametrelerle sayıldı; birleşik sayılar farklı yöntemleri karıştırıyor."
           }
         }
       }
@@ -1131,32 +1201,42 @@
         }
       }
     },
-    "fixed": {
+    "mean ± SD of cells": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "sabit"
+            "value": "hücrelerin ortalaması ± SS"
           }
         }
       }
     },
-    "mean ± SD": {
+    "nuclei": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "ortalama ± SS"
+            "value": "çekirdek"
           }
         }
       }
     },
-    "rThresh varies": {
+    "the default": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "rThresh farklı"
+            "value": "varsayılan"
+          }
+        }
+      }
+    },
+    "“%@” already exists. Replace it?": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” zaten var. Değiştirilsin mi?"
           }
         }
       }

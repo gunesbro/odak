@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 import OdakCore
 
 /// The viewer window's results entry points (Analyze tab buttons, the registry's results commands).
@@ -13,15 +12,19 @@ extension WindowModel {
     /// the document's other analysed series; does nothing without any.
     public func showMethodsSheet() {
         guard let doc = document else { return }
-        var subjects = ResultsCenter.shared.methodsSubjects(window: self)
+        let center = ResultsCenter.shared
+        var subjects = center.methodsSubjects(window: self)
         if doc.currentAnalysis == nil {
             subjects = doc.analysedSeries().map {
                 MethodsSubject(file: $0.file, analysis: $0.analysis,
-                               zStepMicrons: doc.file.series[$0.analysis.series].zStepMicrons.map(abs))
+                               zStepMicrons: doc.file.series[$0.analysis.series].zStepMicrons.map(abs),
+                               key: ResultsSeriesKey(document: doc.id, series: $0.analysis.series))
             }
         }
         guard !subjects.isEmpty, let parent = hostWindow else { return }
-        MethodsSheetPresenter.present(MethodsModel(subjects: subjects), on: parent, l10n: ResultsCenter.appL10n)
+        MethodsSheetPresenter.present(MethodsModel(subjects: subjects), on: parent, l10n: ResultsCenter.appL10n,
+                                      isCurrent: { [weak center] in center?.isCurrent(subjects) ?? true },
+                                      changes: center.model.objectWillChange)
     }
 
     /// Shows `series` of `document` on its analysed slice in this window and reveals `cell` (Results ▸ Reveal in
