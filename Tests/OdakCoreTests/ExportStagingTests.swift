@@ -107,4 +107,39 @@ final class ExportStagingTests: XCTestCase {
         registry.remove(live)
         XCTAssertFalse(fm.fileExists(atPath: live.path))
     }
+
+    /// v1.1 Task D4 (the batch export's staging race): the staging folder is gone when the run returns, after a
+    /// success, a failure and a cancellation, so a finished job never shows one.
+    func testStagingFolderIsGoneWhenTheRunReturns() async throws {
+        let registry = ExportStaging()
+        let plan = self.plan
+        struct Boom: Error {}
+        for i in 0..<20 {
+            _ = try await ExportRunner.run(plan: plan, staging: registry) { base in
+                try Data([1]).write(to: base)
+                return [base]
+            }
+            XCTAssertFalse(try names().contains { $0.hasPrefix(ExportStaging.prefix) }, "run \(i): \(try names())")
+            do {
+                _ = try await ExportRunner.run(plan: plan, staging: registry) { base in
+                    try Data([1]).write(to: base)
+                    throw Boom()
+                }
+                XCTFail("the failing export should throw")
+            } catch is Boom {}
+            XCTAssertFalse(try names().contains { $0.hasPrefix(ExportStaging.prefix) }, "failed run \(i)")
+            let cancelled = Task {
+                try await ExportRunner.run(plan: plan, staging: registry) { base in
+                    try Data([1]).write(to: base)
+                    try await Task.sleep(nanoseconds: 30_000_000_000)
+                    return [base]
+                }
+            }
+            try await Task.sleep(nanoseconds: 5_000_000)
+            cancelled.cancel()
+            _ = try? await cancelled.value
+            XCTAssertFalse(try names().contains { $0.hasPrefix(ExportStaging.prefix) }, "cancelled run \(i)")
+        }
+        XCTAssertEqual(try names().count, 20, "the 20 placed images only")
+    }
 }
