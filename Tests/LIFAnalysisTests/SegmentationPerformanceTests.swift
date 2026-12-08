@@ -11,10 +11,12 @@ final class SegmentationPerformanceTests: XCTestCase {
     private let size = 1024
     #endif
 
-    private func bestOfThree(_ scene: SyntheticCells) -> (seconds: Double, nuclei: [CellMask], cells: [CellMask]) {
+    /// The app's path: 16-bit samples as CellProfiler loads them (÷ 65535, float32 intermediates).
+    private static let appScale = IntensityScale.bioFormats(bytesPerSample: 2)
+
+    private func bestOfThree(_ scene: SyntheticCells, scale: IntensityScale = appScale)
+        -> (seconds: Double, nuclei: [CellMask], cells: [CellMask]) {
         let p = SegmentationParameters()
-        // The app's path: 16-bit samples as CellProfiler loads them (÷ 65535, float32 intermediates).
-        let scale = IntensityScale.bioFormats(bytesPerSample: 2)
         var best = Double.infinity
         var nuclei = [CellMask](), cells = [CellMask]()
         for _ in 0..<3 {
@@ -49,6 +51,9 @@ final class SegmentationPerformanceTests: XCTestCase {
         let bytes = (run.nuclei + run.cells).reduce(0) { $0 + $1.localBits.count }
         print("segmentation \(size)² dense: \(run.cells.count) cells, best of 3: \(Int(run.seconds * 1000)) ms, "
               + "mask storage \(bytes / 1024) KiB")
+        // For comparison on the same machine (not gated): the Double path without CellProfiler's float32 rounding.
+        let double = bestOfThree(scene, scale: .rawDouble)
+        print("segmentation \(size)² dense, Double path (comparison only): best of 3: \(Int(double.seconds * 1000)) ms")
         XCTAssertGreaterThan(run.cells.count, scene.cells.count / 2)
         // < 15 MB for 225 nuclei + cells at 1024² (image-sized masks would need 450 MB); scaled for smaller runs.
         let budget = 15_000_000 * size * size / (1024 * 1024)
