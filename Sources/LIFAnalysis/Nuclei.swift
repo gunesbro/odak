@@ -85,7 +85,8 @@ public struct NucleiSegmentation: Sendable, Equatable {
     /// (it does not mean "no nuclei").
     public let wasCancelled: Bool
 
-    public init(width: Int, height: Int, nuclei: [CellMask], labels: [Int32], uneditedLabels: [Int32],
+    /// Only the segmentation itself builds these (keeps masks, label images and flags consistent).
+    init(width: Int, height: Int, nuclei: [CellMask], labels: [Int32], uneditedLabels: [Int32],
                 threshold: Double, wasCancelled: Bool = false) {
         self.width = width
         self.height = height
