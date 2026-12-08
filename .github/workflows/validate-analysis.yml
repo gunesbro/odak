@@ -77,13 +77,13 @@ jobs:
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/ij" "$RUNNER_TEMP/macro"
-          curl -fsSL "$IJ_URL" -o "$RUNNER_TEMP/ij/ij.jar"
-          curl -fsSL "$IJ_URL.sha1" -o "$RUNNER_TEMP/ij/ij.jar.sha1"
+          curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors "$IJ_URL" -o "$RUNNER_TEMP/ij/ij.jar"
+          curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors "$IJ_URL.sha1" -o "$RUNNER_TEMP/ij/ij.jar.sha1"
           echo "ij.jar sha256: $(sha256sum "$RUNNER_TEMP/ij/ij.jar" | cut -d' ' -f1)"
           echo "ij.jar sha1:   $(sha1sum "$RUNNER_TEMP/ij/ij.jar" | cut -d' ' -f1) (Maven Central says $(cat "$RUNNER_TEMP/ij/ij.jar.sha1"))"
           test "$(sha1sum "$RUNNER_TEMP/ij/ij.jar" | cut -d' ' -f1)" = "$(cut -c1-40 "$RUNNER_TEMP/ij/ij.jar.sha1")"
           echo "$IJ_SHA256  $RUNNER_TEMP/ij/ij.jar" | sha256sum -c -
-          curl -fsSL "$MACRO_URL" -o "$RUNNER_TEMP/macro/autoQC_counter.ijm"
+          curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors "$MACRO_URL" -o "$RUNNER_TEMP/macro/autoQC_counter.ijm"
           echo "$MACRO_SHA256  $RUNNER_TEMP/macro/autoQC_counter.ijm" | sha256sum -c -
           Tests/Fixtures/analysis/patch_autoqc.sh "$RUNNER_TEMP/macro/autoQC_counter.ijm" "$RUNNER_TEMP/macro/autoQC_counter_noninteractive.ijm"
       - name: Run the macro on every fixture (headless ImageJ under Xvfb)
