@@ -4,6 +4,7 @@ import CoreGraphics
 import LIFKit
 import LIFRender
 import LIFMCP
+import LIFAnalysis
 
 public enum ProjectionMode: String, Codable, Sendable, CaseIterable {
     case none, max
