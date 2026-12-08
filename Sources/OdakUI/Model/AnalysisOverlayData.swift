@@ -1,0 +1,242 @@
+import Foundation
+import CoreGraphics
+import LIFKit
+import LIFAnalysis
+import OdakCore
+
+/// One cell of the on-image analysis overlay (AnalysisOverlay board): its number, where the number goes, and the
+/// row its hover tooltip shows. Image coordinates: pixels, origin top-left, pixel (x, y) spans [x, x + 1).
+struct OverlayCell: Sendable, Equatable {
+    let id: Int
+    /// Where the cell's number is drawn: the centroid, moved onto the cell when the centroid falls outside it.
+    let label: CGPoint
+    let bounds: CGRect
+    let areaMicrons2: Double
+    let yellow: Int
+    let red: Int
+    let black: Int
+
+    var total: Int { yellow + red + black }
+    /// Yellow / red-only, nil without red-only puncta (shown as "—").
+    var ratio: Double? { ResultsTable.ratio(yellow: yellow, red: red) }
+}
+
+/// Everything the overlay draws for one analysis, prepared off the main actor whenever the analysis changes (its
+/// `revision`): the cell outlines as vector paths in image space (zoom only transforms them), the spot centres by
+/// class (each class is drawn as one batched path), the cell numbers, and a row-span index for hover hit-testing
+/// (a binary search in one image row, never a scan of the cells' pixels).
+///
+/// `@unchecked Sendable`: immutable after `build`; `CGPath` is immutable and thread-safe.
+final class AnalysisOverlayData: @unchecked Sendable {
+    let series: Int
+    let revision: UInt64
+    let z: Int
+    let width: Int
+    let height: Int
+    let cells: [OverlayCell]
+    /// One closed path per cell (outer boundaries and holes), image space; parallel to `cells`.
+    let outlines: [CGPath]
+    /// Every cell's outline in one path (drawn with one stroke).
+    let allOutlines: CGPath
+    /// Spot centres (pixel centres) by class.
+    let yellow: [CGPoint]
+    let red: [CGPoint]
+    let black: [CGPoint]
+    /// Per image row, the cells' pixel spans sorted by `x0` (cells never overlap).
+    private let rows: [[Span]]
+
+    struct Span: Sendable, Equatable {
+        let x0: Int32
+        /// Exclusive.
+        let x1: Int32
+        /// Index into `cells`.
+        let cell: Int32
+    }
+
+    init(series: Int, revision: UInt64, z: Int, width: Int, height: Int, cells: [OverlayCell], outlines: [CGPath],
+         yellow: [CGPoint], red: [CGPoint], black: [CGPoint], rows: [[Span]]) {
+        self.series = series
+        self.revision = revision
+        self.z = z
+        self.width = width
+        self.height = height
+        self.cells = cells
+        self.outlines = outlines
+        let all = CGMutablePath()
+        for path in outlines { all.addPath(path) }
+        allOutlines = all
+        self.yellow = yellow
+        self.red = red
+        self.black = black
+        self.rows = rows
+    }
+
+    var yellowCount: Int { yellow.count }
+    var redCount: Int { red.count }
+    var blackCount: Int { black.count }
+
+    /// The index (into `cells`) of the cell under image point `q`, or nil (background, outside the image).
+    /// O(log spans in that row).
+    func cellIndex(at q: CGPoint) -> Int? {
+        guard q.x.isFinite, q.y.isFinite, q.x >= 0, q.y >= 0 else { return nil }
+        let x = Int(q.x.rounded(.down)), y = Int(q.y.rounded(.down))
+        guard y < rows.count, x < width else { return nil }
+        let spans = rows[y]
+        var lo = 0, hi = spans.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if Int(spans[mid].x1) <= x { lo = mid + 1 } else { hi = mid }
+        }
+        guard lo < spans.count, Int(spans[lo].x0) <= x else { return nil }
+        return Int(spans[lo].cell)
+    }
+
+    /// Builds the overlay of `analysis` (seconds of work for thousands of cells: call it off the main actor).
+    static func build(_ analysis: SeriesAnalysis, revision: UInt64,
+                      isCancelled: () -> Bool = { false }) -> AnalysisOverlayData? {
+        HeavyWorkProbe.note("analysis overlay")
+        let width = analysis.width, height = analysis.height
+        let counts = analysis.countsByCell
+        var cells: [OverlayCell] = []
+        var outlines: [CGPath] = []
+        var rows = [[Span]](repeating: [], count: max(height, 0))
+        cells.reserveCapacity(analysis.cells.count)
+        outlines.reserveCapacity(analysis.cells.count)
+        for record in analysis.cells {
+            if isCancelled() { return nil }
+            let mask = record.mask(width: width, height: height)
+            let index = Int32(cells.count)
+            let box = mask.bounds
+            var sumX = 0.0, sumY = 0.0, n = 0.0
+            if box.width > 0, box.height > 0 {
+                for y in box.minY..<box.maxY {
+                    var x = box.minX
+                    while x < box.maxX {
+                        guard mask.contains(x: x, y: y) else {
+                            x += 1
+                            continue
+                        }
+                        let start = x
+                        while x < box.maxX, mask.contains(x: x, y: y) { x += 1 }
+                        rows[y].append(Span(x0: Int32(start), x1: Int32(x), cell: index))
+                        let length = Double(x - start)
+                        sumX += (Double(start) + Double(x)) / 2 * length
+                        sumY += (Double(y) + 0.5) * length
+                        n += length
+                    }
+                }
+            }
+            let path = CGMutablePath()
+            for loop in mask.outline {
+                guard let first = loop.first else { continue }
+                path.move(to: CGPoint(x: first.x, y: first.y))
+                for point in loop.dropFirst() { path.addLine(to: CGPoint(x: point.x, y: point.y)) }
+                path.closeSubpath()
+            }
+            outlines.append(path)
+            let centroid = n > 0 ? CGPoint(x: sumX / n, y: sumY / n) : CGPoint(x: box.minX, y: box.minY)
+            let c = counts[record.id] ?? (0, 0, 0)
+            cells.append(OverlayCell(id: record.id, label: labelPoint(centroid, mask: mask), bounds:
+                                        CGRect(x: box.minX, y: box.minY, width: box.width, height: box.height),
+                                     areaMicrons2: analysis.areaMicrons2(record), yellow: c.yellow, red: c.red,
+                                     black: c.black))
+        }
+        for y in rows.indices where rows[y].count > 1 { rows[y].sort { $0.x0 < $1.x0 } }
+        var yellow: [CGPoint] = [], red: [CGPoint] = [], black: [CGPoint] = []
+        for spot in analysis.spots {
+            let p = CGPoint(x: Double(spot.x) + 0.5, y: Double(spot.y) + 0.5)
+            switch spot.cls {
+            case .yellow: yellow.append(p)
+            case .red: red.append(p)
+            case .black: black.append(p)
+            }
+        }
+        return AnalysisOverlayData(series: analysis.series, revision: revision, z: analysis.z, width: width,
+                                   height: height, cells: cells, outlines: outlines, yellow: yellow, red: red,
+                                   black: black, rows: rows)
+    }
+
+    /// The centroid when it lies in the cell, else the cell pixel nearest to it in its row (or column).
+    static func labelPoint(_ centroid: CGPoint, mask: CellMask) -> CGPoint {
+        let cx = Int(centroid.x.rounded(.down)), cy = Int(centroid.y.rounded(.down))
+        if mask.contains(x: cx, y: cy) { return centroid }
+        let box = mask.bounds
+        var best: (distance: Int, point: CGPoint)?
+        if cy >= box.minY, cy < box.maxY {
+            for x in box.minX..<box.maxX where mask.contains(x: x, y: cy) {
+                let d = abs(x - cx)
+                if best == nil || d < best!.distance { best = (d, CGPoint(x: Double(x) + 0.5, y: centroid.y)) }
+            }
+        }
+        if best == nil, cx >= box.minX, cx < box.maxX {
+            for y in box.minY..<box.maxY where mask.contains(x: cx, y: y) {
+                let d = abs(y - cy)
+                if best == nil || d < best!.distance { best = (d, CGPoint(x: centroid.x, y: Double(y) + 0.5)) }
+            }
+        }
+        return best?.point ?? centroid
+    }
+}
+
+/// Image ↔ view mapping and marker geometry for the overlay, as plain math (tested). View coordinates here are
+/// SwiftUI's: points, origin top-left of the tile (the canvas itself for the composite), y down.
+enum AnalysisOverlayGeometry {
+    /// Image → view: the same mapping as the canvas layers (`ViewportTransform.imageFrame`), flipped to y-down.
+    static func transform(_ t: ViewportTransform, view: CGSize) -> CGAffineTransform {
+        CGAffineTransform(a: t.scale, b: 0, c: 0, d: t.scale, tx: view.width / 2 - t.center.x * t.scale,
+                          ty: view.height / 2 - t.center.y * t.scale)
+    }
+
+    /// View (y down) → image point.
+    static func imagePoint(_ p: CGPoint, transform t: ViewportTransform, view: CGSize) -> CGPoint {
+        CGPoint(x: t.center.x + (p.x - view.width / 2) / t.scale, y: t.center.y + (p.y - view.height / 2) / t.scale)
+    }
+
+    /// Ring radius in points: about 7 image pixels, at least 3.5 and at most 9 points, so markers stay readable
+    /// zoomed out and do not swamp the puncta zoomed in.
+    static func markerRadius(scale: CGFloat) -> CGFloat { min(max(7 * scale, 3.5), 9) }
+
+    static let ringWidth: CGFloat = 1.5
+    static let outlineWidth: CGFloat = 1.3
+    static let hoveredOutlineWidth: CGFloat = 2.4
+
+    /// One path with a ring per point inside `visible` (view space), so a whole class is one stroke.
+    static func rings(_ points: [CGPoint], transform: CGAffineTransform, radius r: CGFloat, visible: CGRect) -> CGPath {
+        let path = CGMutablePath()
+        let area = visible.insetBy(dx: -r - 2, dy: -r - 2)
+        for point in points {
+            let v = point.applying(transform)
+            guard area.contains(v) else { continue }
+            path.addEllipse(in: CGRect(x: v.x - r, y: v.y - r, width: 2 * r, height: 2 * r))
+        }
+        return path
+    }
+
+    /// One path with a × per point inside `visible` (arms of 0.65 × the ring radius).
+    static func crosses(_ points: [CGPoint], transform: CGAffineTransform, radius r: CGFloat, visible: CGRect) -> CGPath {
+        let path = CGMutablePath()
+        let a = r * 0.65
+        let area = visible.insetBy(dx: -r - 2, dy: -r - 2)
+        for point in points {
+            let v = point.applying(transform)
+            guard area.contains(v) else { continue }
+            path.move(to: CGPoint(x: v.x - a, y: v.y - a))
+            path.addLine(to: CGPoint(x: v.x + a, y: v.y + a))
+            path.move(to: CGPoint(x: v.x + a, y: v.y - a))
+            path.addLine(to: CGPoint(x: v.x - a, y: v.y + a))
+        }
+        return path
+    }
+
+    /// Whether a cell's number is drawn: the cell is at least 24 points wide or high on screen.
+    static func showsLabel(_ cell: OverlayCell, scale: CGFloat) -> Bool {
+        max(cell.bounds.width, cell.bounds.height) * scale >= 24
+    }
+
+    /// The number's pill: 16 × 17 points for one digit, 7 points wider per further digit, centred on `center`.
+    static func labelPill(_ id: Int, center: CGPoint) -> CGRect {
+        let digits = String(id).count
+        let w = 16 + CGFloat(max(digits - 1, 0)) * 7
+        return CGRect(x: center.x - w / 2, y: center.y - 8.5, width: w, height: 17)
+    }
+}

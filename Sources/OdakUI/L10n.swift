@@ -21,7 +21,8 @@ public enum AppLanguage: String, CaseIterable, Sendable {
     }
 }
 
-/// Looks up UI strings in `Localizable.xcstrings` for an explicit language.
+/// Looks up UI strings in `Localizable.xcstrings` (and in any further String Catalog of the module, such as
+/// `Analyze.xcstrings`, consulted after it) for an explicit language.
 ///
 /// SwiftUI's `Text(_:bundle:)` uses `\.locale` only for formatting, not for choosing the table, so a language
 /// override needs its own lookup. Strings come from `<lang>.lproj` in the module bundle when the build compiled
@@ -35,6 +36,8 @@ public struct L10n: @unchecked Sendable, Equatable {
     public let locale: Locale
     private let bundle: Bundle?
     private let table: [String: String]?
+    /// Further compiled tables of `bundle` (one per extra String Catalog), looked up after `Localizable`.
+    private let extraTables: [String]
 
     public init(_ language: AppLanguage = .system) {
         self.init(code: language.resolved())
@@ -46,10 +49,15 @@ public struct L10n: @unchecked Sendable, Equatable {
         if let path = ResourceBundle.module.path(forResource: code, ofType: "lproj"), let lproj = Bundle(path: path) {
             bundle = lproj
             table = nil
+            extraTables = (lproj.paths(forResourcesOfType: "strings", inDirectory: nil))
+                .map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent }
+                .filter { $0 != "Localizable" }
+                .sorted()
         } else {
-            // SwiftPM CLI builds copy the catalog instead of compiling it: read its JSON.
+            // SwiftPM CLI builds copy the catalogs instead of compiling them: read their JSON.
             bundle = nil
             table = XCStringsTable.shared.strings(for: code)
+            extraTables = []
         }
     }
 
@@ -57,9 +65,20 @@ public struct L10n: @unchecked Sendable, Equatable {
 
     /// The translation of `key` (an English UI string), or `key` itself when it has none.
     public subscript(_ key: String) -> String {
-        if let bundle { return bundle.localizedString(forKey: key, value: key, table: nil) }
+        if let bundle {
+            let value = bundle.localizedString(forKey: key, value: Self.missing, table: nil)
+            if value != Self.missing { return value }
+            for name in extraTables {
+                let extra = bundle.localizedString(forKey: key, value: Self.missing, table: name)
+                if extra != Self.missing { return extra }
+            }
+            return key
+        }
         return table?[key] ?? key
     }
+
+    /// What a compiled table returns for a key it does not have.
+    private static let missing = "\u{1}odak-missing\u{1}"
 
     /// `String(format:)` with a translated format string and this language's locale.
     public func format(_ key: String, _ arguments: CVarArg...) -> String {
@@ -70,20 +89,26 @@ public struct L10n: @unchecked Sendable, Equatable {
     public var usesCompiledTable: Bool { bundle != nil }
 }
 
-/// Reads `Localizable.xcstrings` directly (JSON); used only when no compiled `.lproj` exists.
+/// Reads the String Catalogs directly (JSON); used only when no compiled `.lproj` exists. `Localizable.xcstrings`
+/// comes first; every other catalog of the module (`Analyze.xcstrings`, …) adds the keys it does not have.
 private final class XCStringsTable: @unchecked Sendable {
     static let shared = XCStringsTable()
     private let entries: [String: Any]
 
     private init() {
-        guard let url = ResourceBundle.module.url(forResource: "Localizable", withExtension: "xcstrings"),
-              let data = try? Data(contentsOf: url),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let strings = json["strings"] as? [String: Any] else {
-            entries = [:]
-            return
+        let bundle = ResourceBundle.module
+        let others = (bundle.urls(forResourcesWithExtension: "xcstrings", subdirectory: nil) ?? [])
+            .filter { $0.deletingPathExtension().lastPathComponent != "Localizable" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let urls = [bundle.url(forResource: "Localizable", withExtension: "xcstrings")].compactMap { $0 } + others
+        var merged: [String: Any] = [:]
+        for url in urls {
+            guard let data = try? Data(contentsOf: url),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let strings = json["strings"] as? [String: Any] else { continue }
+            merged.merge(strings) { first, _ in first }
         }
-        entries = strings
+        entries = merged
     }
 
     func strings(for code: String) -> [String: String] {
