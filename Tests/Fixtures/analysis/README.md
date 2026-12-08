@@ -19,7 +19,7 @@ compares Odak with the committed reference outputs in `expected/`.
 | `chain` | 192×192 | 0.5 µm | 6 | 0.5, 2, 1, 2 | end to end: `punctaCells` = `segmentation` — the macro gets CellProfiler's cells from the same workflow run, Odak counts in its own segmented cells |
 | `real8-clipped` | 512×512, **8-bit** | 0.1419 µm | 4 | 0.1, 2, 1, 2 (defaults) | real-like: red and blue background clipped at 0 (median 0), no red noise above the black level, dim DAPI (low Otsu threshold), dim green, DAPI debris; engineered R = 2·G / 2·G ± 1 plateaus and flat (even-sized, mirror-symmetric) plateaus at 200 |
 | `real8-saturated` | 512×512, **8-bit** | 0.1419 µm | 6 | 0.1, 2, 1, 2 (defaults) | real-like: red background ≈ 13 with noise SD ≈ 9, many saturated red plateaus, saturated DAPI, a merged group of three nuclei, debris; engineered ratio plateaus, 255 with G = 127 / 128, a 5×5 and two flat plateaus at 255 |
-| `real8-dense` | 512×512, **8-bit** | 0.1419 µm | 6 | 0.1, 2, 1, 2 (defaults) | real-like: very dense puncta (~2900 per cell set), saturated red and DAPI, touching cells, debris; engineered ratio and saturated plateaus, a flat plateau at 255 |
+| `real8-dense` | 512×512, **8-bit** | 0.1419 µm | 6 | 0.1, 2, 1, 2 (defaults) | real-like: very dense puncta (≈ 700 maxima in 512², ≈ 2800 per 1024²), saturated red and DAPI, touching cells, debris; engineered ratio and saturated plateaus, a flat plateau at 255 |
 
 The `real8-*` fixtures reproduce the aggregate statistics measured on real 8-bit SP8 tandem mRFP-GFP-LC3 data
 (3 series, 1024², 0.1419 µm; only these statistics were used, no image data): background clipped at the black level
