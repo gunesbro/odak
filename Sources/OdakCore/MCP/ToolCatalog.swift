@@ -106,7 +106,8 @@ public enum ToolCatalog {
     public static let getState = ToolSpec(
         name: "get_state",
         description: "Read the view state of a document: series, Z plane (0-based), depth, projection, pixel size, "
-            + "zoom, clipping overlay, solo channel, whether undo/redo is available, and per channel: visible, "
+            + "zoom, clipping overlay, solo channel, view mode (composite or split, with the split view's grayscale, "
+            + "merge and tiles), whether undo/redo is available, and per channel: visible, "
             + "color, min, max, gamma and bit depth. zoom is the window's scale (screen points per image pixel; "
             + "1 = actual size), or null when no window shows the document.",
         inputSchema: object(["document": document]))
@@ -194,7 +195,9 @@ public enum ToolCatalog {
             "quality": integer("JPEG quality, 1–100.", minimum: 1, maximum: 100, default: 90),
             "scale_bar": boolean("Draw a scale bar (rendered formats only).", default: true),
             "channels": string("\"composite\" writes one image of all visible channels; \"separate\" writes one file "
-                + "per visible channel.", enum: ["composite", "separate"], default: "composite"),
+                + "per visible channel; \"panel\" writes one montage of the channel tiles (and the merge) as the split "
+                + "view shows them, honouring its grayscale, merge and labels (see set_view_mode). tiff_raw ignores "
+                + "\"panel\".", enum: ["composite", "separate", "panel"], default: "composite"),
             "tint_separate": boolean("With channels \"separate\": tint each file with its channel colour instead of "
                 + "greyscale.", default: false),
             "scale": integer("Resolution factor of rendered formats: 1 (native) or 2.", minimum: 1, maximum: 2,
@@ -259,11 +262,25 @@ public enum ToolCatalog {
             + "was redone and the new view state.",
         inputSchema: object(["document": document]))
 
+    public static let setViewMode = ToolSpec(
+        name: "set_view_mode",
+        description: "Show the channels as one composite (\"composite\") or split (\"split\"): one tile per visible "
+            + "channel in channel order plus a merge tile last, sharing zoom, pan, Z and projection, as View > Split "
+            + "Channels does. grayscale shows the single-channel tiles in grey (the merge stays in colour); merge shows "
+            + "or hides the merge tile. Display only: not saved, not undoable. get_state reports view_mode, "
+            + "split_grayscale, split_merge and split_tiles; get_snapshot shows the grid. Returns the new view state.",
+        inputSchema: object([
+            "document": document,
+            "mode": string("\"composite\" or \"split\".", enum: ["composite", "split"]),
+            "grayscale": boolean("Split view: single-channel tiles in grey (true) or in their colours (false)."),
+            "merge": boolean("Split view: show the merge tile (true, the default) or not."),
+        ], required: ["mode"]))
+
     /// Every tool, in `tools/list` order.
     public static let all: [ToolSpec] = [
         listDocuments, openFile, listSeries, selectSeries, getState, setChannel, autoContrast, setZ, setProjection,
         getHistogram, getSnapshot, exportImage, getMetadata, soloChannel, setOverlay, applyPalette, undo, redo,
-        exportBatch, getJob, cancelJob,
+        setViewMode, exportBatch, getJob, cancelJob,
     ]
 
     /// Argument names of a spec (its schema's `properties`).

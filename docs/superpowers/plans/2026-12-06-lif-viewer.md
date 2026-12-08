@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-06-lif-viewer-design.md`
 
-**Build host:** This must be built on a Mac with Xcode 15+ command-line tools (Metal compiler needs the full Xcode). All commands below run from the repo root on that Mac. The real test file `20261201_hatali deneyler.lif` (192 MB) is referenced via the env var `LIF_SAMPLE`; tests that need it skip when it is unset.
+**Build host:** This must be built on a Mac with Xcode 15+ command-line tools (Metal compiler needs the full Xcode). All commands below run from the repo root on that Mac. The real test file `20261201_sample experiment.lif` (192 MB) is referenced via the env var `LIF_SAMPLE`; tests that need it skip when it is unset.
 
 ## Global Constraints
 
@@ -210,7 +210,7 @@ README.md
   - `testOpensRealSampleIfPresent`: skip unless `ProcessInfo.processInfo.environment["LIF_SAMPLE"]`; asserts `series.count == 29`, series 0 `depth == 5`, `unreadable.isEmpty`, and `init` takes < 1.0 s (`measure` or `Date` diff).
 - [ ] **Step 2: Run** `swift test --filter LIFFileTests` → FAIL.
 - [ ] **Step 3: Implement** `LIFFile`, `LIFPlane` (use `Data.subdata` is a copy — use `data[range]` slice sharing storage, or keep `UnsafeRawBufferPointer` via `withUnsafeBytes` in `sample`; builder's choice but no copies of whole planes).
-- [ ] **Step 4: Run** → PASS (incl. `LIF_SAMPLE="/path/20261201_hatali deneyler.lif" swift test --filter LIFFileTests`).
+- [ ] **Step 4: Run** → PASS (incl. `LIF_SAMPLE="/path/20261201_sample experiment.lif" swift test --filter LIFFileTests`).
 - [ ] **Step 5: Commit** `feat(lifkit): memory-mapped plane access and histograms`.
 
 ---

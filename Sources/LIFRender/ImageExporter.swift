@@ -11,6 +11,8 @@ public enum ExportChannels: Codable, Equatable, Sendable {
     case composite
     /// One file per visible channel.
     case separate
+    /// One montage of the visible channels (and the merge), as the split view shows it (`ExportOptions.panel`).
+    case panel
 }
 
 public struct ExportOptions: Codable, Equatable, Sendable {
@@ -24,10 +26,12 @@ public struct ExportOptions: Codable, Equatable, Sendable {
     /// it; the physical calibration (DPI for rendered images, the ImageJ description and resolution for raw
     /// TIFF) is always written because it is functional, not descriptive.
     public var embedMetadata = true
+    /// Grey single channels, merge tile and labels of a `.panel` export (ignored otherwise).
+    public var panel = PanelStyle()
 
     public init(format: ExportFormat = .jpeg, jpegQuality: Double = 0.9, scaleBar: Bool = true, scale: Int = 1,
                 channels: ExportChannels = .composite, tintSeparateChannels: Bool = false,
-                embedMetadata: Bool = true) {
+                embedMetadata: Bool = true, panel: PanelStyle = PanelStyle()) {
         self.format = format
         self.jpegQuality = jpegQuality
         self.scaleBar = scaleBar
@@ -35,10 +39,11 @@ public struct ExportOptions: Codable, Equatable, Sendable {
         self.channels = channels
         self.tintSeparateChannels = tintSeparateChannels
         self.embedMetadata = embedMetadata
+        self.panel = panel
     }
 
     enum CodingKeys: String, CodingKey {
-        case format, jpegQuality, scaleBar, scale, channels, tintSeparateChannels, embedMetadata
+        case format, jpegQuality, scaleBar, scale, channels, tintSeparateChannels, embedMetadata, panel
     }
 
     /// Missing keys keep their defaults, so options saved before a field existed still decode
@@ -52,6 +57,7 @@ public struct ExportOptions: Codable, Equatable, Sendable {
         channels = try c.decodeIfPresent(ExportChannels.self, forKey: .channels) ?? .composite
         tintSeparateChannels = try c.decodeIfPresent(Bool.self, forKey: .tintSeparateChannels) ?? false
         embedMetadata = try c.decodeIfPresent(Bool.self, forKey: .embedMetadata) ?? true
+        panel = (try? c.decodeIfPresent(PanelStyle.self, forKey: .panel)) ?? PanelStyle()
     }
 }
 

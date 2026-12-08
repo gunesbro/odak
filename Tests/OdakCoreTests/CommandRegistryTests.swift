@@ -9,7 +9,8 @@ final class CommandRegistryTests: XCTestCase {
     private static let toolNames = [
         "list_documents", "open_file", "list_series", "select_series", "get_state", "set_channel", "auto_contrast",
         "set_z", "set_projection", "get_histogram", "get_snapshot", "export_image", "get_metadata",
-        "solo_channel", "set_overlay", "apply_palette", "undo", "redo", "export_batch", "get_job", "cancel_job",
+        "solo_channel", "set_overlay", "apply_palette", "undo", "redo", "set_view_mode", "export_batch", "get_job",
+        "cancel_job",
     ]
 
     private static func noop(_ id: String, title: String, keywords: [String] = [],

@@ -612,6 +612,18 @@ final class ViewerStateTests: XCTestCase {
         _ = try await ExportRunner.run(doc, snapshot: doc.exportSnapshot(),          // staging and placement
                                        plan: ExportPlan(folder: dir, names: ["placed"], fileExtension: "png",
                                                         policy: .addNumber, options: ExportOptions(format: .png)))
+        // Split view: tile renders (latest wins, every Z), a preview montage and a panel export.
+        doc.setProjection(.none)
+        doc.viewMode = .split
+        doc.splitGrayscale = true
+        for z in 0..<doc.seriesInfo.depth {
+            try doc.setZ(z)
+            let tiles = await doc.requestRender()?.tiles
+            XCTAssertEqual(tiles?.count, 4, "three channel tiles and the merge")
+        }
+        _ = try await doc.renderPreview(maxPixels: 256)
+        _ = try await doc.export(to: dir.appendingPathComponent("panel.png"),
+                                 options: ExportOptions(format: .png, channels: .panel))
         await heartbeat.stop()
         XCTAssertEqual(HeavyWorkProbe.drainMainThreadHits(), [], "heavy entry points ran on the main thread")
         let failures = MainActorGapCheck.failures(heartbeat.gaps)

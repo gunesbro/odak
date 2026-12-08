@@ -56,7 +56,7 @@ what you want, the AI connects to the program and makes the edits".
 
 ## Constraints and known data
 
-Verified from a real file (`20261201_hatali deneyler.lif`, 192 MB, 29
+Verified from a real file (`20261201_sample experiment.lif`, 192 MB, 29
 series):
 
 - LIF container: magic `0x70`, header block with UTF-16LE XML, followed by
@@ -350,6 +350,7 @@ Binary size target applies to the Apple-silicon (arm64) build, stripped.
 Owner ruling (2026-12-07): the stripped arm64 `Odak` gate is raised from
 3.5 MB to 4,000,000 bytes after batch export and the final-review fixes
 (3,551,408 B at the time); UI-side targets build with `-Osize`.
+Owner ruling (2026-12-08): gate raised to 5,000,000 bytes for v1.1 (analysis).
 
 ## Left to the builder
 

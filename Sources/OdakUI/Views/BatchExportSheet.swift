@@ -80,7 +80,8 @@ public struct BatchExportSheet: View {
     }
 
     private func start() {
-        let spec = model.spec(sessionSettings: window.viewer.sessionSettings())
+        let spec = model.spec(sessionSettings: window.viewer.sessionSettings(),
+                              panel: window.panelStyle(model.document, l10n: l10n))
         let batch = model.batch
         starting = true
         failure = nil

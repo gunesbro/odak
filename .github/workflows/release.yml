@@ -29,11 +29,11 @@ jobs:
           [ "${TAG#v}" = "$PLIST" ] || { echo "error: tag $TAG does not match Info.plist version $PLIST"; exit 1; }
       - name: Build, sign and check Odak.app
         run: Scripts/make-app.sh
-      - name: Size gate (stripped arm64 Odak ≤ 4,000,000 bytes)
+      - name: Size gate (stripped arm64 Odak ≤ 5,000,000 bytes)
         run: |
           ODAK=$(stat -f %z build/Odak.app/Contents/MacOS/Odak)
           echo "stripped Odak: $ODAK bytes"
-          test "$ODAK" -le 4000000 || { echo "error: stripped Odak exceeds 4,000,000 bytes"; exit 1; }
+          test "$ODAK" -le 5000000 || { echo "error: stripped Odak exceeds 5,000,000 bytes"; exit 1; }
       - name: Attach Odak-arm64.zip and its SHA-256 to the release
         env:
           GH_TOKEN: ${{ github.token }}

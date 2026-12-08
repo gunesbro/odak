@@ -55,6 +55,9 @@ public enum ExportPlacement {
     /// depend on the UI language.
     public static func fileChannelName(_ index: Int) -> String { "Ch\(index + 1)" }
 
+    /// What a "Panel (as shown)" export adds to its file name, in place of a channel ("…_panel.png").
+    public static let panelFileSuffix = "panel"
+
     /// `produced[i]` goes to `folder/names[i].ext`, resolved with `policy`. Replace swaps the file in with
     /// `replaceItemAt`, so the old file survives a failed replacement. Add number and Skip move with an exclusive
     /// rename (`RENAME_EXCL`), so a file that appears meanwhile (another export placing at the same time) is never
@@ -126,7 +129,12 @@ public enum ExportPlacement {
     /// `{channel}` gets "_<channel>" appended to every name. Each name plus "." and `ext` fits in 255 UTF-8
     /// bytes: the series part is shortened first, the rest is kept.
     public static func names(template: NamingTemplate, series: String, channels: [String], separate: Bool,
-                             mode: String, date: Date, fileExtension ext: String) -> [String] {
+                             panel: Bool = false, mode: String, date: Date, fileExtension ext: String) -> [String] {
+        if panel, !separate {
+            // One montage: named like one channel file whose channel is "panel" ("{series}_z03_panel").
+            return names(template: template, series: series, channels: [panelFileSuffix], separate: true, mode: mode,
+                         date: date, fileExtension: ext)
+        }
         let limit = maxNameBytes - 1 - ext.utf8.count
         let hasChannelToken = template.pattern.contains("{channel}")
         func build(_ series: String, _ channel: String?) -> String {
@@ -162,11 +170,11 @@ public enum ExportPlacement {
 
     /// The names for exporting `snapshot`: its series name, visible channels and mode (`{mode}` from its
     /// projection and Z). The export sheet and MCP `export_image` both name files with this.
-    public static func names(for snapshot: ExportSnapshot, template: NamingTemplate, separate: Bool, date: Date,
-                             fileExtension ext: String) -> [String] {
+    public static func names(for snapshot: ExportSnapshot, template: NamingTemplate, separate: Bool,
+                             panel: Bool = false, date: Date, fileExtension ext: String) -> [String] {
         names(template: template, series: snapshot.seriesName,
               channels: snapshot.visibleChannels.map(fileChannelName),
-              separate: separate,
+              separate: separate, panel: panel,
               mode: NamingTemplate.mode(maxProjection: snapshot.projection == .max, z: snapshot.z,
                                         depth: snapshot.depth),
               date: date, fileExtension: ext)

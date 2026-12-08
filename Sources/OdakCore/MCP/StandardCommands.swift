@@ -104,5 +104,14 @@ extension ViewerMCPHost {
                 isAvailable: { $0?.commandDocument?.canRedo ?? false }) { host, args in
             try await host.redo(args)
         },
+        Command(tool: ToolCatalog.setViewMode, title: "Split Channels",
+                summary: "Each visible channel in its own tile, plus the merge (set_view_mode)",
+                keywords: ["split", "tiles", "grid", "montage", "side by side", "channels", "composite", "ayrık",
+                           "kanallar"],
+                shortcut: .command("g", [.option]), exposure: [.mcp, .palette, .menu],
+                isAvailable: { $0?.commandDocument != nil },
+                paletteDefaults: { ["mode": .string($0.viewMode == .split ? "composite" : "split")] }) { host, args in
+            try await host.setViewMode(args)
+        },
     ] + batchCommands
 }
