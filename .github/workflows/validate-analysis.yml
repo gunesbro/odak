@@ -68,7 +68,7 @@ jobs:
     # runs when the CellProfiler job failed (that fixture then fails here), so the ImageJ outputs and logs of every
     # other fixture are still uploaded for diagnosis.
     needs: [odak, cellprofiler]
-    if: always() && needs.odak.result == 'success'
+    if: ${{ !cancelled() && needs.odak.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -219,7 +219,7 @@ jobs:
   compare:
     name: Compare Odak with the references
     needs: [odak, fiji, cellprofiler]
-    if: always() && needs.odak.result == 'success'
+    if: ${{ !cancelled() && needs.odak.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -244,6 +244,7 @@ jobs:
         run: |
           set -eu
           status=0
+          tar_skip=()
           for d in artifacts/fixtures/*/; do
             n=$(basename "$d")
             # cellprofiler/*.tif are generated but not committed (the same samples as the raw planes); neither is the
@@ -251,6 +252,7 @@ jobs:
             skip=""
             if grep -q '"bitDepth": 8' "artifacts/fixtures/$n/manifest.json"; then
               skip="-x imagej.tif"
+              tar_skip+=("--exclude=./$n/imagej.tif")
               if test -e "Tests/Fixtures/analysis/$n/imagej.tif"; then echo "$n: imagej.tif must not be committed"; status=1; fi
             fi
             if ! diff -r -x cellprofiler $skip "artifacts/fixtures/$n" "Tests/Fixtures/analysis/$n"; then status=1; fi
@@ -258,7 +260,7 @@ jobs:
           if [ $status -ne 0 ]; then
             echo "The committed fixtures differ from the generated ones; generated set (tar.gz, base64):"
             echo "----- BEGIN fixtures.tar.gz.b64 -----"
-            tar -C artifacts/fixtures --exclude=cellprofiler --exclude='./real8-*/imagej.tif' -czf - . | base64 -w 120
+            tar -C artifacts/fixtures --exclude=cellprofiler "${tar_skip[@]}" -czf - . | base64 -w 120
             echo "----- END fixtures.tar.gz.b64 -----"
           fi
           exit $status

@@ -20,15 +20,18 @@ compares Odak with the committed reference outputs in `expected/`.
 | `real8-clipped` | 512×512, **8-bit** | 0.1419 µm | 4 | 0.1, 2, 1, 2 (defaults) | real-like: red and blue background clipped at 0 (median 0), no red noise above the black level, dim DAPI (low Otsu threshold), dim green, DAPI debris; engineered R = 2·G / 2·G ± 1 plateaus and flat (even-sized, mirror-symmetric) plateaus at 200 |
 | `real8-saturated` | 512×512, **8-bit** | 0.1419 µm | 6 | 0.1, 2, 1, 2 (defaults) | real-like: red background ≈ 13 with noise SD ≈ 9, many saturated red plateaus, saturated DAPI, a merged group of three nuclei, debris; engineered ratio plateaus, 255 with G = 127 / 128, a 5×5 and two flat plateaus at 255 |
 | `real8-dense` | 512×512, **8-bit** | 0.1419 µm | 6 | 0.1, 2, 1, 2 (defaults) | real-like: very dense puncta (≈ 700 maxima in 512², ≈ 2800 per 1024²), saturated red and DAPI, touching cells, debris; engineered ratio and saturated plateaus, a flat plateau at 255 |
+| `real8-clump` | 768×768, **8-bit** | 0.1419 µm | 8 | 0.1, 2, 1, 2 (defaults) | a clump of five 17–21 µm nuclei, 48 µm across (larger than the 40 µm maximum: only declumping keeps them), whose DAPI saturates beyond the cores so the declumping dividing lines run through flat 255 plateaus; a mirror-symmetric pair of untextured saturated nuclei touching on a symmetry axis (an exact watershed tie); engineered ratio and saturated plateaus |
 
-The `real8-*` fixtures reproduce the aggregate statistics measured on real 8-bit SP8 tandem mRFP-GFP-LC3 data
-(3 series, 1024², 0.1419 µm; only these statistics were used, no image data): background clipped at the black level
-(median 0 in blue and in red of some series, 3–4 in green, ≈ 13 in red of others, red high-pass noise SD ≈ 9 or ≈ 0
-where clipped); red p99 106–213 with 5 / 887 / 2583 saturated pixels per 1024² image; DAPI p99 39–193 with 0 / 1415 /
-832 saturated pixels and Otsu thresholds 9 / 66 / 23; dim green (p99 23–54, max 72–137; G/R ≈ 0.11–0.16 at red spots,
-so with rThresh = 2 almost all spots are red); ~4000 DoG maxima per 1024² image; nuclei 11–25 µm with touching and
-merged groups, plus DAPI debris of 2–8 µm. The scenes are 512² (a quarter of that field), so per-image counts are
-about a quarter; `odak-analyze generate` prints each one's percentiles and saturated-pixel counts. Every value is
+The `real8-*` fixtures follow typical properties of 8-bit confocal tandem mRFP-GFP-LC3 data at a 40× pixel of
+0.1419 µm (only aggregate statistics were used, no image data): background clipped at the black level (median 0 in
+blue and often in red, a few grey levels in green, around 10–15 in red otherwise, with red high-pass noise SD up to
+≈ 9); red p99 roughly 100–200 with from a handful to a few thousand saturated pixels per 1024² image; DAPI p99
+roughly 40–190 with up to ~1–2 thousand saturated pixels and low Otsu thresholds (roughly 10–70 grey levels); dim
+green (p99 ≲ 55; G/R ≈ 0.1–0.2 at red spots, so with rThresh = 2 almost all spots are red); thousands of DoG maxima
+per 1024² image; nuclei of about 11–25 µm with touching and merged groups (merged blobs well above 40 µm), plus DAPI
+debris of 2–8 µm. The first three scenes are 512², `real8-clump` 768²; `odak-analyze generate` prints each one's
+percentiles, saturated-pixel counts and engineered-plateau counts (placed / asked for: placement is best effort, one of
+each per cell where there is room). Every value is
 planted (no LIFAnalysis code is used to build them, unlike `edges`), so they only change when the generator does.
 Engineered plateaus there (`engineered.csv`; with rThresh = 2): R = 2·G (150/75, yellow), 2·G + 1 (red), 2·G − 1
 (yellow); R = 255 with G = 127 (red: 255 > 254) and G = 128 (yellow: 255 ≤ 256); a 5×5 plateau at 255; and `flatPlateau`

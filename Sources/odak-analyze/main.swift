@@ -25,8 +25,17 @@ enum OdakAnalyze {
                     print("\(name): \(output.manifest.width)x\(output.manifest.height) \(output.manifest.bitsPerSample)-bit, "
                           + "\(Set(output.cellLabels.filter { $0 > 0 }).count) cells"
                           + (kinds.isEmpty ? "" : "; engineered: " + kinds.joined(separator: ", ")))
-                    if output.manifest.bitsPerSample == 8 {
+                    if let spec = FixtureGenerator.real8Specs.first(where: { $0.name == name }) {
                         print("  " + FixtureGenerator.real8Statistics(output))
+                        // Plateau placement is best effort: report placed vs asked for, per kind.
+                        let cells = Set(output.cellLabels.filter { $0 > 0 }).count
+                        var asked: [FixtureGenerator.EngineeredKind: Int] = [:]
+                        for p in spec.plateaus { asked[p.kind, default: 0] += cells }
+                        let placement = FixtureGenerator.EngineeredKind.allCases.compactMap { k -> String? in
+                            guard let n = asked[k] else { return nil }
+                            return "\(k.rawValue) \(output.engineered.filter { $0.kind == k }.count)/\(n)"
+                        }
+                        print("  plateaus placed/asked: " + placement.joined(separator: ", "))
                     }
                 }
                 return 0

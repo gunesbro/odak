@@ -18,6 +18,8 @@ extension FixtureGenerator {
         /// DAPI dome height in grey levels before texture and clipping (> 255 saturates the centre).
         var peak: Double
         var cellScale: Double
+        /// False: no texture, so a mirror-symmetric pair of such nuclei stays mirror-symmetric.
+        var textured = true
     }
 
     /// A small DAPI blob without a cell (2–8 µm, below the 8 µm minimum diameter).
@@ -80,8 +82,9 @@ extension FixtureGenerator {
         /// Amplitude cap of the green-rich puncta (keeps green dim, as measured).
         var greenRichCap: Double
         var punctumScale: Double
-        /// Engineered plateaus, one of each per cell (with rThresh = 2: R = 2·G yellow, 2·G + 1 red, 2·G − 1 yellow;
-        /// 255 with G = 127 red, G = 128 yellow).
+        /// Engineered plateaus, one of each per cell where there is room (best effort: `generate` prints how many of
+        /// each kind were placed against the number asked for; with rThresh = 2: R = 2·G yellow, 2·G + 1 red,
+        /// 2·G − 1 yellow; 255 with G = 127 red, G = 128 yellow).
         var plateaus: [Real8Plateau]
         var puncta = PunctaParameters()
     }
@@ -146,6 +149,30 @@ extension FixtureGenerator {
                   punctumScale: 1.4,
                   plateaus: ratioPlateaus + saturatedPlateaus
                       + [Real8Plateau(kind: .flatPlateau, red: 255, green: 25, width: 4, height: 4, square: (0, 3))]),
+        // A clump of five 17–21 µm nuclei, 48 µm across (> the 40 µm maximum: only declumping keeps them), whose DAPI
+        // saturates far beyond the cores (peaks 360–400), so the contact zones — where CellProfiler's intensity
+        // watershed draws the dividing lines — are flat 255 plateaus; a mirror-symmetric, untextured pair of
+        // saturated nuclei touching at x = 350 (an exact watershed tie between the two seeds); one ordinary nucleus.
+        Real8Spec(name: "real8-clump",
+                  description: "8-bit, a >40 µm clump of five nuclei saturated where they meet, a mirror-symmetric saturated pair (0.1419 µm/px).",
+                  seed: 229, width: 768, height: 768,
+                  nuclei: [Real8Nucleus(cx: 384, cy: 330, a: 72, b: 62, direction: (1, 0.2), peak: 400, cellScale: 1.45),
+                           Real8Nucleus(cx: 490, cy: 300, a: 66, b: 58, direction: (0.3, 1), peak: 380, cellScale: 1.45),
+                           Real8Nucleus(cx: 285, cy: 355, a: 70, b: 60, direction: (1, -0.3), peak: 360, cellScale: 1.45),
+                           Real8Nucleus(cx: 420, cy: 435, a: 64, b: 56, direction: (1, 0.8), peak: 390, cellScale: 1.45),
+                           Real8Nucleus(cx: 360, cy: 225, a: 62, b: 54, direction: (1, 0.1), peak: 370, cellScale: 1.45),
+                           Real8Nucleus(cx: 300, cy: 660, a: 56, b: 48, direction: (1, 0), peak: 420, cellScale: 1.5,
+                                        textured: false),
+                           Real8Nucleus(cx: 400, cy: 660, a: 56, b: 48, direction: (1, 0), peak: 420, cellScale: 1.5,
+                                        textured: false),
+                           Real8Nucleus(cx: 640, cy: 640, a: 50, b: 44, direction: (1, 0.4), peak: 150, cellScale: 1.6)],
+                  debris: [Real8Debris(cx: 120, cy: 120, radius: 12, peak: 200),
+                           Real8Debris(cx: 660, cy: 110, radius: 20, peak: 140)],
+                  texture: 0.35, blueOffset: -2, blueNoise: 6, redOffset: 13, redCytoplasm: 60, redNoise: 18,
+                  greenOffset: 3.5, greenCytoplasm: 14, greenNoise: 6,
+                  punctaPerCell: 150, minSpotDistance: 4, amplitudeMin: 60, amplitudeMax: 450, greenRichCap: 200,
+                  punctumScale: 1.7,
+                  plateaus: ratioPlateaus + saturatedPlateaus),
     ]
 
     static func makeReal8(_ spec: Real8Spec) -> Output {
@@ -189,7 +216,7 @@ extension FixtureGenerator {
                     let v = -(x - c.cx) * sn + (y - c.cy) * cs
                     let rn = ((u / c.a) * (u / c.a) + (v / c.b) * (v / c.b)).squareRoot()
                     let clamped = min(rn, 1)
-                    let value = c.peak * (1 - 0.3 * clamped * clamped) * smooth((rn - 1) * min(c.a, c.b), 4) * tex
+                    let value = c.peak * (1 - 0.3 * clamped * clamped) * smooth((rn - 1) * min(c.a, c.b), 4) * (c.textured ? tex : 1)
                     if value > dapi { dapi = value }
                     let ca = c.a * c.cellScale, cb = c.b * c.cellScale
                     let rc = ((u / ca) * (u / ca) + (v / cb) * (v / cb)).squareRoot()

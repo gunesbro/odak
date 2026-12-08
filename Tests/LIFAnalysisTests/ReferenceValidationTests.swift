@@ -17,8 +17,8 @@ import XCTest
 final class ReferenceValidationTests: XCTestCase {
     static var root: URL { URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("Fixtures/analysis") }
-    static let fixtures = ["chain", "dense", "dimnoisy", "edges", "packed", "real8-clipped", "real8-dense",
-                           "real8-saturated", "sp8", "sparse", "touching"]
+    static let fixtures = ["chain", "dense", "dimnoisy", "edges", "packed", "real8-clipped", "real8-clump",
+                           "real8-dense", "real8-saturated", "sp8", "sparse", "touching"]
 
     struct Manifest: Decodable {
         struct Planes: Decodable { let red, green, nuclei: String }

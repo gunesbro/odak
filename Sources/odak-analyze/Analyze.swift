@@ -67,13 +67,15 @@ enum AnalyzeCommand {
         }
         let classCounts = [SpotClass.red, .yellow, .black].map { c in "\(c.rawValue) \(detected.spots.filter { $0.cls == c }.count)" }
 
+        let fullScale = Double((1 << m.bitsPerSample) - 1)
         let info = """
         fixture: \(m.name) \(m.width)x\(m.height) \(m.bitsPerSample)-bit, pixel \(FixtureText.exact(m.pixelSizeMicrons)) µm
         puncta (\(m.punctaCells) cells): spots \(detected.spots.count) in \(cells.count) cells \
         (\(classCounts.joined(separator: ", "))); DoG SD \(FixtureText.exact(detected.dogStandardDeviation)); \
         prominence \(FixtureText.exact(detected.prominence))
         nuclei: \(nucleiResult.nuclei.count) (diameter \(pixelRange.lowerBound)-\(pixelRange.upperBound) px); \
-        Otsu threshold \(FixtureText.exact(nucleiResult.threshold)) raw = \(FixtureText.exact(nucleiResult.threshold / 65535)) of 65535
+        Otsu threshold \(FixtureText.exact(nucleiResult.threshold)) raw = \(FixtureText.exact(nucleiResult.threshold / fullScale)) \
+        of \(Int(fullScale))
         cells: \(cellResult.cells.count)
 
         """
