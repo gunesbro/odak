@@ -93,16 +93,14 @@ final class ResultsSnapshotTests: XCTestCase {
     private var composing: (center: ResultsCenter, lang: String)?
     private var composed: (window: NSWindow, rep: NSBitmapImageRep, controller: ResultsContentController)?
 
-    /// In this off-screen CI window the AppKit views that SwiftUI hosts for `ResultsContent` are laid out (rows,
-    /// frames: see the log) but never get a display pass, so `cacheDisplay` of the window draws none of them. The
-    /// same content (a `ResultsContentController` over the same model) is therefore hosted directly in its own
-    /// window of the same size, cached there, and drawn over the capture at its place, as the README tests do for
-    /// the canvas.
+    /// In this off-screen CI window `cacheDisplay` draws none of the AppKit views of `ResultsContent` (whether
+    /// hosted by SwiftUI or directly; they are laid out, with rows: see the log), so the content is drawn here view
+    /// by view (each view's `draw(_:)`, clipped to what is visible of it) and put over the capture at its place, as
+    /// the README tests do for the canvas.
     @MainActor
     private func composeAppKitContent(of window: NSWindow, into rep: NSBitmapImageRep, scale: CGFloat) {
         guard let source = composing, let content = window.contentView, !(content is ResultsFillView),
-              let host = content.firstSubview(of: ResultsFillView.self),
-              let context = NSGraphicsContext(bitmapImageRep: rep) else { return }
+              let host = content.firstSubview(of: ResultsFillView.self) else { return }
         let frame = host.convert(host.bounds, to: nil)
         let controller = ResultsContentController(center: source.center)
         let l10n = L10n(code: source.lang)
@@ -111,7 +109,6 @@ final class ResultsSnapshotTests: XCTestCase {
                                  styleMask: [.borderless], backing: .buffered, defer: false)
         own.isReleasedWhenClosed = false
         own.appearance = window.appearance
-        controller.view.appearance = window.appearance
         controller.view.frame = CGRect(origin: .zero, size: frame.size)
         own.contentView = controller.view
         ActiveAppearance.tag(own)
@@ -121,8 +118,16 @@ final class ResultsSnapshotTests: XCTestCase {
         controller.refresh()
         own.contentView?.layoutSubtreeIfNeeded()
         own.displayIfNeeded()
-        guard let bitmap = controller.view.bitmapImageRepForCachingDisplay(in: controller.view.bounds) else { return }
-        controller.view.cacheDisplay(in: controller.view.bounds, to: bitmap)
+        spin(0.1)
+        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(frame.width * scale),
+                                            pixelsHigh: Int(frame.height * scale), bitsPerSample: 8,
+                                            samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let ownContext = NSGraphicsContext(bitmapImageRep: bitmap),
+              let context = NSGraphicsContext(bitmapImageRep: rep) else { return }
+        bitmap.size = frame.size
+        NSAppearance.current = own.effectiveAppearance
+        Self.drawTree(controller.view, into: ownContext, scale: scale)
         composed = (own, bitmap, controller)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = context
@@ -131,6 +136,31 @@ final class ResultsSnapshotTests: XCTestCase {
         NSGraphicsContext.restoreGraphicsState()
         own.orderOut(nil)
         print("RESULTS-SNAPSHOT composed the AppKit content at \(frame.integral): \(controller.layoutReport)")
+    }
+
+    /// Draws `view` and its visible subviews into `context` (window coordinates scaled by `scale`).
+    @MainActor
+    static func drawTree(_ view: NSView, into context: NSGraphicsContext, scale: CGFloat) {
+        guard !view.isHidden, view.alphaValue > 0 else { return }
+        let visible = view.convert(view.visibleRect, to: nil)
+        guard visible.width > 0, visible.height > 0 else { return }
+        let frame = view.convert(view.bounds, to: nil)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        let cg = context.cgContext
+        cg.saveGState()
+        cg.scaleBy(x: scale, y: scale)
+        cg.clip(to: visible)
+        cg.translateBy(x: frame.minX, y: frame.minY)
+        if view.isFlipped {
+            cg.translateBy(x: 0, y: frame.height)
+            cg.scaleBy(x: 1, y: -1)
+        }
+        cg.translateBy(x: -view.bounds.minX, y: -view.bounds.minY)
+        view.draw(view.visibleRect)
+        cg.restoreGState()
+        NSGraphicsContext.restoreGraphicsState()
+        for sub in view.subviews { drawTree(sub, into: context, scale: scale) }
     }
 
     /// The SwiftUI results window in a hosting view (its toolbar bridged into a titled window).
