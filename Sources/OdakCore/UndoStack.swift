@@ -22,6 +22,8 @@ public enum UndoAction: String, Codable, Sendable, CaseIterable {
     case addCell = "Add Cell"
     case editCellOutline = "Edit Cell Outline"
     case changeThreshold = "Change Threshold"
+    /// Spots detected again in the same cells (live preview of spot size or sensitivity).
+    case changeSpotDetection = "Change Spot Detection"
 
     /// The kind of change from `before` to `after` (one setting kind, or `displaySettings` for several).
     public static func inferred(from before: [ChannelSettings], to after: [ChannelSettings]) -> UndoAction {

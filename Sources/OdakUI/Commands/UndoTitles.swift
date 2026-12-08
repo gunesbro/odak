@@ -25,6 +25,7 @@ public enum UndoTitles {
         case .addCell?: return l10n["Undo Add Cell"]
         case .editCellOutline?: return l10n["Undo Edit Cell Outline"]
         case .changeThreshold?: return l10n["Undo Change Threshold"]
+        case .changeSpotDetection?: return l10n["Undo Change Spot Detection"]
         }
     }
 
@@ -47,6 +48,7 @@ public enum UndoTitles {
         case .addCell?: return l10n["Redo Add Cell"]
         case .editCellOutline?: return l10n["Redo Edit Cell Outline"]
         case .changeThreshold?: return l10n["Redo Change Threshold"]
+        case .changeSpotDetection?: return l10n["Redo Change Spot Detection"]
         }
     }
 }

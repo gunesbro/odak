@@ -67,9 +67,13 @@ extension OpenDocument {
     /// `cells: .existing` counts again in the current cells. The run is off the main actor and cancellable; a newer
     /// call for the same series cancels this one (it throws `CancellationError`). A threshold change made with
     /// `reclassify` while it runs is applied to its result. Refused while the series is shown as a max projection.
+    /// A run replaces the series' analysis and drops its undo steps, except with `undoable` and `.existing` cells
+    /// (spots detected again in the same cells, e.g. live preview): then it is one undo step "Change Spot
+    /// Detection" (runs in a row merge into one) and the cell edits before it can still be undone.
     @discardableResult
     public func analyze(series: Int? = nil, z: Int? = nil, preset: AnalysisPreset, parameters: PunctaParameters? = nil,
                         roles: ChannelRoles? = nil, cells: AnalysisCellSource = .nuclei, stackFocus: Bool = true,
+                        undoable: Bool = false,
                         progress: @escaping @Sendable (AnalysisProgress) -> Void = { _ in }) async throws -> SeriesAnalysis {
         let index = series ?? selectedSeries
         guard file.series.indices.contains(index) else {
@@ -129,8 +133,16 @@ extension OpenDocument {
             p.redMinimumSD = pending.redMinimumSD
             result = try result.reclassified(with: p)
         }
-        // A new run replaces the series' analysis; undo steps of the old one no longer apply.
-        undoStack.removeAll { if case .analysis(let s, _) = $0 { return s == index }; return false }
+        if undoable, cells == .existing, let previous = analyses[index] {
+            // The same cells counted again: the edits before it still apply.
+            if previous != result {
+                undoStack.record(.analysis(series: index, state: previous), action: .changeSpotDetection,
+                                 coalescing: "detect-\(index)")
+            }
+        } else {
+            // A new run replaces the series' analysis; undo steps of the old one no longer apply.
+            undoStack.removeAll { if case .analysis(let s, _) = $0 { return s == index }; return false }
+        }
         publishUndoState()
         setAnalysis(result, series: index)
         scheduleSidecarSave()
