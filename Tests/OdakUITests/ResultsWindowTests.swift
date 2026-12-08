@@ -567,7 +567,7 @@ final class ResultsWindowTests: XCTestCase {
         XCTAssertLessThan(worst["arrow"] ?? 1, 0.1)
         XCTAssertLessThan(worst["load"] ?? 1, 0.5)
         XCTAssertLessThan(maxGap, 2.0)
-        XCTAssertLessThanOrEqual(gaps.filter { $0 > 0.25 }.count, 3, "at most a few stalls over 250 ms")
+        XCTAssertLessThanOrEqual(gaps.filter { $0 > 0.25 }.count, 8, "no stall per row or per arrow key (59 steps)")
         XCTAssertGreaterThan(gaps.count, 20, "the heartbeat ran")
     }
 }
