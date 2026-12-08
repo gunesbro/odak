@@ -42,10 +42,9 @@ final class ReferenceValidationTests: XCTestCase {
         func plane(_ file: String) throws -> Image2D<Float> {
             let data = try Data(contentsOf: dir.appendingPathComponent(file))
             XCTAssertEqual(data.count, m.width * m.height * 2, file)
+            let raw = [UInt8](data)
             var pixels = [Float](repeating: 0, count: m.width * m.height)
-            data.withUnsafeBytes { raw in
-                for i in 0..<pixels.count { pixels[i] = Float(UInt16(raw[2 * i]) | UInt16(raw[2 * i + 1]) << 8) }
-            }
+            for i in 0..<pixels.count { pixels[i] = Float(UInt16(raw[2 * i]) | UInt16(raw[2 * i + 1]) << 8) }
             return Image2D(width: m.width, height: m.height, pixels: pixels)
         }
         let labels = try readLabels(dir.appendingPathComponent(m.cells), width: m.width, height: m.height)

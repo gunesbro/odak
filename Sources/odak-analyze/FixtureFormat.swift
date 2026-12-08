@@ -130,35 +130,30 @@ enum FixtureIO {
         guard data.count == width * height * 2 else {
             throw FixtureError.invalid("\(url.lastPathComponent): \(data.count) bytes, expected \(width * height * 2)")
         }
+        let raw = [UInt8](data)
         var pixels = [Float](repeating: 0, count: width * height)
-        data.withUnsafeBytes { raw in
-            for i in 0..<pixels.count {
-                pixels[i] = Float(UInt16(raw[2 * i]) | UInt16(raw[2 * i + 1]) << 8)
-            }
+        for i in 0..<pixels.count {
+            pixels[i] = Float(UInt16(raw[2 * i]) | UInt16(raw[2 * i + 1]) << 8)
         }
         return Image2D(width: width, height: height, pixels: pixels)
     }
 
     static func planeData(_ samples: [UInt16]) -> Data {
-        var data = Data(count: samples.count * 2)
-        data.withUnsafeMutableBytes { raw in
-            for (i, v) in samples.enumerated() {
-                raw[2 * i] = UInt8(v & 0xFF)
-                raw[2 * i + 1] = UInt8(v >> 8)
-            }
+        var bytes = [UInt8](repeating: 0, count: samples.count * 2)
+        for (i, v) in samples.enumerated() {
+            bytes[2 * i] = UInt8(v & 0xFF)
+            bytes[2 * i + 1] = UInt8(v >> 8)
         }
-        return data
+        return Data(bytes)
     }
 
     static func float32Data(_ values: [Float]) -> Data {
-        var data = Data(count: values.count * 4)
-        data.withUnsafeMutableBytes { raw in
-            for (i, v) in values.enumerated() {
-                let bits = v.bitPattern
-                for b in 0..<4 { raw[4 * i + b] = UInt8((bits >> (8 * UInt32(b))) & 0xFF) }
-            }
+        var bytes = [UInt8](repeating: 0, count: values.count * 4)
+        for (i, v) in values.enumerated() {
+            let bits = v.bitPattern
+            for b in 0..<4 { bytes[4 * i + b] = UInt8((bits >> (8 * UInt32(b))) & 0xFF) }
         }
-        return data
+        return Data(bytes)
     }
 
     /// Label image as run-length text: a header `# odak-labels/1 <width> <height>`, then one line `y x length label`

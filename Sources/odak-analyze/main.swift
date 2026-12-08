@@ -36,4 +36,4 @@ enum OdakAnalyze {
     }
 }
 
-exit(OdakAnalyze.main(CommandLine.arguments))
+exit(OdakAnalyze.main(ProcessInfo.processInfo.arguments))

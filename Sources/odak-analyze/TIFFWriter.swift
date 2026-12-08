@@ -39,7 +39,7 @@ enum TIFFWriter {
     private static func write(planes: [[UInt16]], width: Int, height: Int, description: String?,
                               resolution: (UInt32, UInt32)?) -> Data {
         let planeBytes = width * height * 2
-        let descBytes = description.map { Array($0.utf8) + [0] } ?? []
+        let descBytes: [UInt8] = description.map { Array($0.utf8) + [0] } ?? []
         func entries(_ index: Int, descOffset: Int, ratOffset: Int, dataOffset: Int) -> [Entry] {
             var e: [Entry] = [
                 Entry(tag: 254, type: 4, count: 1, value: 0),
