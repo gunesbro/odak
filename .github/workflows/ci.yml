@@ -38,7 +38,9 @@ jobs:
           if-no-files-found: warn
       - run: swift build -c release
       - name: Analysis speed gates (release build)
-        run: swift test -c release --filter 'PunctaPerformanceTests|SegmentationPerformanceTests'
+        env:
+          ODAK_ANALYSIS_ONLY: "1"
+        run: swift test -c release -Xswiftc -enable-testing --build-path .build-analysis --filter 'PunctaPerformanceTests|SegmentationPerformanceTests'
       - name: Check release binary and resource bundles
         run: |
           ls -l .build/release/Odak

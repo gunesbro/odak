@@ -44,6 +44,14 @@ targets += [
 ]
 #endif
 
+// ODAK_ANALYSIS_ONLY=1 keeps only LIFKit + LIFAnalysis and their tests: CI runs the analysis speed gates in a
+// release build without compiling the app's test targets (which use debug-only hooks).
+if ProcessInfo.processInfo.environment["ODAK_ANALYSIS_ONLY"] != nil {
+    let keep: Set<String> = ["LIFKit", "LIFAnalysis", "LIFAnalysisTests"]
+    targets = targets.filter { keep.contains($0.name) }
+    products = products.filter { ["LIFKit", "LIFAnalysis"].contains($0.name) }
+}
+
 // Complete concurrency checking everywhere (Swift 5 language mode); the build must stay warning-free.
 for target in targets {
     target.swiftSettings = (target.swiftSettings ?? []) + [.enableExperimentalFeature("StrictConcurrency")]

@@ -40,9 +40,14 @@ public enum CellEdit {
     /// (as segmentation and outlines are). Only parts the line actually separated are split: an 8-connected part
     /// of the cell that the line crosses and that falls into two or more pieces of at least
     /// `max(9 px, 1 % of the cell)`. Smaller pieces and the line's pixels are folded back into a neighbouring
-    /// piece. The largest piece keeps the id and position (together with any parts the line did not split); the
-    /// other pieces are appended with new ids, largest first. If the line misses the cell or separates nothing,
-    /// the cells are returned unchanged.
+    /// piece. The cut is the 4-connected chain of pixels the line passes through (a supercover traversal; where
+    /// the line passes exactly through a pixel corner, the pixel stepped to in x first is included), so it
+    /// separates 8-connected regions at any angle, and multi-segment lines continue the chain. Line pixels are
+    /// not lost: in raster passes each takes the piece of its first neighbour (up, left, right, down, then
+    /// diagonals) that already has one, so the pieces' areas always sum to the cell's area. The largest piece
+    /// keeps the id and position (together with any parts the line did not split); the other pieces are
+    /// appended with new ids, largest first. If the line misses the cell or separates nothing, the cells are
+    /// returned unchanged.
     public static func split(_ id: Int, byLine line: [(x: Double, y: Double)], in cells: [CellMask]) -> [CellMask] {
         guard let index = cells.firstIndex(where: { $0.id == id }), line.count >= 2 else { return cells }
         let cell = cells[index]
@@ -51,19 +56,13 @@ public enum CellEdit {
         let w = box.width, h = box.height
         let bits = cell.localBits
 
-        // Pixels of the cell the line passes through (dense sampling: a 4-connected chain of pixels).
+        // Pixels of the cell the line passes through: a 4-connected chain (supercover traversal), so the two
+        // sides cannot stay 8-adjacent across a diagonal step.
         var cut = [Bool](repeating: false, count: w * h)
         var anyCut = false
         for k in 0..<(line.count - 1) {
-            let a = line[k], b = line[k + 1]
-            guard a.x.isFinite, a.y.isFinite, b.x.isFinite, b.y.isFinite else { continue }
-            let length = ((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)).squareRoot()
-            let steps = max(1, min(1_000_000, Int((length / 0.05).rounded(.up))))
-            for s in 0...steps {
-                let t = Double(s) / Double(steps)
-                let x = a.x + (b.x - a.x) * t - Double(box.minX), y = a.y + (b.y - a.y) * t - Double(box.minY)
-                guard x >= 0, y >= 0, x < Double(w), y < Double(h) else { continue }
-                let i = Int(y) * w + Int(x)
+            SegLineCut.traverse(from: line[k], to: line[k + 1], within: box) { x, y in
+                let i = (y - box.minY) * w + (x - box.minX)
                 if bits[i] {
                     cut[i] = true
                     anyCut = true
@@ -175,5 +174,59 @@ public enum CellEdit {
         }
         guard local.contains(true) else { return cells }
         return cells + [CellMask(id: nextId(cells), width: cell.width, height: cell.height, bounds: box, localBits: local)]
+    }
+}
+
+/// Supercover line traversal (Amanatides & Woo 1987): every pixel a segment passes through, as a 4-connected
+/// chain. At an exact corner crossing it steps in x first, then y. Pixel (x, y) spans [x, x + 1) × [y, y + 1).
+enum SegLineCut {
+    static func traverse(from a: (x: Double, y: Double), to b: (x: Double, y: Double), within box: PixelRect,
+                         _ visit: (Int, Int) -> Void) {
+        // Non-finite or absurd coordinates (beyond ±1e9 px) cut nothing.
+        let limit = 1e9
+        guard a.x.isFinite, a.y.isFinite, b.x.isFinite, b.y.isFinite, !box.isEmpty,
+              abs(a.x) <= limit, abs(a.y) <= limit, abs(b.x) <= limit, abs(b.y) <= limit else { return }
+        // Clip to the box grown by one pixel (Liang–Barsky) so far-away endpoints cost nothing.
+        let lo = (x: Double(box.minX - 1), y: Double(box.minY - 1)), hi = (x: Double(box.maxX + 1), y: Double(box.maxY + 1))
+        let dx = b.x - a.x, dy = b.y - a.y
+        var t0 = 0.0, t1 = 1.0
+        for (p, q) in [(-dx, a.x - lo.x), (dx, hi.x - a.x), (-dy, a.y - lo.y), (dy, hi.y - a.y)] {
+            if p == 0 {
+                if q < 0 { return }
+            } else {
+                let r = q / p
+                if p < 0 { t0 = max(t0, r) } else { t1 = min(t1, r) }
+            }
+        }
+        guard t0 <= t1 else { return }
+        let start = (x: a.x + t0 * dx, y: a.y + t0 * dy), end = (x: a.x + t1 * dx, y: a.y + t1 * dy)
+        guard start.x.isFinite, start.y.isFinite, end.x.isFinite, end.y.isFinite else { return }
+        var x = Int(start.x.rounded(.down)), y = Int(start.y.rounded(.down))
+        let endX = Int(end.x.rounded(.down)), endY = Int(end.y.rounded(.down))
+        let stepX = dx > 0 ? 1 : (dx < 0 ? -1 : 0), stepY = dy > 0 ? 1 : (dy < 0 ? -1 : 0)
+        let ex = end.x - start.x, ey = end.y - start.y
+        var tMaxX = stepX == 0 ? Double.infinity
+            : (stepX > 0 ? (Double(x + 1) - start.x) / ex : (start.x - Double(x)) / -ex)
+        var tMaxY = stepY == 0 ? Double.infinity
+            : (stepY > 0 ? (Double(y + 1) - start.y) / ey : (start.y - Double(y)) / -ey)
+        let tDeltaX = stepX == 0 ? Double.infinity : 1 / abs(ex)
+        let tDeltaY = stepY == 0 ? Double.infinity : 1 / abs(ey)
+        if x >= box.minX, x < box.maxX, y >= box.minY, y < box.maxY { visit(x, y) }
+        // Walk pixel by pixel, never past the endpoint's pixel in either axis (that pixel is the last emitted):
+        // on a tie (an exact corner) step x first, unless x has already reached the end column.
+        var remaining = abs(endX - x) + abs(endY - y) + 2
+        while (x != endX || y != endY) && remaining > 0 {
+            remaining -= 1
+            let canX = stepX != 0 && x != endX, canY = stepY != 0 && y != endY
+            if !canX && !canY { break }
+            if canX && (!canY || tMaxX <= tMaxY) {
+                x += stepX
+                tMaxX += tDeltaX
+            } else {
+                y += stepY
+                tMaxY += tDeltaY
+            }
+            if x >= box.minX, x < box.maxX, y >= box.minY, y < box.maxY { visit(x, y) }
+        }
     }
 }

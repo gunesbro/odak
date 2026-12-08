@@ -333,6 +333,99 @@ final class SegmentationTests: XCTestCase {
         XCTAssertEqual(halves.map(\.area).reduce(0, +), 100)
     }
 
+    /// Splits `id` and checks the result is exactly two disjoint pieces (old id + max+1) covering the cell.
+    private func assertSplitsInTwo(_ cell: CellMask, _ line: [(x: Double, y: Double)], _ message: String,
+                                   file: StaticString = #filePath, lineNumber: UInt = #line) {
+        let result = CellEdit.split(cell.id, byLine: line, in: [cell])
+        XCTAssertEqual(result.map(\.id), [cell.id, cell.id + 1], message, file: file, line: lineNumber)
+        guard result.count == 2 else { return }
+        XCTAssertEqual(result[0].area + result[1].area, cell.area, message, file: file, line: lineNumber)
+        XCTAssertTrue(disjoint(result[0], result[1]), message, file: file, line: lineNumber)
+        XCTAssertGreaterThanOrEqual(result[0].area, result[1].area, message, file: file, line: lineNumber)
+        var union = true
+        cell.forEachPixel { x, y in if !result[0].contains(x: x, y: y) && !result[1].contains(x: x, y: y) { union = false } }
+        XCTAssertTrue(union, message, file: file, line: lineNumber)
+    }
+
+    func testSplitCutsAtAnyAngle() {
+        // A 40×40 square at (10, 10) in a 60×60 image.
+        let square = rect(id: 3, 10, 10, 49, 49, width: 60, height: 60)
+        assertSplitsInTwo(square, [(10, 10), (50, 50)], "45° through the corners")
+        assertSplitsInTwo(square, [(50, 10), (10, 50)], "anti-diagonal through the corners")
+        assertSplitsInTwo(square, [(10.5, 10.5), (49.5, 49.5)], "45° through pixel centres")
+        assertSplitsInTwo(square, [(0, 0), (60, 60)], "45° from outside")
+        assertSplitsInTwo(square, [(10, 10.3), (50, 50.9)], "near 45°")
+        assertSplitsInTwo(square, [(5, 20), (30, 45), (55, 20)], "V-shaped polyline")
+        assertSplitsInTwo(square, [(5, 30), (20, 25.5), (35, 34.5), (55, 30)], "zig-zag polyline")
+        // An irregular (wobbly, convex) cell.
+        var bits = [Bool](repeating: false, count: 3600)
+        for y in 0..<60 {
+            for x in 0..<60 {
+                let dx = Double(x) + 0.5 - 30, dy = Double(y) + 0.5 - 30
+                let angle = atan2(dy, dx)
+                bits[y * 60 + x] = (dx * dx + dy * dy).squareRoot() <= 18 * (1 + 0.08 * sin(3 * angle))
+            }
+        }
+        let blob = CellMask(id: 9, width: 60, height: 60, bits: bits)
+        // Random angles through the central region: every line crosses fully and must give exactly two pieces.
+        var rng = SyntheticRandom(seed: 2026)
+        for cell in [square, blob] {
+            for k in 0..<400 {
+                let angle = rng.uniform(0, Double.pi)
+                let px = 30 + rng.uniform(-6, 6), py = 30 + rng.uniform(-6, 6)
+                let dx = cos(angle) * 100, dy = sin(angle) * 100
+                assertSplitsInTwo(cell, [(px - dx, py - dy), (px + dx, py + dy)], "cell \(cell.id) line \(k)")
+            }
+        }
+    }
+
+    func testLineCutStopsAtTheEndpointPixel() {
+        let box = PixelRect(minX: -10, minY: -10, maxX: 20, maxY: 20)
+        for (a, b) in [((2.0, 2.0), (5.0, 5.0)), ((5.0, 5.0), (2.0, 2.0)), ((5.0, 2.0), (2.0, 5.0)),
+                       ((2.0, 5.0), (5.0, 2.0)), ((0.0, 0.0), (7.0, 3.0)), ((7.0, 0.0), (0.0, 3.0))] {
+            var pixels = [(Int, Int)]()
+            SegLineCut.traverse(from: (a.0, a.1), to: (b.0, b.1), within: box) { pixels.append(($0, $1)) }
+            let name = "\(a) → \(b)"
+            XCTAssertEqual(pixels.first.map { [$0.0, $0.1] }, [Int(a.0), Int(a.1)], name)
+            XCTAssertEqual(pixels.last.map { [$0.0, $0.1] }, [Int(b.0), Int(b.1)], name)
+            for (p, q) in zip(pixels, pixels.dropFirst()) {
+                XCTAssertEqual(abs(p.0 - q.0) + abs(p.1 - q.1), 1, "\(name): not 4-connected")
+            }
+            for p in pixels {
+                XCTAssertTrue((min(Int(a.0), Int(b.0))...max(Int(a.0), Int(b.0))).contains(p.0), "\(name): past the end")
+                XCTAssertTrue((min(Int(a.1), Int(b.1))...max(Int(a.1), Int(b.1))).contains(p.1), "\(name): past the end")
+            }
+        }
+    }
+
+    func testSplitIgnoresShortLinesAndBadCoordinates() {
+        // A 20×20 square at 10…29: a line ending 1 px short of the far (left) edge does not split it.
+        let square = [rect(id: 1, 10, 10, 29, 29, width: 40, height: 40)]
+        XCTAssertEqual(CellEdit.split(1, byLine: [(35, 4), (11, 14)], in: square), square)
+        XCTAssertEqual(CellEdit.split(1, byLine: [(35, 20), (11, 20)], in: square), square)
+        XCTAssertEqual(CellEdit.split(1, byLine: [(20, 35), (20, 11)], in: square), square)
+        // ... but reaching past the edge does.
+        XCTAssertEqual(CellEdit.split(1, byLine: [(35, 20), (5, 20)], in: square).count, 2)
+        // NaN, infinite and absurdly large coordinates cut nothing (and do not trap).
+        for line: [(x: Double, y: Double)] in [[(.nan, 20), (5, 20)], [(35, 20), (-.infinity, 20)],
+                                               [(1e300, 20), (-1e300, 20)], [(20, -1e12), (20, 1e12)]] {
+            XCTAssertEqual(CellEdit.split(1, byLine: line, in: square), square)
+        }
+    }
+
+    func testLabelMapSkipsUnrepresentableCells() {
+        let a = rect(id: 1, 0, 0, 1, 1, width: 4, height: 4)
+        let zero = rect(id: 0, 2, 2, 3, 3, width: 4, height: 4)
+        let duplicate = rect(id: 1, 2, 0, 3, 1, width: 4, height: 4)
+        let other = rect(id: 2, 1, 1, 2, 2, width: 4, height: 4)     // overlaps a: the later cell wins
+        let foreign = rect(id: 3, 0, 0, 1, 1, width: 5, height: 5)  // another image size
+        let map = [a, zero, duplicate, other, foreign].labelMap(width: 4, height: 4)
+        XCTAssertEqual(map, [1, 1, 0, 0,
+                             1, 2, 2, 0,
+                             0, 2, 2, 0,
+                             0, 0, 0, 0])
+    }
+
     func testOutlineIsClosedOrderedAndHandlesHolesAndComponents() {
         let single = CellMask(id: 1, width: 1, height: 1, bits: [true])
         XCTAssertEqual(single.outline.count, 1)

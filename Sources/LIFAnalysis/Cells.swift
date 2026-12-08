@@ -11,11 +11,16 @@ import LIFKit
 
 public extension Array where Element == CellMask {
     /// An image-sized label map (0 = no cell, otherwise the cell id; on overlap the later cell wins), built once
-    /// in O(pixels + Σ bounding-box areas) for algorithms that need per-pixel lookups.
+    /// in O(pixels + Σ bounding-box areas) for algorithms that need per-pixel lookups. Cells that cannot be
+    /// represented are skipped, never mislabelled: ids ≤ 0 or > Int32.max, a repeated id (the first cell with
+    /// that id is kept), and masks of another image size.
     func labelMap(width: Int, height: Int) -> [Int32] {
         var map = [Int32](repeating: 0, count: width * height)
-        for cell in self where cell.width == width && cell.height == height {
-            cell.forEachPixel { x, y in map[y * width + x] = Int32(truncatingIfNeeded: cell.id) }
+        var seen = Set<Int>()
+        for cell in self where cell.width == width && cell.height == height && cell.id > 0 && cell.id <= Int(Int32.max) {
+            guard seen.insert(cell.id).inserted else { continue }
+            let label = Int32(cell.id)
+            cell.forEachPixel { x, y in map[y * width + x] = label }
         }
         return map
     }
