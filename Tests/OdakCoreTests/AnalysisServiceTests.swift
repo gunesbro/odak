@@ -131,8 +131,40 @@ final class AnalysisServiceTests: XCTestCase {
         XCTAssertEqual(torin.roles, ChannelRoles(red: 2))
         XCTAssertFalse(torin.rThreshConfirmed)
         XCTAssertEqual(lossy.defaultPreset.puncta.rThresh, 1.5)
-        try Data("not json".utf8).write(to: dir.appendingPathComponent("presets.json"))
-        XCTAssertEqual(AnalysisPresetStore(directory: dir).presets, [AnalysisPreset.tandemLC3])
+        // A save keeps the entries this build can't read, as they were.
+        lossy.save(AnalysisPreset(name: "Torin 2"))
+        lossy.flush()
+        let written = try JSONValue(parsing: Data(contentsOf: dir.appendingPathComponent("presets.json")))
+        let entries = try XCTUnwrap(written["presets"]?.arrayValue)
+        XCTAssertTrue(entries.contains(7), "\(entries)")
+        XCTAssertTrue(entries.contains(["name": ""]), "\(entries)")
+        XCTAssertEqual(AnalysisPresetStore(directory: dir).presets.map(\.name),
+                       ["Tandem LC3 (SP8 40x)", "Torin 1", "Torin 2"])
+        XCTAssertNil(lossy.warning)
+
+        // A file that can't be read at all is never overwritten: it is moved aside before the first write.
+        for unreadable in ["not json", #"{"version":2,"presets":[{"name":"Future"}]}"#, #"{"presets":3}"#] {
+            let folder = dir.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent("presets.json")
+            try Data(unreadable.utf8).write(to: file)
+            let store = AnalysisPresetStore(directory: folder)
+            XCTAssertEqual(store.presets, [AnalysisPreset.tandemLC3])
+            store.flush()
+            XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), unreadable, "reading never writes")
+            store.confirmRThreshold(2.5, forPreset: AnalysisPreset.defaultName)
+            store.save(AnalysisPreset(name: "New"))
+            store.flush()
+            let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            let backups = names.filter { $0.hasPrefix("presets.json.bak-") }
+            XCTAssertEqual(backups.count, 1, "\(names)")
+            XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent(backups[0]), encoding: .utf8),
+                           unreadable, "the old file is kept as it was")
+            XCTAssertTrue(store.warning?.contains(backups[0]) ?? false, store.warning ?? "no warning")
+            XCTAssertNil(store.lastError)
+            XCTAssertEqual(AnalysisPresetStore(directory: folder).presets.map(\.name),
+                           ["Tandem LC3 (SP8 40x)", "New"])
+        }
     }
 
     func testSlicePolicyAndFocus() {
@@ -160,9 +192,14 @@ final class AnalysisServiceTests: XCTestCase {
         XCTAssertEqual(ConditionLabel.defaultLabel(seriesName: "rfp gfp lc3 2"), "rfp gfp lc3")
         XCTAssertEqual(ConditionLabel.defaultLabel(seriesName: "rfp gfp lc3"), "rfp gfp lc3")
         XCTAssertEqual(ConditionLabel.defaultLabel(seriesName: "rfp gfp lc3 12"), "rfp gfp lc3")
-        XCTAssertEqual(ConditionLabel.defaultLabel(seriesName: "Image_3"), "Image")
-        XCTAssertEqual(ConditionLabel.defaultLabel(seriesName: "Torin1-04"), "Torin1")
-        XCTAssertEqual(ConditionLabel.defaultLabel(seriesName: "cells (2)"), "cells")
+        XCTAssertEqual(ConditionLabel.defaultLabel(seriesName: "rfp gfp lc3  3 "), "rfp gfp lc3")
+        // Only " <number>" is a copy index: cell lines and doses keep their numbers.
+        XCTAssertEqual(ConditionLabel.defaultLabel(seriesName: "HEK-293"), "HEK-293")
+        XCTAssertEqual(ConditionLabel.defaultLabel(seriesName: "CQ_50"), "CQ_50")
+        XCTAssertEqual(ConditionLabel.defaultLabel(seriesName: "Image_3"), "Image_3")
+        XCTAssertEqual(ConditionLabel.defaultLabel(seriesName: "Torin1-04"), "Torin1-04")
+        XCTAssertEqual(ConditionLabel.defaultLabel(seriesName: "cells (2)"), "cells (2)")
+        XCTAssertEqual(ConditionLabel.defaultLabel(seriesName: "12 34"), "12")
         XCTAssertEqual(ConditionLabel.defaultLabel(seriesName: "Series001"), "Series001")
         XCTAssertEqual(ConditionLabel.defaultLabel(seriesName: "2"), "2")
         XCTAssertEqual(ConditionLabel.defaultLabel(seriesName: " 3"), "3")
@@ -797,6 +834,117 @@ final class AnalysisServiceTests: XCTestCase {
         XCTAssertEqual(HeavyWorkProbe.drainMainThreadHits(), [], "heavy entry points ran on the main thread")
         let failures = MainActorGapCheck.failures(heartbeat.gaps)
         XCTAssertTrue(failures.isEmpty, failures.joined(separator: "; "))
+    }
+
+    // MARK: - Fix round 1
+
+    /// Cancelling and re-running in the same main-actor turn: only the old run stops; the new one is shown.
+    @MainActor
+    func testCancelThenAnalyzeAtOnceShowsTheNewRun() async throws {
+        let w = try fixture()
+        let (_, doc) = try await open(w)
+        doc.setAnalysis(F.truthBase(w), series: 0)
+        let gate = ProgressGate()
+        var old = F.preset.puncta
+        old.peakNstd = 3
+        let first = Task { @MainActor in
+            try await doc.analyze(preset: F.preset, parameters: old, cells: .existing, progress: gate.callback)
+        }
+        await gate.waitForArrival()
+        doc.cancelAnalysis()
+        let fresh = try await doc.analyze(preset: F.preset, parameters: F.preset.puncta, cells: .existing)
+        gate.open()
+        let outcome = await first.result
+        XCTAssertThrowsError(try outcome.get()) { XCTAssertTrue($0 is CancellationError, "\($0)") }
+        XCTAssertEqual(doc.analysis(for: 0), fresh)
+        XCTAssertEqual(fresh.parameters, F.preset.puncta)
+        XCTAssertTrue(doc.analysesRunning.isEmpty)
+        // A cancel with nothing running is harmless, and the next run is not affected.
+        doc.cancelAnalysis()
+        let next = try await doc.analyze(preset: F.preset, cells: .existing)
+        XCTAssertEqual(next.spots, fresh.spots)
+    }
+
+    /// Spot order is ImageJ's Find Maxima order per cell, cells in analysis order: identical on every run.
+    func testSpotOrderIsDeterministic() async throws {
+        let w = try fixture()
+        let file = try LIFFile(url: w.url)
+        let service = AnalysisService()
+        let job = AnalysisJob(file: file, series: 0, z: 1, preset: F.preset)
+        let a = try await service.analyze(job)
+        let b = try await service.analyze(job)
+        XCTAssertFalse(a.spots.isEmpty)
+        XCTAssertEqual(a.spots, b.spots, "same spots in the same order")
+        XCTAssertEqual(a.cells, b.cells)
+        // Cell by cell, in the order of `cells`.
+        let order = a.cells.map(\.id)
+        let seen = a.spots.map(\.cell).reduce(into: [Int]()) { if $0.last != $1 { $0.append($1) } }
+        XCTAssertEqual(seen, order.filter { id in a.spots.contains { $0.cell == id } })
+    }
+
+    /// Merge and a diagonal split through the service (CellEdit.split fixed on feature/analysis) equal a full run.
+    @MainActor
+    func testMergeAndDiagonalSplitThroughTheService() async throws {
+        let w = try fixture()
+        let (_, doc) = try await open(w)
+        doc.setAnalysis(F.truthBase(w), series: 0)
+        _ = try await doc.analyze(preset: F.preset, cells: .existing)
+        let merged = try await doc.editCells(.merge([2, 4]))
+        XCTAssertEqual(merged.cells.map(\.id), [1, 2, 3])
+        XCTAssertEqual(merged.spots.filter { $0.cell == 2 && $0.cls != .black }.count, 12,
+                       "both cells' planted puncta, recounted")
+        let box = try XCTUnwrap(merged.cell(1)).bounds
+        let cut = [CellPoint(x: Double(box.minX) - 1, y: Double(box.minY) - 1),
+                   CellPoint(x: Double(box.maxX) + 1, y: Double(box.maxY) + 1)]
+        let split = try await doc.editCells(.split(1, line: cut))
+        XCTAssertEqual(split.cells.map(\.id), [1, 2, 3, 4], "a diagonal cut splits the cell; the new piece gets 4")
+        XCTAssertEqual(split.edits.split, 1)
+        XCTAssertLessThanOrEqual((split.cell(1)?.area ?? 0) + (split.cell(4)?.area ?? 0), merged.cell(1)?.area ?? 0)
+        XCTAssertGreaterThan(split.cell(4)?.area ?? 0, 0)
+        let full = try await doc.analysisService.analyze(AnalysisJob(file: doc.file, series: 0, z: 1, preset: F.preset,
+            parameters: split.parameters, roles: split.roles, cells: .existing(split)))
+        XCTAssertEqual(split.cells, full.cells)
+        XCTAssertEqual(split.spots, full.spots)
+        XCTAssertEqual(doc.undo(), .splitCell)
+        XCTAssertEqual(doc.analysis(for: 0), merged)
+    }
+
+    /// Display changes never re-encode the saved analyses (the writer keeps their encoded form), encoding runs off
+    /// the main actor, and the saved analysis bytes stay the same.
+    @MainActor
+    func testDisplayChangesDoNotReencodeAnalyses() async throws {
+        let w = try F.write(to: dir.appendingPathComponent("sidecar.lif"), cells: 9, width: 400, height: 360)
+        let viewer = ViewerState(renderService: RenderService())
+        let doc = try await viewer.open(url: w.url)
+        doc.analysisService = AnalysisService()
+        _ = try await doc.analyze(preset: F.preset)
+        await doc.flushSidecar()
+        XCTAssertEqual(doc.sidecarWriter.analysisEncodeCount, 1)
+        func savedAnalysis() throws -> NSDictionary? {
+            let json = try JSONSerialization.jsonObject(with: Data(contentsOf: Sidecar.url(for: w.url))) as? [String: Any]
+            return json?["analysis"] as? NSDictionary
+        }
+        let before = try savedAnalysis()
+        XCTAssertNotNil(before)
+        _ = HeavyWorkProbe.drainMainThreadHits()
+        let heartbeat = Heartbeat()
+        heartbeat.start()
+        for tick in 0..<40 {   // a slider being dragged, with saves landing in between
+            try doc.setChannel(2, max: 2000 + tick * 10)
+            if tick % 10 == 9 { await doc.flushSidecar() }
+        }
+        await doc.flushSidecar()
+        await heartbeat.stop()
+        XCTAssertEqual(doc.sidecarWriter.analysisEncodeCount, 1, "display changes reuse the encoded analysis")
+        XCTAssertEqual(try savedAnalysis(), before)
+        XCTAssertEqual(Sidecar.load(for: w.url, series: doc.file.series)?[0]?[2].max, 2390)
+        XCTAssertEqual(HeavyWorkProbe.drainMainThreadHits(), [])
+        let failures = MainActorGapCheck.failures(heartbeat.gaps)
+        XCTAssertTrue(failures.isEmpty, failures.joined(separator: "; "))
+        // An analysis change is encoded once more.
+        _ = try await doc.editCells(.delete([try XCTUnwrap(doc.analysis(for: 0)?.cells.first?.id)]))
+        await doc.flushSidecar()
+        XCTAssertEqual(doc.sidecarWriter.analysisEncodeCount, 2)
     }
 
     // MARK: - Helpers

@@ -4,14 +4,17 @@ import LIFAnalysis
 
 /// CSV export of analysis results: UTF-8, comma-separated, RFC 4180 quoting, "\n" line ends, decimal point always
 /// "." whatever the locale. A header block of `# key: value` lines (Odak version, methods and references,
-/// parameters, preset, date) comes first; then one header row and one row per cell. Column names of the auto-QC
-/// counter macro are kept where they exist (Image, CellROI, CellArea_µm2, nBlack, nRed, nYellow, spotSize, peakNstd,
-/// rThresh, redMinimumSD, redMinimum); Odak adds Series, SeriesIndex, Slice, Condition, CellArea_px, Total and
+/// parameters, preset, date) comes first; then one header row and one row per cell. The first columns are the auto-QC
+/// counter macro's result columns, with its names and in its order (autoQC_counter.ijm @ 3af7b6a, lines 135–206):
+/// Image, CellROI, X_tl, Y_tl (bounding-box top-left in pixels, as `Roi.getBounds`), CellArea_µm2,
+/// nBlack, nRed, nYellow, spotSize_µm2 (sic: the macro appends "2" to the unit), peakNstd, rThresh, redMinimumSD,
+/// redMinimum. Odak's own columns follow: Series, SeriesIndex, Slice, Condition, CellArea_px, Total and
 /// YellowRedRatio (empty when nRed = 0).
 public enum AnalysisCSV {
     public static let cellColumns = [
-        "Image", "Series", "SeriesIndex", "Slice", "Condition", "CellROI", "CellArea_µm2", "CellArea_px", "nBlack",
-        "nRed", "nYellow", "Total", "YellowRedRatio", "spotSize", "peakNstd", "rThresh", "redMinimumSD", "redMinimum",
+        "Image", "CellROI", "X_tl", "Y_tl", "CellArea_µm2", "nBlack", "nRed", "nYellow", "spotSize_µm2", "peakNstd",
+        "rThresh", "redMinimumSD", "redMinimum",
+        "Series", "SeriesIndex", "Slice", "Condition", "CellArea_px", "Total", "YellowRedRatio",
     ]
 
     public static let spotColumns = [
@@ -72,13 +75,16 @@ public enum AnalysisCSV {
         var out = headerBlock(header)
         out += line(cellColumns)
         for r in rows {
-            out += line([
-                r.file, r.seriesName, String(r.series), String(r.slice), r.condition, String(r.cell),
-                number(r.areaMicrons2), String(r.areaPixels), String(r.black), String(r.red), String(r.yellow),
-                String(r.total), r.ratio.map { number($0) } ?? "", number(r.parameters.spotSizeMicrons),
-                number(r.parameters.peakNstd), number(r.parameters.rThresh), number(r.parameters.redMinimumSD),
-                number(r.redMinimum),
-            ])
+            let macro: [String] = [
+                r.file, String(r.cell), String(r.xTopLeft), String(r.yTopLeft), number(r.areaMicrons2), String(r.black),
+                String(r.red), String(r.yellow), number(r.parameters.spotSizeMicrons), number(r.parameters.peakNstd),
+                number(r.parameters.rThresh), number(r.parameters.redMinimumSD), number(r.redMinimum),
+            ]
+            let odak: [String] = [
+                r.seriesName, String(r.series), String(r.slice), r.condition, String(r.areaPixels), String(r.total),
+                r.ratio.map { number($0) } ?? "",
+            ]
+            out += line(macro + odak)
         }
         return out
     }
@@ -125,7 +131,8 @@ public enum AnalysisCSV {
     /// RFC 4180: a field with a comma, a double quote, CR or LF (or leading/trailing spaces, or a leading "#"
     /// that would read as a header line) is quoted, inner quotes doubled.
     public static func quoted(_ field: String) -> String {
-        let needs = field.contains(where: { $0 == "," || $0 == "\"" || $0 == "\n" || $0 == "\r" })
+        // Scalars, not Characters: "\r\n" is one Character equal to neither "\r" nor "\n".
+        let needs = field.unicodeScalars.contains(where: { $0 == "," || $0 == "\"" || $0 == "\n" || $0 == "\r" })
             || field.hasPrefix(" ") || field.hasSuffix(" ") || field.hasPrefix("#")
         guard needs else { return field }
         return "\"" + field.replacingOccurrences(of: "\"", with: "\"\"") + "\""

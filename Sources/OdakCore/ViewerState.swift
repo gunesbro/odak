@@ -193,6 +193,12 @@ public final class OpenDocument: ObservableObject, Identifiable {
     public internal(set) var analysisRevision: UInt64 = 0
     /// Unknown top-level keys of the sidecar (written by a newer Odak), written back unchanged.
     var sidecarExtra: [String: JSONValue] = [:]
+    /// Sidecar analysis entries this build can't use, written back unchanged.
+    var sidecarRawAnalyses: [String: JSONValue] = [:]
+    /// Per series: changes whenever its analysis changes (the sidecar writer re-encodes only then).
+    var analysisGenerations: [Int: UInt64] = [:]
+    /// Per series: the running `analyze` call's task (cancelled synchronously by `cancelAnalysis`).
+    var analysisRunTasks: [Int: Task<SeriesAnalysis, Error>] = [:]
     /// Per series: the tail of the queue of cell edits (they apply one after another).
     var analysisEditTail: [Int: Task<Void, Never>] = [:]
     /// Per series: the red/green threshold and dim-spot cutoff asked for while a run was in flight; the run's
@@ -210,7 +216,7 @@ public final class OpenDocument: ObservableObject, Identifiable {
     public private(set) var lastRenderFailure: (any Error)? = nil
 
     let renderService: RenderService
-    private let sidecarWriter: SidecarWriter
+    let sidecarWriter: SidecarWriter
     /// True when the sidecar on disk has a newer schema: it is neither applied nor overwritten.
     private let sidecarLocked: Bool
     /// Series the sidecar had settings for when the document opened.
@@ -237,9 +243,12 @@ public final class OpenDocument: ObservableObject, Identifiable {
         self.autoApplied = Set(sidecar?.autoApplied ?? [])
         self.sidecarLocked = sidecar?.unsupportedVersion != nil
         self.sidecarSeries = Set(sidecar?.series.keys.map { $0 } ?? [])
-        self.analyses = (sidecar?.analyses ?? [:]).filter { file.series.indices.contains($0.key) }
+        let loaded = (sidecar?.analyses ?? [:]).filter { file.series.indices.contains($0.key) }
+        self.analyses = loaded
+        self.analysisGenerations = loaded.mapValues { _ in 0 }
         self.conditionLabels = (sidecar?.conditions ?? [:]).filter { file.series.indices.contains($0.key) }
         self.sidecarExtra = sidecar?.extra ?? [:]
+        self.sidecarRawAnalyses = sidecar?.rawAnalyses ?? [:]
         let first = file.series.indices.first { file.unreadable[file.series[$0].id] == nil } ?? 0
         self.selectedSeries = first
         self.z = file.series.isEmpty ? 0 : file.series[first].depth / 2
@@ -574,7 +583,10 @@ public final class OpenDocument: ObservableObject, Identifiable {
         guard file.series.indices.contains(index) else { return }
         if index != selectedSeries, file.unreadable[file.series[index].id] == nil {
             let depth = file.series[index].depth
-            mutateView { $0 = ViewSelection(series: index, z: depth / 2, t: 0, projection: .none) }
+            // An analysis step shows its analysed slice (the overlay belongs to it).
+            var z = depth / 2
+            if case .analysis(_, let state?) = snapshot, state.z < depth { z = state.z }
+            mutateView { $0 = ViewSelection(series: index, z: z, t: 0, projection: .none) }
         }
         switch snapshot {
         case .settings(let s):
@@ -761,17 +773,14 @@ public final class OpenDocument: ObservableObject, Identifiable {
         sidecarWriter.flushNow()
     }
 
+    /// Schedules a debounced sidecar write. Only cheap copies are taken here; encoding runs on the writer's
+    /// queue, and an analysis is encoded again only when it changed (`analysisGenerations`).
     func scheduleSidecarSave() {
         guard !sidecarLocked, sidecarEnabled else { return }
-        let data: Data
-        do {
-            data = try Sidecar.encode(channelSettings, autoApplied: Array(autoApplied), analyses: analyses,
-                                      conditions: conditionLabels, extra: sidecarExtra)
-        } catch {
-            lastSidecarError = String(describing: error)
-            return
-        }
-        sidecarWriter.schedule(data, for: file.url) { error in
+        let snapshot = Sidecar.Snapshot(settings: channelSettings, autoApplied: Array(autoApplied), analyses: analyses,
+                                        generations: analysisGenerations, rawAnalyses: sidecarRawAnalyses,
+                                        conditions: conditionLabels, extra: sidecarExtra)
+        sidecarWriter.schedule(snapshot, for: file.url) { error in
             Task { @MainActor in self.lastSidecarError = error }
         }
     }

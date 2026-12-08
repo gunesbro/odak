@@ -105,7 +105,8 @@ public actor AnalysisService {
         nextToken &+= 1
         let token = nextToken
         let task = Task.detached(priority: .userInitiated) { () throws -> SeriesAnalysis in
-            try Self.run(job, progress: progress, isCancelled: { Task.isCancelled })
+            // A cancelled or superseded run stops reporting progress at once.
+            try Self.run(job, progress: { if !Task.isCancelled { progress($0) } }, isCancelled: { Task.isCancelled })
         }
         if let key {
             running[key]?.task.cancel()

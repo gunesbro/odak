@@ -115,15 +115,22 @@ public enum MethodsText {
 
     // MARK: Sentences
 
-    static func editSentence(_ e: EditSummary) -> String {
+    /// The manual changes as phrases ("1 cell was removed"), in a fixed order.
+    static func editParts(_ e: EditSummary) -> [String] {
         var parts: [String] = []
         if e.deleted > 0 { parts.append(count(e.deleted, "cell was", "cells were") + " removed") }
-        if e.merged > 0 { parts.append(count(e.merged, "merge", "merges") + " of cells") }
+        if e.merged > 0 { parts.append(count(e.merged, "merge was", "merges were") + " made") }
         if e.split > 0 { parts.append(count(e.split, "cell was", "cells were") + " split") }
         if e.added > 0 { parts.append(count(e.added, "cell was", "cells were") + " added") }
-        if e.outlinesEdited > 0 { parts.append(count(e.outlinesEdited, "outline was", "outlines were") + " corrected") }
-        guard !parts.isEmpty else { return "Cell outlines were reviewed; none were changed by hand." }
-        return "Cell outlines were reviewed; " + list(parts) + " by hand."
+        if e.outlinesEdited > 0 { parts.append(count(e.outlinesEdited, "outline was", "outlines were") + " redrawn") }
+        return parts
+    }
+
+    /// What was changed by hand. Odak can't know whether anyone looked at the cells, so it never says so.
+    static func editSentence(_ e: EditSummary) -> String {
+        let parts = editParts(e)
+        guard !parts.isEmpty else { return "No cell outlines were changed by hand." }
+        return "By hand, " + list(parts) + "."
     }
 
     static func manualSentence(_ a: SeriesAnalysis) -> String {
@@ -142,9 +149,7 @@ public enum MethodsText {
         later.merged = e.merged
         later.split = e.split
         later.outlinesEdited = e.outlinesEdited
-        if !later.isEmpty {
-            text += " " + editSentence(later).replacingOccurrences(of: "Cell outlines were reviewed; ", with: "Then ")
-        }
+        if !later.isEmpty { text += " Then " + list(editParts(later)) + " by hand." }
         return text
     }
 

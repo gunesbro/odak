@@ -97,7 +97,7 @@ final class AnalysisOutputTests: XCTestCase {
                        "3af7b6a", "slice 4 of 8", "pixel size 0.142 µm", "radius 1 px", "σ₁ = 0.125 µm",
                        "σ₂ = 0.625 µm", "2.5 SD", "+ 0.5 SD", "mRFP > 2.25 × GFP", "Otsu, 1979", "8–40 µm",
                        "border discarded", "λ = 0.05", "Jones et al., 2005", "Carpenter et al., 2006", "CellProfiler 4.2.8",
-                       "1 cell was removed and 1 outline was corrected by hand."] {
+                       "By hand, 1 cell was removed and 1 outline was redrawn."] {
             XCTAssertTrue(text.contains(needle), "missing “\(needle)” in: \(text)")
         }
         // The board's defaults read as on the board.
@@ -107,7 +107,7 @@ final class AnalysisOutputTests: XCTestCase {
         a.edits = EditSummary()
         let defaults = MethodsText.paragraph(for: a)
         for needle in ["σ₁ = 0.10 µm, σ₂ = 0.50 µm", "at least 2 SD", "mean + 1 SD", "mRFP > 2.0 × GFP",
-                       "none were changed by hand"] {
+                       "No cell outlines were changed by hand."] {
             XCTAssertTrue(defaults.contains(needle), "missing “\(needle)” in: \(defaults)")
         }
         XCTAssertEqual(MethodsText.steps(for: a).count, 6)
@@ -129,6 +129,8 @@ final class AnalysisOutputTests: XCTestCase {
                       manual)
         XCTAssertTrue(manual.contains("1 cell was drawn by hand."), manual)
         XCTAssertTrue(manual.contains("Then 1 cell was removed by hand."), manual)
+        XCTAssertFalse(text.contains("reviewed") || defaults.contains("reviewed") || manual.contains("reviewed"),
+                       "Odak can't know that anyone reviewed the cells")
         XCTAssertFalse(manual.contains("Otsu thresholding"))
 
         XCTAssertEqual(MethodsText.references.map(\.key), ["Singh, Ball & Ganley, 2020", "Carpenter et al., 2006",
@@ -153,10 +155,10 @@ final class AnalysisOutputTests: XCTestCase {
         let expected = """
         # Odak: 1.1.0
         # note: two lines
-        Image,Series,SeriesIndex,Slice,Condition,CellROI,CellArea_µm2,CellArea_px,nBlack,nRed,nYellow,Total,\
-        YellowRedRatio,spotSize,peakNstd,rThresh,redMinimumSD,redMinimum
-        "my, file.lif","rfp ""gfp"" 2",2,4,rfp gfp,1,0.25,4,1,1,1,3,1,0.1,2,2,1,110
-        "my, file.lif","rfp ""gfp"" 2",2,4,rfp gfp,3,0.125,2,1,0,1,2,,0.1,2,2,1,50.75
+        Image,CellROI,X_tl,Y_tl,CellArea_µm2,nBlack,nRed,nYellow,spotSize_µm2,peakNstd,rThresh,redMinimumSD,\
+        redMinimum,Series,SeriesIndex,Slice,Condition,CellArea_px,Total,YellowRedRatio
+        "my, file.lif",1,0,0,0.25,1,1,1,0.1,2,2,1,110,"rfp ""gfp"" 2",2,4,rfp gfp,4,3,1
+        "my, file.lif",3,5,5,0.125,1,0,1,0.1,2,2,1,50.75,"rfp ""gfp"" 2",2,4,rfp gfp,2,2,
 
         """
         XCTAssertEqual(csv, expected)
@@ -211,6 +213,7 @@ final class AnalysisOutputTests: XCTestCase {
         XCTAssertEqual(AnalysisCSV.quoted("two\nlines"), "\"two\nlines\"")
         XCTAssertEqual(AnalysisCSV.quoted("#1"), "\"#1\"", "a field never reads as a header line")
         XCTAssertEqual(AnalysisCSV.quoted(" x"), "\" x\"")
+        XCTAssertEqual(AnalysisCSV.quoted("a\r\nb"), "\"a\r\nb\"", "CRLF is one Character but still needs quotes")
         XCTAssertEqual(AnalysisCSV.number(0.7290640394088669), "0.729064")
         XCTAssertEqual(AnalysisCSV.number(1234567.5), "1234567.5")
     }
@@ -257,6 +260,25 @@ final class AnalysisOutputTests: XCTestCase {
         let decoded = try XCTUnwrap(Sidecar.decode(messy))
         XCTAssertEqual(Set(decoded.analyses.keys), [2])
         XCTAssertEqual(decoded.conditions, [2: "Control"])
+        XCTAssertEqual(Set(decoded.rawAnalyses.keys), ["3", "4", "5", "x"], "entries this build can't use are kept")
+
+        // …and written back untouched (JSON-equal), next to this build's own analyses.
+        let rewritten = try Sidecar.encode([:], analyses: decoded.analyses, conditions: decoded.conditions,
+                                           extra: decoded.extra, rawAnalyses: decoded.rawAnalyses)
+        let again = try XCTUnwrap(JSONSerialization.jsonObject(with: rewritten) as? [String: Any])
+        let before = try XCTUnwrap(object["analysis"] as? [String: Any])
+        let after = try XCTUnwrap(again["analysis"] as? [String: Any])
+        XCTAssertEqual(Set(after.keys), Set(before.keys))
+        for key in ["3", "4", "5", "x"] {
+            XCTAssertEqual(after[key] as? NSDictionary, before[key] as? NSDictionary, "entry \(key) kept as it was")
+        }
+        XCTAssertEqual(try XCTUnwrap(Sidecar.decode(rewritten)).analyses, decoded.analyses)
+        // A new analysis of that series replaces the kept entry.
+        var mine = a
+        mine.series = 3
+        let replaced = try Sidecar.encode([:], analyses: [3: mine], rawAnalyses: decoded.rawAnalyses)
+        XCTAssertEqual(try XCTUnwrap(Sidecar.decode(replaced)).analyses[3], mine)
+        XCTAssertNil(try XCTUnwrap(Sidecar.decode(replaced)).rawAnalyses["3"])
     }
 
     /// Odak 1.0's decoder (synthesized Decodable of the keys it knew) still reads a sidecar written by 1.1.

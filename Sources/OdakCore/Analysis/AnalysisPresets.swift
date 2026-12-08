@@ -1,5 +1,6 @@
 import Foundation
 import LIFKit
+import LIFMCP
 import LIFAnalysis
 
 /// An experiment preset: the parameters (and optionally the channel roles) used for images acquired with the same
@@ -57,10 +58,12 @@ public struct AnalysisPreset: Sendable, Codable, Equatable, Identifiable {
 
 /// The experiment presets, stored in `<Application Support>/Odak/presets.json`:
 /// `{ "version": 1, "presets": [ { "name": …, "roles": {…}, "puncta": {…}, "segmentation": {…},
-/// "rThreshConfirmed": false } ] }`. Decoding is lossy (a malformed entry is skipped, malformed fields take their
-/// defaults). The built-in "Tandem LC3 (SP8 40x)" is always listed first; it can be changed but not removed
-/// (removing it restores the defaults). Writes are atomic and run on a background queue; `flush()` waits for them.
-/// Thread-safe.
+/// "rThreshConfirmed": false } ] }`. Decoding is lossy (malformed fields take their defaults); an entry this build
+/// can't read (no name, newer shape) is not listed but kept verbatim and written back. A file that can't be read
+/// at all (not JSON, a newer `version`) is never overwritten: before the first write it is moved aside to
+/// `presets.json.bak-<timestamp>` and `warning` says so. The built-in "Tandem LC3 (SP8 40x)" is always listed
+/// first; it can be changed but not removed (removing it restores the defaults). Writes are atomic and run on a
+/// background queue in the order they were made; `flush()` waits for them. Thread-safe.
 public final class AnalysisPresetStore: @unchecked Sendable {
     /// The app's store (Application Support). Nothing is written until a preset is saved.
     public static let shared = AnalysisPresetStore(directory: AnalysisPresetStore.defaultDirectory)
@@ -74,9 +77,19 @@ public final class AnalysisPresetStore: @unchecked Sendable {
     public let fileURL: URL
     private let lock = NSLock()
     private let queue = DispatchQueue(label: "odak.presets", qos: .utility)
-    private var loaded: [AnalysisPreset]?
+    private var loaded: Loaded?
     /// The last write failure (nil after a successful write).
     private var _lastError: String?
+    private var _warning: String?
+
+    /// What the file held when it was read.
+    private struct Loaded {
+        var presets: [AnalysisPreset]
+        /// Entries this build can't read, written back as they were.
+        var raw: [JSONValue]
+        /// The file exists but can't be read at all: move it aside before writing.
+        var unreadable: Bool
+    }
 
     /// A store whose file is `directory/presets.json` (tests pass a temporary folder).
     public init(directory: URL) {
@@ -86,12 +99,18 @@ public final class AnalysisPresetStore: @unchecked Sendable {
     /// Every preset, the built-in one first.
     public var presets: [AnalysisPreset] {
         lock.lock(); defer { lock.unlock() }
-        return current()
+        return current().presets
     }
 
     public var lastError: String? {
         lock.lock(); defer { lock.unlock() }
         return _lastError
+    }
+
+    /// A non-fatal problem to show once (an unreadable presets file was moved aside), or nil.
+    public var warning: String? {
+        lock.lock(); defer { lock.unlock() }
+        return _warning
     }
 
     /// The preset with this name (exact), or nil.
@@ -140,27 +159,37 @@ public final class AnalysisPresetStore: @unchecked Sendable {
 
     // MARK: File
 
-    private func current() -> [AnalysisPreset] {
+    private func current() -> Loaded {
         if let loaded { return loaded }
-        let list = Self.normalized(Self.read(fileURL))
-        loaded = list
-        return list
+        var state = Self.read(fileURL)
+        state.presets = Self.normalized(state.presets)
+        loaded = state
+        return state
     }
 
     private func mutate(_ body: (inout [AnalysisPreset]) -> Void) {
         lock.lock()
-        var list = current()
-        body(&list)
-        list = Self.normalized(list)
-        loaded = list
-        let data = try? Self.encode(list)
-        lock.unlock()
-        guard let data else { return }
+        defer { lock.unlock() }
+        var state = current()
+        body(&state.presets)
+        state.presets = Self.normalized(state.presets)
+        let moveAside = state.unreadable
+        state.unreadable = false
+        loaded = state
+        guard let data = try? Self.encode(state.presets, raw: state.raw) else { return }
         let url = fileURL
+        // Enqueued under the lock, so writes land in the order the changes were made.
         queue.async { [weak self] in
             do {
-                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
-                                                        withIntermediateDirectories: true)
+                let fm = FileManager.default
+                try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                if moveAside, fm.fileExists(atPath: url.path) {
+                    let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+                    let backup = url.deletingLastPathComponent().appendingPathComponent("presets.json.bak-\(stamp)")
+                    try fm.moveItem(at: url, to: backup)
+                    self?.setWarning("The presets file couldn't be read, so it was kept as \(backup.lastPathComponent) "
+                        + "and a new one was started.")
+                }
                 try data.write(to: url, options: .atomic)
                 self?.setError(nil)
             } catch {
@@ -173,6 +202,10 @@ public final class AnalysisPresetStore: @unchecked Sendable {
         lock.lock(); _lastError = message; lock.unlock()
     }
 
+    private func setWarning(_ message: String) {
+        lock.lock(); _warning = message; lock.unlock()
+    }
+
     /// The built-in preset first (added when missing), names unique (first wins).
     static func normalized(_ list: [AnalysisPreset]) -> [AnalysisPreset] {
         var seen = Set<String>()
@@ -182,55 +215,40 @@ public final class AnalysisPresetStore: @unchecked Sendable {
         return [builtIn] + unique.filter { $0.name != AnalysisPreset.defaultName }
     }
 
-    static func read(_ url: URL) -> [AnalysisPreset] {
-        guard let data = try? Data(contentsOf: url) else { return [] }
+    private static func read(_ url: URL) -> Loaded {
+        guard let data = try? Data(contentsOf: url) else { return Loaded(presets: [], raw: [], unreadable: false) }
         return decode(data)
     }
 
-    static func decode(_ data: Data) -> [AnalysisPreset] {
-        guard let file = try? JSONDecoder().decode(FileDTO.self, from: data) else { return [] }
-        if let version = file.version, version > 1 { return [] }
-        return (file.presets ?? []).compactMap(\.value)
+    private static func decode(_ data: Data) -> Loaded {
+        let unreadable = Loaded(presets: [], raw: [], unreadable: true)
+        guard let file = try? JSONDecoder().decode(JSONValue.self, from: data), let object = file.objectValue else {
+            return unreadable
+        }
+        if let version = object["version"], version.intValue.map({ $0 > 1 }) ?? true { return unreadable }
+        var entries: [JSONValue] = []
+        if let list = object["presets"] {
+            guard let array = list.arrayValue else { return unreadable }
+            entries = array
+        }
+        var presets: [AnalysisPreset] = []
+        var raw: [JSONValue] = []
+        let decoder = JSONDecoder()
+        for entry in entries {
+            if let encoded = try? JSONEncoder().encode(entry),
+               let preset = try? decoder.decode(AnalysisPreset.self, from: encoded) {
+                presets.append(preset)
+            } else {
+                raw.append(entry)
+            }
+        }
+        return Loaded(presets: presets, raw: raw, unreadable: false)
     }
 
-    static func encode(_ list: [AnalysisPreset]) throws -> Data {
+    static func encode(_ list: [AnalysisPreset], raw: [JSONValue] = []) throws -> Data {
+        let entries = try list.map { try JSONValue(encoding: $0) } + raw
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return try encoder.encode(FileDTO(version: 1, presets: list.map { LossyPreset(value: $0) }))
-    }
-
-    private struct FileDTO: Codable {
-        var version: Int?
-        var presets: [LossyPreset]?
-
-        init(version: Int, presets: [LossyPreset]) {
-            self.version = version
-            self.presets = presets
-        }
-
-        init(from decoder: Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            version = try? c.decodeIfPresent(Int.self, forKey: .version)
-            presets = try? c.decodeIfPresent([LossyPreset].self, forKey: .presets)
-        }
-
-        private enum CodingKeys: String, CodingKey { case version, presets }
-    }
-
-    private struct LossyPreset: Codable {
-        var value: AnalysisPreset?
-
-        init(value: AnalysisPreset?) {
-            self.value = value
-        }
-
-        init(from decoder: Decoder) throws {
-            value = try? decoder.singleValueContainer().decode(AnalysisPreset.self)
-        }
-
-        func encode(to encoder: Encoder) throws {
-            var c = encoder.singleValueContainer()
-            try c.encode(value)
-        }
+        return try encoder.encode(JSONValue.object(["version": .int(1), "presets": .array(entries)]))
     }
 }

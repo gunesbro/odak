@@ -81,14 +81,17 @@ extension OpenDocument {
         let slice = z ?? (index == selectedSeries ? self.z : SlicePolicy.middleSlice(depth: info.depth))
         guard slice >= 0, slice < info.depth else { throw AnalysisError.sliceOutOfRange(z: slice, depth: info.depth) }
         let source: AnalysisCells
+        var chosen = parameters
         switch cells {
         case .nuclei:
             source = .nuclei
         case .existing:
             guard let base = analyses[index], !base.cells.isEmpty else { throw AnalysisError.noCells }
             source = .existing(base)
+            // Counting again keeps the analysis' own parameters (a tuned threshold) unless others are given.
+            if chosen == nil { chosen = base.parameters }
         }
-        let job = AnalysisJob(file: file, series: index, z: slice, preset: preset, parameters: parameters,
+        let job = AnalysisJob(file: file, series: index, z: slice, preset: preset, parameters: chosen,
                               roles: roles ?? resolvedRoles(series: index, preset: preset), cells: source,
                               stackFocus: stackFocus)
         nextAnalysisToken &+= 1
@@ -97,12 +100,20 @@ extension OpenDocument {
         pendingClassification[index] = nil
         analysesRunning.insert(index)
         func isLatest() -> Bool { analysisCallTokens[index] == token }
+        let service = analysisService, key = analysisKey(index)
+        let run = Task { try await service.analyze(job, key: key, progress: progress) }
+        analysisRunTasks[index] = run
         var result: SeriesAnalysis
         do {
-            result = try await analysisService.analyze(job, key: analysisKey(index), progress: progress)
+            result = try await withTaskCancellationHandler {
+                try await run.value
+            } onCancel: {
+                run.cancel()
+            }
         } catch {
             if isLatest() {
                 analysisCallTokens[index] = nil
+                analysisRunTasks[index] = nil
                 analysesRunning.remove(index)
                 pendingClassification[index] = nil
             }
@@ -110,6 +121,7 @@ extension OpenDocument {
         }
         guard isLatest(), !isClosed else { throw CancellationError() }
         analysisCallTokens[index] = nil
+        analysisRunTasks[index] = nil
         analysesRunning.remove(index)
         if let pending = pendingClassification.removeValue(forKey: index) {
             var p = result.parameters
@@ -125,22 +137,23 @@ extension OpenDocument {
         return result
     }
 
-    /// Stops the run of `series` (its `analyze` call throws `CancellationError`).
+    /// Stops the run of `series` now (its `analyze` call throws `CancellationError`). Only that run is cancelled:
+    /// an `analyze` started right after it is unaffected.
     public func cancelAnalysis(series: Int? = nil) {
         let index = series ?? selectedSeries
+        analysisRunTasks.removeValue(forKey: index)?.cancel()
         analysisCallTokens[index] = nil
         analysesRunning.remove(index)
         pendingClassification[index] = nil
-        let key = analysisKey(index), service = analysisService
-        Task { await service.cancel(key) }
     }
 
     /// Stops every run of this document (it is closing).
     func cancelAnalyses() {
-        for index in analysesRunning { analysisCallTokens[index] = nil }
+        for task in analysisRunTasks.values { task.cancel() }
+        analysisRunTasks = [:]
+        analysisCallTokens = [:]
         analysesRunning = []
-        let scope = AnalysisKey(document: id, series: 0).scope, service = analysisService
-        Task { await service.cancelAll(scope: scope) }
+        pendingClassification = [:]
     }
 
     // MARK: Threshold
@@ -248,5 +261,6 @@ extension OpenDocument {
     func setAnalysis(_ analysis: SeriesAnalysis?, series: Int) {
         analyses[series] = analysis
         analysisRevision &+= 1
+        analysisGenerations[series] = analysisRevision
     }
 }

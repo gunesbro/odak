@@ -12,6 +12,9 @@ public struct CellRow: Sendable, Equatable {
     /// The analysed slice, 1-based (as the Z bar shows it).
     public var slice: Int
     public var cell: Int
+    /// Top-left pixel of the cell's bounding box (the macro's X_tl, Y_tl: `Roi.getBounds`, in pixels).
+    public var xTopLeft: Int
+    public var yTopLeft: Int
     public var areaPixels: Int
     public var areaMicrons2: Double
     public var yellow: Int
@@ -26,14 +29,16 @@ public struct CellRow: Sendable, Equatable {
     public var redMinimum: Double
 
     public init(file: String, series: Int, seriesName: String, condition: String, slice: Int, cell: Int,
-                areaPixels: Int, areaMicrons2: Double, yellow: Int, red: Int, black: Int,
-                parameters: PunctaParameters, redMinimum: Double) {
+                xTopLeft: Int = 0, yTopLeft: Int = 0, areaPixels: Int, areaMicrons2: Double, yellow: Int, red: Int,
+                black: Int, parameters: PunctaParameters, redMinimum: Double) {
         self.file = file
         self.series = series
         self.seriesName = seriesName
         self.condition = condition
         self.slice = slice
         self.cell = cell
+        self.xTopLeft = xTopLeft
+        self.yTopLeft = yTopLeft
         self.areaPixels = areaPixels
         self.areaMicrons2 = areaMicrons2
         self.yellow = yellow
@@ -108,7 +113,8 @@ public enum ResultsTable {
         return a.cells.map { cell in
             let c = counts[cell.id] ?? (0, 0, 0)
             return CellRow(file: item.file, series: a.series, seriesName: a.seriesName, condition: item.condition,
-                           slice: a.z + 1, cell: cell.id, areaPixels: cell.area, areaMicrons2: a.areaMicrons2(cell),
+                           slice: a.z + 1, cell: cell.id, xTopLeft: cell.bounds.minX, yTopLeft: cell.bounds.minY,
+                           areaPixels: cell.area, areaMicrons2: a.areaMicrons2(cell),
                            yellow: c.yellow, red: c.red, black: c.black, parameters: a.parameters,
                            redMinimum: Puncta.redMinimum(cell.redStatistics, parameters: a.parameters))
         }
@@ -142,32 +148,16 @@ public enum ResultsTable {
 
 /// Condition labels of series (results grouping).
 public enum ConditionLabel {
-    /// The default label: the series name with a trailing copy index removed ("rfp gfp lc3 2" → "rfp gfp lc3",
-    /// "Image_3" → "Image", "cells (2)" → "cells"), so replicate series group together. A name that is only a
-    /// number, or has no copy index, stays as it is.
+    /// The default label: the series name without a trailing copy index — a space and a whole number
+    /// ("rfp gfp lc3 2" → "rfp gfp lc3") — so replicate series group together. Nothing else is cut ("HEK-293",
+    /// "CQ_50", "Series001" stay), and a name that is only a number stays as it is.
     public static func defaultLabel(seriesName: String) -> String {
         let name = seriesName.trimmingCharacters(in: .whitespacesAndNewlines)
-        var scalars = Array(name)
-        // "name (2)"
-        if scalars.last == ")", let open = scalars.lastIndex(of: "("), open > 0 {
-            let inside = scalars[(open + 1)..<(scalars.count - 1)]
-            if !inside.isEmpty, inside.allSatisfy(\.isASCIIDigit) {
-                let head = String(scalars[..<open]).trimmingCharacters(in: .whitespaces)
-                if !head.isEmpty { return head }
-            }
-        }
-        // "name 2", "name_2", "name-2"
-        var end = scalars.count
-        while end > 0, scalars[end - 1].isASCIIDigit { end -= 1 }
-        guard end < scalars.count, end > 0, [" ", "_", "-"].contains(scalars[end - 1]) else { return name }
-        var cut = end
-        while cut > 0, [" ", "_", "-"].contains(scalars[cut - 1]) { cut -= 1 }
-        guard cut > 0 else { return name }
-        scalars = Array(scalars[..<cut])
-        return String(scalars)
+        let chars = Array(name)
+        var end = chars.count
+        while end > 0, ("0"..."9").contains(chars[end - 1]) { end -= 1 }
+        guard end < chars.count, end > 0, chars[end - 1] == " " else { return name }
+        let head = String(chars[..<(end - 1)]).trimmingCharacters(in: .whitespaces)
+        return head.isEmpty ? name : head
     }
-}
-
-private extension Character {
-    var isASCIIDigit: Bool { ("0"..."9").contains(self) }
 }

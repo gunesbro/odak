@@ -24,7 +24,7 @@ import LIFMCP
 /// does not know): `"analysis": { "<series index>": <SeriesAnalysis> }` (puncta analysis: cells as bounding box
 /// + run-length mask, spots, parameters, slice, edits) and `"conditions": { "<series index>": "<label>" }`
 /// (condition labels set by the user). A malformed analysis entry, one of a newer format or one whose image size
-/// does not match its series is ignored on its own. Top-level keys this build does not know are kept and written
+/// does not match its series is not loaded but kept verbatim and written back. Top-level keys this build does not know are kept and written
 /// back unchanged. (Odak 1.0 drops `analysis` and `conditions` when it rewrites the file: its settings change.)
 /// Files without an analysis are pretty-printed as before; with one they are written compactly.
 /// The .lif itself is never written.
@@ -41,6 +41,48 @@ enum Sidecar {
         var conditions: [Int: String] = [:]
         /// Top-level keys this build does not know, kept to be written back.
         var extra: [String: JSONValue] = [:]
+        /// `analysis` entries this build can't use (newer format, malformed, image size changed), kept verbatim and
+        /// written back unless this build makes its own analysis of that series.
+        var rawAnalyses: [String: JSONValue] = [:]
+    }
+
+    /// Everything one sidecar write needs, taken on the main actor (cheap copies) and encoded off it.
+    /// `@unchecked Sendable`: plain value data (`ChannelSettings` is a struct LIFRender does not mark `Sendable`).
+    struct Snapshot: @unchecked Sendable {
+        var settings: [Int: [ChannelSettings]] = [:]
+        var autoApplied: [Int] = []
+        var analyses: [Int: SeriesAnalysis] = [:]
+        /// Per series: a number that changes whenever its analysis changes (encoded blobs are reused until then).
+        var generations: [Int: UInt64] = [:]
+        var rawAnalyses: [String: JSONValue] = [:]
+        var conditions: [Int: String] = [:]
+        var extra: [String: JSONValue] = [:]
+    }
+
+    /// Encoded analyses per series and generation, so a display change never re-encodes them. Used only on the
+    /// writer's queue.
+    final class AnalysisBlobCache {
+        private var blobs: [Int: (generation: UInt64, data: Data)] = [:]
+        /// How many analyses were encoded (test hook).
+        private(set) var encodeCount = 0
+
+        func blob(series: Int, generation: UInt64?, analysis: SeriesAnalysis) throws -> Data {
+            if let generation, let cached = blobs[series], cached.generation == generation { return cached.data }
+            let data = try Sidecar.encodeAnalysis(analysis)
+            encodeCount += 1
+            if let generation { blobs[series] = (generation, data) }
+            return data
+        }
+
+        func keep(only series: Set<Int>) {
+            for key in blobs.keys where !series.contains(key) { blobs[key] = nil }
+        }
+    }
+
+    static func encodeAnalysis(_ analysis: SeriesAnalysis) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try encoder.encode(analysis)
     }
 
     static func url(for lif: URL) -> URL {
@@ -77,11 +119,13 @@ enum Sidecar {
             }
         }
         var analyses: [Int: SeriesAnalysis] = [:]
-        for (key, entry) in file.analysis ?? [:] {
-            guard let index = Int(key), index >= 0, var analysis = entry.value else { continue }
-            if !series.isEmpty {
-                guard series.indices.contains(index), series[index].width == analysis.width,
-                      series[index].height == analysis.height else { continue }
+        var raw: [String: JSONValue] = [:]
+        for (key, value) in file.analysisRaw ?? [:] {
+            guard let index = Int(key), index >= 0, var analysis = file.analysis?[key]?.value,
+                  series.isEmpty || (series.indices.contains(index) && series[index].width == analysis.width
+                                     && series[index].height == analysis.height) else {
+                raw[key] = value   // kept verbatim, written back
+                continue
             }
             analysis.series = index
             analyses[index] = analysis
@@ -93,25 +137,57 @@ enum Sidecar {
             conditions[index] = label
         }
         return Contents(series: result, autoApplied: file.autoApplied ?? [], analyses: analyses,
-                        conditions: conditions, extra: file.extra)
+                        conditions: conditions, extra: file.extra, rawAnalyses: raw)
     }
 
     static func encode(_ settings: [Int: [ChannelSettings]], autoApplied: [Int] = [],
                        analyses: [Int: SeriesAnalysis] = [:], conditions: [Int: String] = [:],
-                       extra: [String: JSONValue] = [:]) throws -> Data {
+                       extra: [String: JSONValue] = [:], rawAnalyses: [String: JSONValue] = [:]) throws -> Data {
+        try encode(Snapshot(settings: settings, autoApplied: autoApplied, analyses: analyses, rawAnalyses: rawAnalyses,
+                            conditions: conditions, extra: extra))
+    }
+
+    /// The file for `snapshot`. Analyses are taken from `cache` when their generation is unchanged and spliced in
+    /// as already-encoded JSON.
+    static func encode(_ snapshot: Snapshot, cache: AnalysisBlobCache? = nil) throws -> Data {
         var series: [String: [ChannelSettingsDTO]] = [:]
-        for (index, channels) in settings { series[String(index)] = channels.map(ChannelSettingsDTO.init) }
-        var file = FileDTO(version: currentVersion, series: series, autoApplied: autoApplied.sorted())
-        if !analyses.isEmpty {
-            file.analysis = Dictionary(uniqueKeysWithValues: analyses.map { (String($0.key), Lossy($0.value)) })
+        for (index, channels) in snapshot.settings { series[String(index)] = channels.map(ChannelSettingsDTO.init) }
+        var file = FileDTO(version: currentVersion, series: series, autoApplied: snapshot.autoApplied.sorted())
+        if !snapshot.conditions.isEmpty {
+            file.conditions = Dictionary(uniqueKeysWithValues: snapshot.conditions.map {
+                (String($0.key), Lossy($0.value))
+            })
         }
-        if !conditions.isEmpty {
-            file.conditions = Dictionary(uniqueKeysWithValues: conditions.map { (String($0.key), Lossy($0.value)) })
+        file.extra = snapshot.extra
+        var blobs: [String: Data] = [:]
+        let compact = JSONEncoder()
+        compact.outputFormatting = [.sortedKeys]
+        for (key, value) in snapshot.rawAnalyses {
+            if let index = Int(key), snapshot.analyses[index] != nil { continue }   // replaced by this build's
+            blobs[key] = try compact.encode(value)
         }
-        file.extra = extra
+        for (index, analysis) in snapshot.analyses {
+            blobs[String(index)] = try cache?.blob(series: index, generation: snapshot.generations[index],
+                                                   analysis: analysis) ?? encodeAnalysis(analysis)
+        }
+        cache?.keep(only: Set(snapshot.analyses.keys))
         let encoder = JSONEncoder()
-        encoder.outputFormatting = analyses.isEmpty ? [.prettyPrinted, .sortedKeys] : [.sortedKeys]
-        return try encoder.encode(file)
+        encoder.outputFormatting = blobs.isEmpty ? [.prettyPrinted, .sortedKeys] : [.sortedKeys]
+        let body = try encoder.encode(file)
+        guard !blobs.isEmpty else { return body }
+        // {"analysis":{"0":<blob>,…}, <the rest of the object>}
+        var out = Data("{\"analysis\":{".utf8)
+        for (n, key) in blobs.keys.sorted().enumerated() {
+            if n > 0 { out.append(UInt8(ascii: ",")) }
+            out.append(try compact.encode(key))
+            out.append(UInt8(ascii: ":"))
+            out.append(blobs[key]!)
+        }
+        out.append(UInt8(ascii: "}"))
+        let rest = body.dropFirst()   // after the object's "{"
+        if rest.first != UInt8(ascii: "}") { out.append(UInt8(ascii: ",")) }
+        out.append(contentsOf: rest)
+        return out
     }
 
     /// Writes the sidecar atomically (temporary file + rename). Throws if the directory is not writable.
@@ -148,6 +224,8 @@ enum Sidecar {
         var series: [String: Lossy<[Lossy<ChannelSettingsDTO>]>]?
         var autoApplied: [Int]?
         var analysis: [String: Lossy<SeriesAnalysis>]?
+        /// The same entries as raw JSON (kept when this build can't use one).
+        var analysisRaw: [String: JSONValue]?
         var conditions: [String: Lossy<String>]?
         /// Unknown top-level keys (kept and written back).
         var extra: [String: JSONValue] = [:]
@@ -174,6 +252,7 @@ enum Sidecar {
             series = try? c.decodeIfPresent([String: Lossy<[Lossy<ChannelSettingsDTO>]>].self, forKey: .series)
             autoApplied = try? c.decodeIfPresent([Int].self, forKey: .autoApplied)
             analysis = try? c.decodeIfPresent([String: Lossy<SeriesAnalysis>].self, forKey: .analysis)
+            analysisRaw = try? c.decodeIfPresent([String: JSONValue].self, forKey: .analysis)
             conditions = try? c.decodeIfPresent([String: Lossy<String>].self, forKey: .conditions)
             let known = Set(CodingKeys.allCases.map(\.rawValue))
             if let all = try? decoder.container(keyedBy: AnyKey.self) {
@@ -192,7 +271,6 @@ enum Sidecar {
             try c.encodeIfPresent(version, forKey: key(.version))
             try c.encodeIfPresent(series, forKey: key(.series))
             try c.encodeIfPresent(autoApplied, forKey: key(.autoApplied))
-            try c.encodeIfPresent(analysis, forKey: key(.analysis))
             try c.encodeIfPresent(conditions, forKey: key(.conditions))
         }
     }
@@ -256,6 +334,33 @@ final class SidecarWriter: @unchecked Sendable {
 
     init(delay: TimeInterval = 0.5) {
         self.delay = delay
+    }
+
+    /// Encoded analyses, reused across writes (only touched on `queue`).
+    private let blobCache = Sidecar.AnalysisBlobCache()
+
+    /// How many analyses this writer has encoded (test hook: display changes must not re-encode them).
+    var analysisEncodeCount: Int { queue.sync { blobCache.encodeCount } }
+
+    /// (Re)starts the debounce timer; only the last snapshot scheduled within `delay` is encoded (on the writer's
+    /// queue, never on the main actor) and written.
+    func schedule(_ snapshot: Sidecar.Snapshot, for lif: URL, completion: @escaping Completion) {
+        queue.async {
+            self.generation += 1
+            let mine = self.generation
+            self.pending = {
+                do {
+                    let data = try Sidecar.encode(snapshot, cache: self.blobCache)
+                    try Sidecar.write(data, for: lif)
+                    completion(nil)
+                } catch {
+                    completion(String(describing: error))
+                }
+            }
+            self.queue.asyncAfter(deadline: .now() + self.delay) {
+                if self.generation == mine { self.runPending() }
+            }
+        }
     }
 
     /// (Re)starts the debounce timer; only the last scheduled write within `delay` runs.
