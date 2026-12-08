@@ -25,7 +25,8 @@ extension AppCommands {
         guard singleSeries(target), let doc = target?.commandDocument else { return false }
         switch id {
         case AnalysisCommandID.toggleOverlay:
-            return doc.analysis(for: doc.selectedSeries) != nil
+            guard let window = (target as? UICommandTarget)?.window else { return doc.analysis(for: doc.selectedSeries) != nil }
+            return window.analysis.overlay.isAvailable
         case AnalysisCommandID.editCells:
             return !(doc.projection == .max && doc.seriesInfo.depth > 1)
         default:
@@ -48,7 +49,7 @@ extension AppCommands {
 extension WindowModel {
     /// Analyze ▸ Analyze Puncta… (⌥⌘A): the Analyze tab, and a run when nothing blocks it (the tab says why
     /// otherwise).
-    public func analyzePuncta() {
+    func analyzePuncta() {
         guard document != nil, !isMultiSelect else { return }
         inspectorTab = .analyze
         showInspector = true
@@ -56,22 +57,22 @@ extension WindowModel {
     }
 
     /// Show Analysis Overlay (A on the image, the toolbar toggle).
-    public func toggleAnalysisOverlay() {
+    func toggleAnalysisOverlay() {
         guard analysis.overlay.isAvailable else { return }
         analysis.overlay.visible.toggle()
     }
 }
 
 /// The Analyze menu: Analyze Puncta…, Edit Cells, Show Analysis Overlay (D3 adds Show Results, Copy Methods Text and
-/// Export Results CSV… here).
+/// Export Results CSV… here). Observes only the analysis model's small menu state, not the document.
 struct AnalyzeMenuItems: View {
     let l10n: L10n
     let window: WindowModel?
     let canvasHasFocus: Bool
 
     var body: some View {
-        if let window, let document = window.document {
-            DocumentAnalyzeMenuItems(l10n: l10n, window: window, document: document, overlay: window.analysis.overlay,
+        if let window, window.document != nil {
+            DocumentAnalyzeMenuItems(l10n: l10n, window: window, menu: window.analysis.menu,
                                      canvasHasFocus: canvasHasFocus)
         } else {
             Button(AppCommands.title(AnalysisCommandID.analyze, l10n)) {}
@@ -86,23 +87,21 @@ struct AnalyzeMenuItems: View {
 
 private struct DocumentAnalyzeMenuItems: View {
     let l10n: L10n
-    @ObservedObject var window: WindowModel
-    @ObservedObject var document: OpenDocument
-    @ObservedObject var overlay: AnalysisOverlayState
+    let window: WindowModel
+    @ObservedObject var menu: AnalysisMenuModel
     let canvasHasFocus: Bool
 
     var body: some View {
-        let single = !window.isMultiSelect
-        let projection = document.projection == .max && document.seriesInfo.depth > 1
+        let state = menu.state
         Button(AppCommands.title(AnalysisCommandID.analyze, l10n)) { window.analyzePuncta() }
             .keyboardShortcut(AppCommands.shortcut(AnalysisCommandID.analyze))
-            .disabled(!single)
+            .disabled(!state.single)
         Button(AppCommands.title(AnalysisCommandID.editCells, l10n)) { window.beginCellEditing() }
-            .disabled(!single || projection)
+            .disabled(!state.editable)
         Divider()
         Toggle(AppCommands.title(AnalysisCommandID.toggleOverlay, l10n), isOn: Binding(
-            get: { overlay.visible }, set: { _ in window.toggleAnalysisOverlay() }))
+            get: { state.overlayVisible }, set: { _ in window.toggleAnalysisOverlay() }))
             .keyboardShortcut(canvasHasFocus ? AppCommands.shortcut(AnalysisCommandID.toggleOverlay) : nil)
-            .disabled(!single || !overlay.isAvailable)
+            .disabled(!state.overlayAvailable)
     }
 }

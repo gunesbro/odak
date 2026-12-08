@@ -75,7 +75,7 @@ public final class WindowModel: ObservableObject {
     /// Non-modal messages over the canvas ("Exported 3 files").
     public let toasts = ToastCenter()
     /// The Analyze tab and the on-image analysis overlay.
-    public let analysis = AnalysisModel()
+    let analysis = AnalysisModel()
 
     static let pillDelay: Duration = .milliseconds(150)
     static let historyLimit = 50

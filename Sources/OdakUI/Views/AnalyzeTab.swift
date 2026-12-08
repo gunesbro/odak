@@ -20,7 +20,6 @@ struct AnalyzeTab: View {
                 if analysis.presetWarning != nil {
                     AnalyzeBanner(style: .warning, title: l10n["The presets file couldn’t be read"],
                                   message: l10n["It was set aside and the built-in preset is used. Saving creates a new file."])
-                        .help(analysis.presetWarning ?? "")
                 }
                 if model.isMultiSelect {
                     Text(l10n["Select one series to analyse it."])
@@ -34,6 +33,8 @@ struct AnalyzeTab: View {
             }
             .padding(EdgeInsets(top: 4, leading: 12, bottom: 12, trailing: 12))
         }
+        .onAppear { analysis.setDecimalSeparator(l10n.locale.decimalSeparator ?? ".") }
+        .onChange(of: l10n.languageCode) { analysis.setDecimalSeparator(l10n.locale.decimalSeparator ?? ".") }
         .alert(l10n["Duplicate Preset"], isPresented: $duplicating) {
             TextField(l10n["Name"], text: $duplicateName)
             Button(l10n["Duplicate"]) { analysis.duplicatePreset(named: duplicateName) }
@@ -64,6 +65,7 @@ struct AnalyzeTab: View {
         AnyView(presetCard)
         AnyView(parametersCard)
         AnyView(liveRow)
+        AnyView(warningBanners)
         AnyView(runControls(blocker))
         AnyView(errorBanner)
         AnyView(resultSection)
@@ -78,8 +80,7 @@ struct AnalyzeTab: View {
                 Spacer(minLength: 4)
                 if analysis.rolesAreGuessed(series) {
                     Text(l10n["Guessed from names and colours"])
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .analyzeCaption()
                         .lineLimit(1)
                 }
             }
@@ -95,12 +96,7 @@ struct AnalyzeTab: View {
         let settings = document.currentSettings
         let missing = roles[role] == nil && role != .nuclei
         let index = series
-        return HStack(spacing: 8) {
-            Text(label)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .frame(width: 90, alignment: .leading)
-                .help(help)
+        return AnalyzeFormRow(label, help: help) {
             Picker(label, selection: Binding(get: { roles[role] },
                                              set: { analysis.setRole(role, channel: $0, series: index) })) {
                 Text(role == .nuclei ? l10n["None"] : l10n["Choose…"]).tag(Int?.none)
@@ -118,7 +114,6 @@ struct AnalyzeTab: View {
             .frame(maxWidth: .infinity)
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.orange, lineWidth: missing ? 1.5 : 0)
                 .allowsHitTesting(false))
-            .help(help)
             .accessibilityLabel(label)
         }
     }
@@ -155,8 +150,7 @@ struct AnalyzeTab: View {
             }
             if cells > 0 {
                 Text(cells == 1 ? l10n["1 cell marked"] : l10n.format("%lld cells marked", cells))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .analyzeCaption()
             }
         } else if blocker == .noCells {
             AnalyzeBanner(style: .info, title: l10n["No cells marked yet"],
@@ -201,7 +195,8 @@ struct AnalyzeTab: View {
                 .help(l10n["Save these parameters as a new preset"])
             }
             .buttonStyle(.borderless)
-            .font(.system(size: 12, weight: .medium))
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(Color.accentColor)
             Picker(l10n["Preset"], selection: Binding(get: { analysis.presetName },
                                                       set: { analysis.selectPreset($0) })) {
                 ForEach(analysis.presets) { preset in
@@ -229,11 +224,8 @@ struct AnalyzeTab: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Divider().padding(.vertical, 2)
-            HStack(spacing: 8) {
-                Text(l10n["Cells"])
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 90, alignment: .leading)
+            AnalyzeFormRow(l10n["Cells"], width: 52,
+                           help: l10n["How cells are found: grown from nuclei (CellProfiler-style), or marked by you"]) {
                 Picker(l10n["Cells"], selection: Binding(get: { analysis.cellMode(for: series) },
                                                          set: { analysis.setCellMode($0, series: document.selectedSeries) })) {
                     Text(l10n["From nuclei (automatic)"]).tag(AnalysisCellSource.nuclei)
@@ -243,12 +235,8 @@ struct AnalyzeTab: View {
                 .pickerStyle(.menu)
                 .accessibilityLabel(l10n["Cells"])
             }
-            .help(l10n["How cells are found: grown from nuclei (CellProfiler-style), or marked by you"])
-            HStack(spacing: 8) {
-                Text(l10n["Slice"])
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 90, alignment: .leading)
+            AnalyzeFormRow(l10n["Slice"], width: 52,
+                           help: l10n["Analysis uses one Z slice of raw pixels; display settings never change counts"]) {
                 let depth = document.seriesInfo.depth
                 Picker(l10n["Slice"], selection: Binding(get: { document.z }, set: { model.setZ($0) })) {
                     ForEach(0..<max(depth, 1), id: \.self) { z in
@@ -261,7 +249,6 @@ struct AnalyzeTab: View {
                 .disabled(depth <= 1 || document.projection == .max)
                 .accessibilityLabel(l10n["Slice"])
             }
-            .help(l10n["Analysis uses one Z slice of raw pixels; display settings never change counts"])
         }
     }
 
@@ -276,9 +263,10 @@ struct AnalyzeTab: View {
             ParameterHelpButton(field: field) { model.showMethodsSheet() }
             if field == .ratio {
                 Button { model.showRatioHelper() } label: {
-                    Image(systemName: "slider.horizontal.3").font(.system(size: 11))
+                    ThresholdHistogramGlyph().frame(width: 22, height: 22).contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
+                .foregroundStyle(Color.accentColor)
                 .help(l10n["Open the red/green threshold helper"])
                 .accessibilityLabel(l10n["Adjust…"])
             }
@@ -292,8 +280,7 @@ struct AnalyzeTab: View {
                 .labelsHidden()
                 .accessibilityLabel(title)
             Text(AnalysisText.unit(field, l10n: l10n))
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .analyzeCaption()
                 .frame(width: 22, alignment: .leading)
         }
     }
@@ -303,12 +290,11 @@ struct AnalyzeTab: View {
             Toggle(l10n["Live preview"], isOn: $analysis.livePreview)
                 .toggleStyle(.switch)
                 .controlSize(.mini)
-                .font(.system(size: 12))
-            Text(l10n["Recounts as you edit"])
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Spacer(minLength: 0)
+                .labelsHidden()
+                .accessibilityLabel(l10n["Live preview"])
+            Text(l10n["Live preview"]).font(.system(size: 12))
+            Spacer(minLength: 4)
+            Text(l10n["Recounts as you edit"]).analyzeCaption().lineLimit(1)
         }
         .padding(.horizontal, 2)
         .help(l10n["Recounts the analysed slice a moment after a parameter changes"])
@@ -318,20 +304,21 @@ struct AnalyzeTab: View {
 
     @ViewBuilder
     private func runControls(_ blocker: AnalyzeBlocker?) -> some View {
-        if analysis.isRunning {
-            let slice = (analysis.runningSlice ?? document.z) + 1
+        if analysis.isRunning(series) {
+            let run = analysis.currentRun
+            let slice = (run?.z ?? document.z) + 1
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text(l10n.format("Analysing slice %lld…", slice)).font(.system(size: 12))
                     Spacer()
-                    if let fraction = analysis.runFraction {
-                        Text(verbatim: "\(Int((fraction * 100).rounded()))%")
+                    if let fraction = run?.fraction {
+                        Text(AnalysisText.wholePercent(fraction, l10n: l10n))
                             .font(.system(size: 11).monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                 }
                 HStack(spacing: 8) {
-                    if let fraction = analysis.runFraction {
+                    if let fraction = run?.fraction {
                         ProgressView(value: min(max(fraction, 0), 1))
                     } else {
                         ProgressView().progressViewStyle(.linear)
@@ -362,22 +349,30 @@ struct AnalyzeTab: View {
 
     @ViewBuilder
     private var errorBanner: some View {
-        if let error = analysis.runError {
+        if let error = analysis.currentFailure?.error {
             AnalyzeBanner(style: .warning, title: AnalysisText.errorMessage(error, l10n: l10n), message: nil)
-        } else if let failure = analysis.runFailure {
+        } else if let failure = analysis.currentFailure?.text {
             AnalyzeBanner(style: .warning, title: l10n["The analysis failed"], message: failure)
         }
     }
 
     // MARK: Result
 
+    /// The AnalysisStates banners: above the Analyze button, as on the board.
     @ViewBuilder
-    private var resultSection: some View {
+    private var warningBanners: some View {
         if let result = document.analysis(for: series) {
             let warnings = analysis.warnings(for: series)
             ForEach(Array(warnings.enumerated()), id: \.offset) { _, warning in
                 AnyView(warningBanner(warning, warnings: warnings, result: result))
             }
+        }
+    }
+
+    @ViewBuilder
+    private var resultSection: some View {
+        if let result = document.analysis(for: series) {
+            let warnings = analysis.warnings(for: series)
             if warnings.contains(.noPuncta) {
                 let c = result.counts()
                 Text(l10n.format("Cells %lld · Yellow %lld · Red-only %lld · Black %lld", result.cells.count,
@@ -481,10 +476,9 @@ struct AnalyzeTab: View {
                         .help(l10n["The parameters or roles changed since this run. Analyze again to update it."])
                 }
                 Spacer(minLength: 4)
-                Text(l10n.format("%@ · slice %lld", result.date.formatted(date: .omitted, time: .shortened),
+                Text(l10n.format("%@ · slice %lld", result.date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(l10n.locale)),
                                  result.z + 1))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .analyzeCaption()
             }
             HStack(alignment: .top, spacing: 6) {
                 AnalyzeStat(value: result.cells.count, title: l10n["Cells (count)"], swatch: nil, help: nil)
@@ -492,7 +486,7 @@ struct AnalyzeTab: View {
                             help: l10n["Yellow: mRFP+ GFP+ puncta (autophagosomes)"])
                 AnalyzeStat(value: counts.red, title: l10n["Red-only"], swatch: .red,
                             help: l10n["Red-only: mRFP+ GFP− puncta (autolysosomes)"])
-                AnalyzeStat(value: counts.black, title: l10n["Black"], swatch: .black,
+                AnalyzeStat(value: counts.black, title: l10n["Black"], swatch: .blackDot,
                             help: l10n["Black: rejected, dimmer than the cell’s red minimum"])
             }
             HStack(spacing: 6) {
@@ -511,8 +505,7 @@ struct AnalyzeTab: View {
             if !result.edits.isEmpty {
                 Text(result.edits.total == 1 ? l10n["Cells edited by hand: 1 change"]
                                              : l10n.format("Cells edited by hand: %lld changes", result.edits.total))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .analyzeCaption()
             }
             HStack(spacing: 6) {
                 Button { model.showResultsWindow() } label: {
@@ -531,6 +524,33 @@ struct AnalyzeTab: View {
 }
 
 // MARK: - Pieces
+
+/// A labelled row of the tab: a secondary label of fixed width, then the control (roles, Cells, Slice).
+struct AnalyzeFormRow: View {
+    let label: String
+    let width: CGFloat
+    let help: String
+    let content: AnyView
+
+    init<Content: View>(_ label: String, width: CGFloat = 90, help: String, @ViewBuilder content: () -> Content) {
+        self.label = label
+        self.width = width
+        self.help = help
+        self.content = AnyView(content())
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(label)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(width: width, alignment: .leading)
+            content
+        }
+        .help(help)
+    }
+}
 
 /// A rounded card (as the Info tab's sections). Type-erased content keeps the tab's view types (and the binary) small.
 struct AnalyzeCard: View {

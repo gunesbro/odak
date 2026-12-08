@@ -31,8 +31,10 @@ final class AnalyzeTabTests: XCTestCase {
 
     /// A window with `LC3Sample` open and a preset store of its own whose "Test LC3" preset fits the sample's scale.
     @MainActor
-    private func open(_ options: LC3Sample.Options = LC3Sample.Options()) async throws -> (WindowModel, OpenDocument) {
-        let written = try LC3Sample.write(to: dir.appendingPathComponent("lc3-\(UUID().uuidString).lif"), options)
+    private func open(_ options: LC3Sample.Options = LC3Sample.Options(),
+                      more: [LC3Sample.Options] = []) async throws -> (WindowModel, OpenDocument) {
+        let url = dir.appendingPathComponent("lc3-\(UUID().uuidString).lif")
+        let written = try LC3Sample.write(to: url, series: [options] + more)[0]
         let store = AnalysisPresetStore(directory: dir.appendingPathComponent("presets-\(UUID().uuidString)"))
         store.save(AnalysisPreset(name: "Test LC3", puncta: PunctaParameters(spotSizeMicrons: LC3Sample.spotSizeMicrons),
                                   rThreshConfirmed: true))
@@ -253,20 +255,121 @@ final class AnalyzeTabTests: XCTestCase {
         await close(model)
     }
 
-    /// Cancel stops the run at once; the next Analyze still runs.
+    /// A larger sample, so a run lasts long enough to act on it mid-way.
+    private static var slow: LC3Sample.Options {
+        var o = LC3Sample.Options()
+        o.side = 480
+        o.cells = 16
+        return o
+    }
+
+    /// Cancel before the run starts, and mid-run: no result lands and nothing is left running; the next Analyze
+    /// still runs.
     @MainActor
     func testCancelStopsTheRun() async throws {
-        let (model, doc) = try await open()
-        XCTAssertTrue(model.analysis.analyze())
-        XCTAssertTrue(model.analysis.isRunning)
-        model.analysis.cancel()
-        XCTAssertFalse(model.analysis.isRunning)
-        XCTAssertNil(model.analysis.runFraction)
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertFalse(doc.analysesRunning.contains(0))
-        XCTAssertNil(doc.analysis(for: 0))
-        XCTAssertNil(model.analysis.runError)
+        let (model, doc) = try await open(Self.slow)
+        let a = model.analysis
+        XCTAssertTrue(a.analyze())
+        XCTAssertTrue(a.isRunning(0))
+        a.cancel()
+        XCTAssertFalse(a.isRunning(0))
+        XCTAssertNil(a.currentRun)
+
+        XCTAssertTrue(a.analyze())
+        try await waitUntil("the run to start") { doc.analysesRunning.contains(0) }
+        XCTAssertNotNil(a.currentRun)
+        a.cancel()
+        XCTAssertFalse(a.isRunning(0))
+        try await waitUntil("the service to stop", seconds: 60) {
+            !doc.analysesRunning.contains(0)
+        }
+        let service = doc.analysisService, key = doc.analysisKey(0)
+        var serviceRunning = true
+        for _ in 0..<3000 where serviceRunning {
+            serviceRunning = await service.isRunning(key)
+            if serviceRunning { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        XCTAssertFalse(serviceRunning)
+        await Task.yield()
+        XCTAssertNil(doc.analysis(for: 0), "a cancelled run leaves no result")
+        XCTAssertNil(a.currentFailure)
         _ = try await analyzeAndWait(model, doc)
+        await close(model)
+    }
+
+    /// Switching series mid-run: the other series' tab is idle (no progress, no Cancel); back on the running series,
+    /// Cancel stops that run.
+    @MainActor
+    func testRunStateIsPerSeries() async throws {
+        let (model, doc) = try await open(Self.slow, more: [LC3Sample.Options()])
+        let a = model.analysis
+        XCTAssertTrue(a.analyze())
+        try await waitUntil("the run to start") { doc.analysesRunning.contains(0) }
+        model.setSelection([1])
+        XCTAssertEqual(doc.selectedSeries, 1)
+        XCTAssertFalse(a.isRunning(1), "series 1 is idle")
+        XCTAssertNil(a.currentRun, "no progress for series 1")
+        XCTAssertNil(a.blocker, "Analyze is offered on series 1")
+        model.setSelection([0])
+        XCTAssertTrue(a.isRunning(0))
+        XCTAssertNotNil(a.currentRun)
+        a.cancel()
+        XCTAssertFalse(a.isRunning(0))
+        try await waitUntil("the run to stop") { !doc.analysesRunning.contains(0) }
+        XCTAssertNil(doc.analysis(for: 0))
+        await close(model)
+    }
+
+    /// Live preview during an explicit Analyze restarts *that* job (its slice) with the new spot size, never the old
+    /// analysis' job (Review Focus 3: latest intent wins).
+    @MainActor
+    func testLivePreviewKeepsTheExplicitRunsJob() async throws {
+        let (model, doc) = try await open(Self.slow)
+        let a = model.analysis
+        a.liveDelay = .milliseconds(10)
+        let first = try await analyzeAndWait(model, doc)
+        XCTAssertEqual(first.z, 1)
+        model.setZ(0)
+        XCTAssertTrue(a.analyze(), "explicit run on slice 0")
+        a.setValue(0.6, for: .spotSize)
+        try await waitUntil("the live restart") { a.lastLiveAction == .redetect }
+        try await waitUntil("the result", seconds: 60) {
+            !a.isRunning(0) && doc.analysis(for: 0)?.parameters.spotSizeMicrons == 0.6
+        }
+        XCTAssertEqual(doc.analysis(for: 0)?.z, 0, "the explicit run's slice, not the old analysis' slice 1")
+        await close(model)
+    }
+
+    /// A re-classification reuses the cells' geometry; an older overlay build that finishes last never replaces a
+    /// newer one.
+    @MainActor
+    func testOverlayReusesGeometryAndLatestBuildWins() async throws {
+        let (model, doc) = try await open()
+        let a = model.analysis
+        _ = try await analyzeAndWait(model, doc)
+        let geometry = try XCTUnwrap(a.overlay.data?.geometry)
+        var p = try XCTUnwrap(doc.analysis(for: 0)?.parameters)
+
+        let slowRevision = doc.analysisRevision &+ 1
+        let released = Flag()
+        a.overlayBuildDelay = { revision in
+            guard revision == slowRevision else { return }
+            try? await Task.sleep(for: .milliseconds(300))
+            released.set()
+        }
+        let builds = a.overlayBuildCount
+        p.rThresh = 1.5
+        try doc.reclassify(parameters: p)
+        try await waitUntil("the first build to start") { a.overlayBuildCount > builds }
+        p.rThresh = 1.8
+        try doc.reclassify(parameters: p)
+        let newest = doc.analysisRevision
+        try await waitUntil("the newest overlay") { a.overlay.data?.revision == newest }
+        try await waitUntil("the older build to finish") { released.isSet }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(a.overlay.data?.revision, newest, "the older build did not replace the newer one")
+        XCTAssertTrue(a.overlay.data?.geometry === geometry, "re-classification kept the cells' geometry")
+        XCTAssertEqual(a.overlay.data?.redCount, doc.analysis(for: 0)?.counts().red)
         await close(model)
     }
 
@@ -398,6 +501,98 @@ final class AnalyzeTabTests: XCTestCase {
         XCTAssertEqual(AnalysisOverlayGeometry.labelPill(12, center: .zero).width, 23)
     }
 
+    func testTileFramesAndMarkerCache() throws {
+        let size = CGSize(width: 800, height: 600), image = CGSize(width: 100, height: 80)
+        XCTAssertEqual(AnalysisOverlayGeometry.tileFrames(tileCount: nil, splitEmpty: false, size: size, imageSize: image),
+                       [CGRect(origin: .zero, size: size)])
+        XCTAssertEqual(AnalysisOverlayGeometry.tileFrames(tileCount: 4, splitEmpty: false, size: size, imageSize: image),
+                       SplitGrid.frames(count: 4, in: size, gutter: SplitGrid.gutter, aspect: 1.25))
+        XCTAssertEqual(AnalysisOverlayGeometry.tileFrames(tileCount: 4, splitEmpty: true, size: size, imageSize: image), [],
+                       "every channel hidden: no overlay")
+        XCTAssertEqual(AnalysisOverlayGeometry.tileFrames(tileCount: nil, splitEmpty: true, size: size, imageSize: image), [])
+
+        XCTAssertTrue(AnalysisOverlayGeometry.usesImageSpaceMarkers(scale: 1))
+        XCTAssertTrue(AnalysisOverlayGeometry.usesImageSpaceMarkers(scale: 0.5))
+        XCTAssertFalse(AnalysisOverlayGeometry.usesImageSpaceMarkers(scale: 0.4))
+        XCTAssertFalse(AnalysisOverlayGeometry.usesImageSpaceMarkers(scale: 1.4))
+        let data = try XCTUnwrap(AnalysisOverlayData.build(handAnalysis(), revision: 1))
+        XCTAssertEqual(data.yellowRings.boundingBoxOfPath, CGRect(x: 5.5, y: 5.5, width: 14, height: 14))
+        let cache = OverlayMarkerCache()
+        let t = ViewportTransform(scale: 0.2, center: CGPoint(x: 50, y: 40))
+        _ = cache.markers(data, transform: t, size: size)
+        _ = cache.markers(data, transform: t, size: size)
+        XCTAssertEqual(cache.builds, 1, "hover and legend redraws, and every split tile, reuse the paths")
+        _ = cache.markers(data, transform: ViewportTransform(scale: 0.25, center: t.center), size: size)
+        XCTAssertEqual(cache.builds, 2)
+    }
+
+    /// A 4096² analysis with 50 cells and 4000 spots: the overlay's per-frame drawing, measured through
+    /// `ImageRenderer` (debug build), fitted (clamped markers, cached view paths), zoomed in (image-space markers,
+    /// culled outlines) and as a 3 × 3 split view.
+    @MainActor
+    func testOverlayDrawingTime() throws {
+        let side = 4096
+        let zero = IJStatistics(pixelCount: 0, mean: 0, standardDeviation: 0)
+        var cells: [CellRecord] = []
+        var spots: [Spot] = []
+        for i in 0..<50 {
+            let cx = 300 + (i % 7) * 560, cy = 260 + (i / 7) * 510, r = 200
+            var bits = [Bool](repeating: false, count: 4 * r * r)
+            for y in 0..<(2 * r) {
+                for x in 0..<(2 * r) where (x - r) * (x - r) + (y - r) * (y - r) < r * r { bits[y * 2 * r + x] = true }
+            }
+            let mask = CellMask(id: i + 1, width: side, height: side,
+                                bounds: PixelRect(minX: cx - r, minY: cy - r, maxX: cx + r, maxY: cy + r), localBits: bits)
+            cells.append(CellRecord(mask, redStatistics: zero))
+            for k in 0..<80 {
+                let a = Double(k) * 0.7, d = Double(k % 9) * 18
+                spots.append(Spot(x: cx + Int(cos(a) * d), y: cy + Int(sin(a) * d), z: 0, cell: i + 1, red: 10, green: 5,
+                                  cls: k % 3 == 0 ? .yellow : k % 3 == 1 ? .red : .black))
+            }
+        }
+        let analysis = SeriesAnalysis(series: 0, seriesName: "big", z: 0, depth: 1, width: side, height: side,
+                                      pixelSizeMicrons: 0.1, presetName: "p", parameters: PunctaParameters(),
+                                      segmentation: SegmentationParameters(), roles: ChannelRoles(nuclei: 0, red: 2, green: 1),
+                                      cellOrigin: .nuclei, cells: cells, spots: spots, dogStandardDeviation: 1, prominence: 2)
+        let built = Date()
+        let data = try XCTUnwrap(AnalysisOverlayData.build(analysis, revision: 1))
+        print("OVERLAY-TIME build \(Int(Date().timeIntervalSince(built) * 1000)) ms (off main in the app)")
+        let reused = Date()
+        _ = AnalysisOverlayData.build(analysis, revision: 2, reuse: data.geometry)
+        let reuseMs = Date().timeIntervalSince(reused) * 1000
+        print(String(format: "OVERLAY-TIME re-classification rebuild %.2f ms", reuseMs))
+        XCTAssertLessThan(reuseMs, 50, "a re-classification only rebuckets the spots")
+
+        let view = CGSize(width: 1024, height: 768)
+        let cases: [(String, ViewportTransform, Int?)] = [
+            ("fitted", .fit(image: CGSize(width: side, height: side), in: view), nil),
+            ("zoomed in", ViewportTransform(scale: 1, center: CGPoint(x: 1200, y: 1200)), nil),
+            ("split 3x3", .fit(image: CGSize(width: side, height: side), in: CGSize(width: 340, height: 255)), 9),
+        ]
+        for (name, transform, tiles) in cases {
+            let cache = OverlayMarkerCache()
+            let canvas = Canvas { context, size in
+                let frames = AnalysisOverlayGeometry.tileFrames(tileCount: tiles, splitEmpty: false, size: size,
+                                                                imageSize: CGSize(width: side, height: side))
+                AnalysisOverlayRenderer.draw(data, in: context, frames: frames, transform: transform,
+                                             options: AnalysisOverlayRenderer.Options(), cache: cache)
+            }
+            .frame(width: view.width, height: view.height)
+            let renderer = ImageRenderer(content: canvas)
+            _ = renderer.cgImage   // warm up (and fill the marker cache)
+            let start = Date()
+            let frames = 5
+            for _ in 0..<frames {
+                renderer.proposedSize = ProposedViewSize(view)
+                XCTAssertNotNil(renderer.cgImage)
+            }
+            let perFrame = Date().timeIntervalSince(start) * 1000 / Double(frames)
+            print(String(format: "OVERLAY-TIME %@: %.1f ms per frame (debug, ImageRenderer, incl. rasterising)",
+                         name, perFrame))
+            XCTAssertLessThan(perFrame, 250, "\(name): the overlay takes too long to draw")
+        }
+    }
+
     // MARK: Commands and strings
 
     @MainActor
@@ -422,10 +617,12 @@ final class AnalyzeTabTests: XCTestCase {
     }
 }
 
-/// Ticks on the main actor every 5 ms; fails when a gap of 250 ms or more shows the main actor was blocked (the
-/// same rule as OdakCoreTests' `MainActorGapCheck`).
+/// Ticks on the main actor every 5 ms; fails when a gap of `limit` (50 ms) or more shows the main actor was blocked
+/// (OdakCoreTests' `MainActorGapCheck` allows 250 ms for whole-document work).
 @MainActor
 final class UIHeartbeat {
+    /// The longest gap allowed (UI paths: 50 ms).
+    var limit: TimeInterval = 0.050
     private var gaps: [TimeInterval] = []
     private var last: TimeInterval = 0
     private var task: Task<Void, Never>?
@@ -451,6 +648,24 @@ final class UIHeartbeat {
         let gaps = Array(self.gaps.dropFirst())
         guard gaps.count > 5 else { return ["heartbeat ticked only \(gaps.count) times"] }
         let maxGap = gaps.max() ?? 0
-        return maxGap >= 0.250 ? [String(format: "main actor was blocked for %.1f ms", maxGap * 1000)] : []
+        return maxGap >= limit ? [String(format: "main actor was blocked for %.1f ms", maxGap * 1000)] : []
+    }
+}
+
+/// A one-way flag set from any thread.
+final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    func set() {
+        lock.lock()
+        value = true
+        lock.unlock()
+    }
+
+    var isSet: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
     }
 }

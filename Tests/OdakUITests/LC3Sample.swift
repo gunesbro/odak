@@ -37,6 +37,16 @@ enum LC3Sample {
         return Written(url: url, fixture: f, options: o)
     }
 
+    /// Several series in one file (each its own fixture).
+    static func write(to url: URL, series options: [Options]) throws -> [Written] {
+        let fixtures = options.map {
+            SyntheticLC3.make(seed: $0.seed, cells: $0.cells, spots: $0.spots, width: $0.side, height: $0.side,
+                              pixelSizeMicrons: $0.pixelSizeMicrons)
+        }
+        try SyntheticLIFFile.write(zip(fixtures, options).map { series($0, $1) }, to: url)
+        return zip(fixtures, options).map { Written(url: url, fixture: $0, options: $1) }
+    }
+
     static func series(_ f: SyntheticLC3.Fixture, _ o: Options) -> SyntheticLIFFile.Series {
         let w = f.width, h = f.height, channels = o.luts.count
         var s = SyntheticLIFFile.Series(name: o.name, width: w, height: h, channels: channels, depth: o.depth, bits: 12,

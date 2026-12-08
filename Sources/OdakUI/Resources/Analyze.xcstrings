@@ -241,6 +241,16 @@
         }
       }
     },
+    "Analysis overlay: %lld cells, %lld yellow, %lld red-only, %lld black": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analiz katmanı: %lld hücre, %lld sarı, %lld yalnız kırmızı, %lld siyah"
+          }
+        }
+      }
+    },
     "Analysis runs on a single slice — switch to Slice": {
       "localizations": {
         "tr": {
@@ -333,6 +343,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Hücre %lld"
+          }
+        }
+      }
+    },
+    "Cell %lld: %lld yellow, %lld red-only, %lld black": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre %lld: %lld sarı, %lld yalnız kırmızı, %lld siyah"
           }
         }
       }
@@ -1409,6 +1429,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sarı: mRFP+ GFP+ noktalar (otofagozom)"
+          }
+        }
+      }
+    },
+    "cell": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "hücre"
           }
         }
       }

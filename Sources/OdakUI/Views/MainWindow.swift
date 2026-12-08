@@ -509,7 +509,7 @@ struct ViewportView: View {
         VStack(spacing: 0) {
             if split { SplitTopBand(model: model, document: document, tileCount: canvas.tiles.count) }
             canvasView
-            if split { SplitBottomBand(document: document, probe: probe) }
+            if split { SplitBottomBand(document: document, probe: probe, analysisHover: model.analysis.hover) }
         }
         .background(Color.black)
     }
@@ -530,7 +530,7 @@ struct ViewportView: View {
             .overlay {
                 AnalysisOverlayCanvas(state: model.analysis.overlay, hover: model.analysis.hover,
                                       viewport: model.viewport, tileCount: split && !tiles.isEmpty ? tiles.count : nil,
-                                      imageSize: imageSize(tiles))
+                                      splitEmpty: splitEmpty, imageSize: imageSize(tiles))
             }
             .overlay(alignment: .topTrailing) {
                 if !split { ZoomCapsule(viewport: model.viewport).padding(12) }
@@ -565,7 +565,8 @@ struct ViewportView: View {
             }
             .overlay(alignment: .bottomLeading) {
                 if !split, let readout = probe.readout {
-                    PixelReadoutView(readout: readout).padding(12).allowsHitTesting(false)
+                    PixelReadoutView(readout: readout, analysisHover: model.analysis.hover).padding(12)
+                        .allowsHitTesting(false)
                 }
             }
             .overlay {
@@ -574,7 +575,8 @@ struct ViewportView: View {
             .overlay {
                 AnalysisTooltip(state: model.analysis.overlay, hover: model.analysis.hover,
                                 pointer: model.analysis.hover.pointer, viewport: model.viewport,
-                                tileCount: split && !tiles.isEmpty ? tiles.count : nil, imageSize: imageSize(tiles))
+                                tileCount: split && !tiles.isEmpty ? tiles.count : nil, splitEmpty: splitEmpty,
+                                imageSize: imageSize(tiles))
             }
             .overlay(alignment: .top) {
                 Group {
