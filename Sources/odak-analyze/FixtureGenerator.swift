@@ -1,0 +1,286 @@
+import Foundation
+import LIFAnalysis
+
+/// The four synthetic validation fixtures (owner decision: synthetic only). Built from the ideas of the test target's
+/// `SyntheticCells` (nuclei, cytoplasm falling off away from the nucleus, dark seams between touching cells) and
+/// `SyntheticLC3` (Moffat-profile puncta with red-only / yellow ratios), copied here because test code is not
+/// importable from an executable. Only +, −, ×, ÷ and sqrt are used, and samples are rounded to UInt16, so the
+/// files are bit-identical on every platform.
+enum FixtureGenerator {
+    struct CellSpec: Sendable {
+        var cx: Double
+        var cy: Double
+        var a: Double
+        var b: Double
+        var direction: (Double, Double) = (1, 0)
+        var cellScale: Double = 2.0
+    }
+
+    /// Kinds of planted puncta, cycled per cell.
+    enum PunctumKind: CaseIterable, Sendable {
+        case redOnly     // G ≪ R
+        case yellow      // G ≈ R
+        case ratioEdge   // R/G close to rThresh = 2
+        case dim         // faint red: tends to fall below redMinimum (black) or not be detected
+    }
+
+    struct Spec: Sendable {
+        var name: String
+        var description: String
+        var seed: UInt64
+        var width: Int
+        var height: Int
+        var pixelSizeMicrons: Double
+        var cells: [CellSpec]
+        var punctaPerCell: Int
+        var minSpotDistance: Double
+        /// Raw-unit scale of the scene (SyntheticCells levels are ~0…212).
+        var intensity: Double
+        /// Peak amplitude of a red punctum, raw units.
+        var punctumAmplitude: Double
+        /// Moffat scale s of a punctum, px.
+        var punctumScale: Double
+        /// Approximately Gaussian noise (sum of four uniforms), SD-like amplitude in raw units.
+        var noise: Double
+        var spotSizeMicrons: Double
+    }
+
+    static let specs: [Spec] = [
+        Spec(name: "sparse", description: "Four well separated cells, few bright puncta, low noise (0.5 µm/px).",
+             seed: 11, width: 192, height: 192, pixelSizeMicrons: 0.5,
+             cells: [CellSpec(cx: 50, cy: 52, a: 13, b: 10, direction: (1, 0.3), cellScale: 2.0),
+                     CellSpec(cx: 142, cy: 48, a: 12, b: 10, direction: (0.2, 1), cellScale: 2.0),
+                     CellSpec(cx: 48, cy: 142, a: 14, b: 11, direction: (1, -0.4), cellScale: 1.9),
+                     CellSpec(cx: 140, cy: 140, a: 12, b: 11, direction: (1, 1), cellScale: 2.1)],
+             punctaPerCell: 5, minSpotDistance: 9, intensity: 12, punctumAmplitude: 2200, punctumScale: 1.6,
+             noise: 6, spotSizeMicrons: 0.5),
+        Spec(name: "dense", description: "Nine cells on a jittered grid, many close puncta (0.5 µm/px).",
+             seed: 23, width: 192, height: 192, pixelSizeMicrons: 0.5,
+             cells: [CellSpec(cx: 34, cy: 33, a: 12, b: 9, direction: (1, 0.2), cellScale: 2.1),
+                     CellSpec(cx: 96, cy: 30, a: 11, b: 10, direction: (0.3, 1), cellScale: 2.2),
+                     CellSpec(cx: 158, cy: 35, a: 12, b: 9, direction: (1, -0.5), cellScale: 2.0),
+                     CellSpec(cx: 31, cy: 97, a: 11, b: 9, direction: (0.6, 1), cellScale: 2.2),
+                     CellSpec(cx: 95, cy: 95, a: 13, b: 10, direction: (1, 0.1), cellScale: 2.1),
+                     CellSpec(cx: 160, cy: 98, a: 11, b: 9, direction: (1, 0.9), cellScale: 2.2),
+                     CellSpec(cx: 35, cy: 160, a: 12, b: 10, direction: (1, -0.2), cellScale: 2.0),
+                     CellSpec(cx: 97, cy: 158, a: 12, b: 9, direction: (0.1, 1), cellScale: 2.1),
+                     CellSpec(cx: 158, cy: 160, a: 11, b: 10, direction: (1, 0.7), cellScale: 2.2)],
+             punctaPerCell: 14, minSpotDistance: 5, intensity: 12, punctumAmplitude: 1800, punctumScale: 1.4,
+             noise: 8, spotSizeMicrons: 0.5),
+        Spec(name: "touching", description: "Touching nuclei and cells, nuclei crossing the left and bottom borders (0.5 µm/px).",
+             seed: 37, width: 192, height: 192, pixelSizeMicrons: 0.5,
+             cells: [CellSpec(cx: 62, cy: 62, a: 14, b: 10, direction: (1, 0), cellScale: 2.0),
+                     CellSpec(cx: 87, cy: 66, a: 12, b: 10, direction: (12, 5), cellScale: 2.0),
+                     CellSpec(cx: 145, cy: 70, a: 13, b: 11, direction: (5, 12), cellScale: 1.9),
+                     CellSpec(cx: 8, cy: 130, a: 13, b: 10, direction: (1, 0.2), cellScale: 2.0),
+                     CellSpec(cx: 70, cy: 140, a: 14, b: 10, direction: (-5, 12), cellScale: 1.9),
+                     CellSpec(cx: 135, cy: 150, a: 13, b: 11, direction: (12, 7), cellScale: 2.0),
+                     CellSpec(cx: 160, cy: 186, a: 12, b: 10, direction: (8, 9), cellScale: 1.9)],
+             punctaPerCell: 7, minSpotDistance: 7, intensity: 12, punctumAmplitude: 2000, punctumScale: 1.5,
+             noise: 7, spotSizeMicrons: 0.5),
+        Spec(name: "dimnoisy", description: "Dim, noisy, small cells at 1 µm/px (full-resolution maxima path for nuclei).",
+             seed: 53, width: 192, height: 192, pixelSizeMicrons: 1.0,
+             cells: (0..<16).map { k in
+                 let col = Double(k % 4), row = Double(k / 4)
+                 let jx = Double((k * 7) % 5) - 2, jy = Double((k * 3) % 5) - 2
+                 return CellSpec(cx: 26 + col * 46 + jx, cy: 26 + row * 46 + jy, a: 7 + Double(k % 3) * 0.5,
+                                 b: 5.5 + Double(k % 2) * 0.5, direction: (1, Double(k % 5) * 0.3 - 0.6),
+                                 cellScale: 2.0 + Double(k % 4) * 0.1)
+             },
+             punctaPerCell: 4, minSpotDistance: 5, intensity: 4, punctumAmplitude: 420, punctumScale: 1.3,
+             noise: 9, spotSizeMicrons: 1.0),
+    ]
+
+    struct Output {
+        let manifest: FixtureManifest
+        let red: [UInt16]
+        let green: [UInt16]
+        let nuclei: [UInt16]
+        let cellLabels: [Int32]
+    }
+
+    static func make(_ spec: Spec) -> Output {
+        let width = spec.width, height = spec.height, n = width * height
+        var dapi = [Double](repeating: 0, count: n)
+        var red = [Double](repeating: 0, count: n)
+        var green = [Double](repeating: 0, count: n)
+        var cellOwner = [Int32](repeating: 0, count: n)
+        let frames: [(c: Double, s: Double)] = spec.cells.map { c in
+            let len = (c.direction.0 * c.direction.0 + c.direction.1 * c.direction.1).squareRoot()
+            return len > 0 ? (c.direction.0 / len, c.direction.1 / len) : (1, 0)
+        }
+        let extents = spec.cells.map { max($0.a, $0.b) * $0.cellScale * 1.6 + 4 }
+        func smooth(_ d: Double, _ w: Double) -> Double {
+            let s = min(max(0.5 - d / (2 * w), 0), 1)
+            return s * s * (3 - 2 * s)
+        }
+        // Scene (SyntheticCells.make): nuclei, cytoplasm with fall-off and seams, ground-truth cell owner.
+        for py in 0..<height {
+            for px in 0..<width {
+                let x = Double(px) + 0.5, y = Double(py) + 0.5
+                var nucleusMax = 0.0
+                var rMin = Double.infinity, rSecond = Double.infinity, owner = -1, ownerRn = 0.0
+                for (k, c) in spec.cells.enumerated() {
+                    if abs(x - c.cx) > extents[k] || abs(y - c.cy) > extents[k] { continue }
+                    let (cs, sn) = frames[k]
+                    let u = (x - c.cx) * cs + (y - c.cy) * sn
+                    let v = -(x - c.cx) * sn + (y - c.cy) * cs
+                    let rn = ((u / c.a) * (u / c.a) + (v / c.b) * (v / c.b)).squareRoot()
+                    let clamped = min(rn, 1)
+                    let value = 200 * (1 - 0.25 * clamped * clamped) * smooth((rn - 1) * min(c.a, c.b), 1.5)
+                    if value > nucleusMax { nucleusMax = value }
+                    let ca = c.a * c.cellScale, cb = c.b * c.cellScale
+                    let rc = ((u / ca) * (u / ca) + (v / cb) * (v / cb)).squareRoot()
+                    if rc < rMin {
+                        rSecond = rMin
+                        rMin = rc
+                        owner = k
+                        ownerRn = rn
+                    } else if rc < rSecond {
+                        rSecond = rc
+                    }
+                }
+                let i = py * width + px
+                var cyto = 0.0
+                if owner >= 0 {
+                    if rMin <= 1 { cellOwner[i] = Int32(owner + 1) }
+                    let c = spec.cells[owner]
+                    let radius = min(c.a, c.b) * c.cellScale
+                    let edge = smooth((rMin - 1) * radius, 1.5)
+                    let t = max(ownerRn - 1, 0) * 0.9
+                    let fall = 0.45 + 0.55 / (1 + t + t * t / 2)
+                    var seam = 1.0
+                    if rSecond.isFinite {
+                        let z = (rSecond - rMin) * radius / 1.2
+                        seam = 1 - 0.85 / (1 + z * z + z * z * z * z / 2)
+                    }
+                    cyto = 150 * fall * edge * seam
+                }
+                dapi[i] = (12 + nucleusMax) * spec.intensity
+                red[i] = (5 + cyto) * spec.intensity
+                green[i] = (4 + 0.7 * cyto) * spec.intensity
+            }
+        }
+
+        // Puncta inside the ground-truth cells (≥ 3 px from the cell edge, ≥ minSpotDistance apart).
+        var rng = SplitMix64(seed: spec.seed)
+        var placed: [(x: Int, y: Int)] = []
+        let kinds = PunctumKind.allCases
+        for cell in 1...Int32(spec.cells.count) {
+            var pixels: [Int] = []
+            for i in 0..<n where cellOwner[i] == cell {
+                let x = i % width, y = i / width
+                var interior = true
+                for dy in -3...3 where interior {
+                    for dx in -3...3 where dx * dx + dy * dy <= 9 {
+                        let xx = x + dx, yy = y + dy
+                        if xx < 0 || yy < 0 || xx >= width || yy >= height || cellOwner[yy * width + xx] != cell {
+                            interior = false
+                            break
+                        }
+                    }
+                }
+                if interior { pixels.append(i) }
+            }
+            guard !pixels.isEmpty else { continue }
+            var count = 0, attempts = 0
+            while count < spec.punctaPerCell && attempts < 500 {
+                attempts += 1
+                let i = pixels[Int(rng.uniform() * Double(pixels.count))]
+                let x = i % width, y = i / width
+                let far = placed.allSatisfy { p in
+                    let dx = Double(p.x - x), dy = Double(p.y - y)
+                    return (dx * dx + dy * dy).squareRoot() >= spec.minSpotDistance
+                }
+                guard far else { continue }
+                let kind = kinds[(count + Int(cell)) % kinds.count]
+                let a = spec.punctumAmplitude * (0.75 + 0.5 * rng.uniform())
+                var ra = a, ga = 0.0
+                switch kind {
+                case .redOnly: ga = a * (0.05 + 0.2 * rng.uniform())
+                case .yellow: ga = a * (0.7 + 0.6 * rng.uniform())
+                case .ratioEdge: ga = a * (0.44 + 0.12 * rng.uniform())
+                case .dim:
+                    ra = a * 0.18
+                    ga = a * 0.1 * rng.uniform()
+                }
+                let s2 = spec.punctumScale * spec.punctumScale, window = 9
+                for yy in max(y - window, 0)...min(y + window, height - 1) {
+                    for xx in max(x - window, 0)...min(x + window, width - 1) {
+                        let d2 = Double((xx - x) * (xx - x) + (yy - y) * (yy - y))
+                        let q = 1 + d2 / s2
+                        red[yy * width + xx] += ra / (q * q)
+                        green[yy * width + xx] += ga / (q * q)
+                    }
+                }
+                placed.append((x, y))
+                count += 1
+            }
+        }
+
+        func finish(_ a: [Double]) -> [UInt16] {
+            a.map { v in
+                let noise = (rng.uniform() + rng.uniform() + rng.uniform() + rng.uniform() - 2) * spec.noise
+                return UInt16(min(max((v + noise + 0.5).rounded(.down), 0), 65535))
+            }
+        }
+        let redOut = finish(red), greenOut = finish(green), dapiOut = finish(dapi)
+
+        let p = PunctaParameters()
+        var seg = SegmentationParameters()
+        seg.discardBorderNuclei = true
+        let pixels = seg.nucleusDiameterPixels(pixelSizeMicrons: spec.pixelSizeMicrons)
+        let manifest = FixtureManifest(
+            format: FixtureManifest.formatName, name: spec.name, description: spec.description,
+            width: width, height: height, pixelSizeMicrons: spec.pixelSizeMicrons,
+            planes: .init(red: "red.u16", green: "green.u16", nuclei: "nuclei.u16"), cells: "cells.rle",
+            puncta: .init(spotSizeMicrons: spec.spotSizeMicrons, peakNstd: p.peakNstd, redMinimumSD: p.redMinimumSD,
+                          rThresh: p.rThresh),
+            segmentation: .init(nucleusDiameterMicrons: [seg.nucleusDiameterMicrons.lowerBound,
+                                                         seg.nucleusDiameterMicrons.upperBound],
+                                nucleusDiameterPixels: [pixels.lowerBound, pixels.upperBound],
+                                propagationLambda: seg.propagationLambda, discardBorderNuclei: seg.discardBorderNuclei),
+            imagej: .init(file: "imagej.tif", greenChannel: 1, redChannel: 2, nucleiChannel: 3),
+            cellprofiler: .init(folder: "cellprofiler", nuclei: "dapi.tif", red: "rfp.tif", green: "gfp.tif"))
+        return Output(manifest: manifest, red: redOut, green: greenOut, nuclei: dapiOut, cellLabels: cellOwner)
+    }
+
+    /// Writes one fixture folder: Odak's raw format, the ImageJ hyperstack and the CellProfiler TIFFs.
+    static func write(_ out: Output, to dir: URL) throws {
+        let fm = FileManager.default
+        let m = out.manifest
+        try fm.createDirectory(at: dir.appendingPathComponent(m.cellprofiler.folder), withIntermediateDirectories: true)
+        try FixtureIO.write(m.json(), to: dir.appendingPathComponent("manifest.json"))
+        try FixtureIO.planeData(out.red).write(to: dir.appendingPathComponent(m.planes.red))
+        try FixtureIO.planeData(out.green).write(to: dir.appendingPathComponent(m.planes.green))
+        try FixtureIO.planeData(out.nuclei).write(to: dir.appendingPathComponent(m.planes.nuclei))
+        try FixtureIO.write(FixtureIO.rle(out.cellLabels, width: m.width, height: m.height),
+                            to: dir.appendingPathComponent(m.cells))
+        guard TIFFWriter.pixelSizeReadBack(m.pixelSizeMicrons) == m.pixelSizeMicrons else {
+            throw FixtureError.invalid("pixel size \(m.pixelSizeMicrons) does not survive the TIFF resolution rational")
+        }
+        // ImageJ channel order: 1 green, 2 red, 3 nuclei (the macro's defaults grnCh = 1, redCh = 2).
+        try TIFFWriter.imageJHyperstack(planes: [out.green, out.red, out.nuclei], width: m.width, height: m.height,
+                                        pixelSizeMicrons: m.pixelSizeMicrons)
+            .write(to: dir.appendingPathComponent(m.imagej.file))
+        let cp = dir.appendingPathComponent(m.cellprofiler.folder)
+        try TIFFWriter.plain(out.nuclei, width: m.width, height: m.height).write(to: cp.appendingPathComponent(m.cellprofiler.nuclei))
+        try TIFFWriter.plain(out.red, width: m.width, height: m.height).write(to: cp.appendingPathComponent(m.cellprofiler.red))
+        try TIFFWriter.plain(out.green, width: m.width, height: m.height).write(to: cp.appendingPathComponent(m.cellprofiler.green))
+    }
+
+    /// SplitMix64 (Steele, Lea & Flood 2014), as in the test target's SyntheticLC3.
+    struct SplitMix64 {
+        var state: UInt64
+        init(seed: UInt64) { state = seed }
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+        /// Uniform in [0, 1) with 53 random bits.
+        mutating func uniform() -> Double { Double(next() >> 11) * 0x1p-53 }
+    }
+}

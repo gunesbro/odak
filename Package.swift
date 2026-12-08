@@ -18,6 +18,8 @@ var targets: [Target] = [
     // tested on Linux too; `odak-mcp` itself is a two-line `main.swift`.
     .target(name: "OdakBridgeCore", dependencies: ["LIFMCP"]),
     .executableTarget(name: "odak-mcp", dependencies: ["OdakBridgeCore"]),
+    // Validation CLI for `.github/workflows/validate-analysis.yml` (fixtures + Odak's outputs); not shipped.
+    .executableTarget(name: "odak-analyze", dependencies: ["LIFAnalysis"]),
     .testTarget(name: "LIFKitTests", dependencies: ["LIFKit"], exclude: ["Fixtures"]),
     .testTarget(name: "LIFMCPTests", dependencies: ["LIFMCP", "OdakBridgeCore"]),
     .testTarget(name: "LIFAnalysisTests", dependencies: ["LIFAnalysis", "LIFKit"]),
