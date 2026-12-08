@@ -128,6 +128,7 @@ final class ReferenceValidationTests: XCTestCase {
     static func segment(_ f: Fixture) -> (nuclei: NucleiSegmentation, cells: CellSegmentation) {
         let m = f.manifest
         let nuclei = Segmentation.nuclei(f.nuclei, pixelSizeMicrons: m.pixelSizeMicrons, f.segmentation,
+                                         rawMaximum: Double((1 << (m.bitDepth ?? 16)) - 1),
                                          isCancelled: { false })
         let cytoplasm = Segmentation.cytoplasmImage(red: f.red, green: f.green)
         return (nuclei, Segmentation.cells(nuclei: nuclei, cytoplasm: cytoplasm, f.segmentation))

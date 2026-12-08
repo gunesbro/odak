@@ -288,8 +288,10 @@ public actor AnalysisService {
             do {
                 // The nuclei result holds image-sized label arrays: it lives only in this scope.
                 let nucleiImage = try image(file, series: job.series, channel: n, z: job.z)
+                // CellProfiler loads uint8 samples ÷ 255 and uint16 samples ÷ 65535 (Bio-Formats), in float32.
+                let rawMaximum: Double = file.series[job.series].channels[n].bitDepth <= 8 ? 255 : 65535
                 let nuclei = Segmentation.nuclei(nucleiImage, pixelSizeMicrons: prepared.pixelSize, job.segmentation,
-                                                 isCancelled: isCancelled)
+                                                 rawMaximum: rawMaximum, isCancelled: isCancelled)
                 if nuclei.wasCancelled { throw CancellationError() }
                 progress(AnalysisProgress(stage: .growingCells, fraction: 0.35))
                 let cytoplasm = Segmentation.cytoplasmImage(red: prepared.red, green: prepared.green)

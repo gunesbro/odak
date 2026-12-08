@@ -79,7 +79,8 @@ public struct NucleiSegmentation: Sendable, Equatable {
     public let labels: [Int32]
     /// Watershed labels before border/size filtering (CellProfiler's numbering, not the nucleus ids).
     public let uneditedLabels: [Int32]
-    /// The global Otsu threshold, in the units of the input image.
+    /// The global Otsu threshold, in the units of the input image (raw values; with `rawMaximum` it is computed on
+    /// the rescaled image and multiplied back by `rawMaximum` for display).
     public let threshold: Double
     /// True when `isCancelled` stopped the run: everything else is empty and the result must be discarded
     /// (it does not mean "no nuclei").
@@ -126,19 +127,30 @@ public struct CellSegmentation: Sendable, Equatable {
 }
 
 public enum Segmentation {
-    /// IdentifyPrimaryObjects on a nuclear-stain plane. Works on the raw values: CellProfiler rescales
-    /// intensities to 0–1 by the file's bit depth; every step here is scale-equivariant up to floating-point
-    /// rounding (the Otsu histogram spans min…max, smoothing is linear, maxima and watershed depend on order),
-    /// so results agree except possibly for rare boundary pixels, and the 0–1 threshold bounds never bind
-    /// because an Otsu threshold lies within the data range. Pass the result to `cells(nuclei:…)` for
+    /// IdentifyPrimaryObjects on a nuclear-stain plane. Pass the result to `cells(nuclei:…)` for
     /// CellProfiler-equivalent cells. A cancelled run has `wasCancelled == true`.
+    ///
+    /// - Parameter rawMaximum: the full scale CellProfiler divides by when it loads the file (Bio-Formats:
+    ///   255 for 8-bit, 65535 for 16-bit samples). When given, the plane is rescaled exactly as CellProfiler loads
+    ///   it (`Float(raw) / Float(rawMaximum)`) and every intermediate CellProfiler holds in a float32 array is
+    ///   rounded to Float: the threshold smoothing's Gaussian passes, the declumping blur (`smooth_image`: both
+    ///   `convolve1d` passes and the quotient), the low-resolution maxima image (`map_coordinates` writes float32)
+    ///   and the watershed image `1 − image`. This matters where the image has flat regions: on saturated DAPI the
+    ///   float32 rounding turns near-equal blurred values into exact ties, which changes the local maxima (seeds)
+    ///   and so the declumping (the `real8-clump` validation fixture: 22 nuclei in CellProfiler, 18 without it).
+    ///   nil: the raw values in Double throughout (equal to CellProfiler only where no such ties occur).
     public static func nuclei(_ dapi: Image2D<Float>, pixelSizeMicrons: Double, _ p: SegmentationParameters,
-                                     isCancelled: () -> Bool) -> NucleiSegmentation {
+                              rawMaximum: Double? = nil, isCancelled: () -> Bool) -> NucleiSegmentation {
         HeavyWorkProbe.note("segment nuclei")
         let width = dapi.width, height = dapi.height
         guard !isCancelled() else { return .cancelled(width: width, height: height) }
         guard width > 0, height > 0 else { return .empty(width: width, height: height) }
-        let image = SegImage(dapi)
+        let float32 = rawMaximum != nil
+        var image = SegImage(dapi)
+        if let m = rawMaximum {
+            let scale = Float(m)
+            image.pixels = dapi.pixels.map { Double($0 / scale) }
+        }
         let diameters = p.nucleusDiameterPixels(pixelSizeMicrons: pixelSizeMicrons)
         let minD = diameters.lowerBound, maxD = diameters.upperBound
 
@@ -146,7 +158,7 @@ public enum Segmentation {
         // apply_threshold (smooth sigma = 1.3488 / 0.6744 / 2, then ≥ threshold).
         let threshold = SegOtsu.threshold(image.pixels) * 1.0
         let sigma = 1.3488 / 0.6744 / 2.0
-        let smoothed = SegFilters.smoothWithMask(image, sigma: sigma)
+        let smoothed = SegFilters.smoothWithMask(image, sigma: sigma, float32: float32)
         var binary = smoothed.pixels.map { $0 >= threshold }
         if isCancelled() { return .cancelled(width: width, height: height) }
 
@@ -157,7 +169,7 @@ public enum Segmentation {
         if isCancelled() { return .cancelled(width: width, height: height) }
 
         // separate_neighboring_objects: declump by intensity, dividing lines by intensity.
-        let blurred = SegFilters.cellProfilerSmooth(image, filterSize: 2.35 * Double(minD) / 3.5)
+        let blurred = SegFilters.cellProfilerSmooth(image, filterSize: 2.35 * Double(minD) / 3.5, float32: float32)
         let resizeFactor: Double
         let suppression: Double
         if minD > 10 {
@@ -168,10 +180,11 @@ public enum Segmentation {
             suppression = Double(minD) / 1.5
         }
         let footprint = SegMorphology.diskOffsets(radius: max(1, suppression - 0.5))
-        let maxima = getMaxima(blurred, labels: labels, footprint: footprint, resizeFactor: resizeFactor)
+        let maxima = getMaxima(blurred, labels: labels, footprint: footprint, resizeFactor: resizeFactor,
+                               float32: float32)
         if isCancelled() { return .cancelled(width: width, height: height) }
         let (markerLabels, markerCount) = SegLabeling.label(maxima, width: width, height: height, eightConnected: true)
-        let watershedImage = image.pixels.map { 1 - $0 }
+        let watershedImage = float32 ? image.pixels.map { Double(Float(1) - Float($0)) } : image.pixels.map { 1 - $0 }
         var segmented = SegWatershed.watershed(image: watershedImage, markers: markerLabels.map { -$0 },
                                                mask: labels.map { $0 != 0 }, width: width, height: height,
                                                isCancelled: isCancelled).map { -$0 }
@@ -211,13 +224,13 @@ public enum Segmentation {
         if isCancelled() { return .cancelled(width: width, height: height) }
         return NucleiSegmentation(width: width, height: height,
                                   nuclei: masks(from: finalLabels, count: count, width: width, height: height),
-                                  labels: finalLabels, uneditedLabels: unedited, threshold: threshold)
+                                  labels: finalLabels, uneditedLabels: unedited, threshold: threshold * (rawMaximum ?? 1))
     }
 
     /// `IdentifyPrimaryObjects.get_maxima` with `is_local_maximum`, optional low-resolution search
     /// (`map_coordinates` order 3 / order 0) and `binary_shrink`.
     static func getMaxima(_ image: SegImage, labels: [Int32], footprint: [(dy: Int, dx: Int)],
-                          resizeFactor: Double) -> [Bool] {
+                          resizeFactor: Double, float32: Bool = false) -> [Bool] {
         let width = image.width, height = image.height
         var binary: [Bool]
         if resizeFactor < 1.0 {
@@ -225,8 +238,10 @@ public enum Segmentation {
             let smallW = Int((Double(width) * resizeFactor).rounded(.up))
             let rows = (0..<smallH).map { Double($0) / resizeFactor }
             let cols = (0..<smallW).map { Double($0) / resizeFactor }
-            let resizedImage = SegSpline.sampleCubic(coefficients: SegSpline.splineFilter(image),
+            var resizedImage = SegSpline.sampleCubic(coefficients: SegSpline.splineFilter(image),
                                                      rowCoordinates: rows, columnCoordinates: cols)
+            // map_coordinates writes into an array of the input's dtype (float32 in CellProfiler).
+            if float32 { resizedImage.roundToFloat() }
             let resizedLabels = SegSpline.sampleNearest(labels, width: width, height: height,
                                                         rowCoordinates: rows, columnCoordinates: cols)
             var small = SegMorphology.isLocalMaximum(resizedImage.pixels, labels: resizedLabels,

@@ -29,11 +29,14 @@ enum AnalyzeCommand {
 
         // Cells: nuclei (IdentifyPrimaryObjects port) → propagation (IdentifySecondaryObjects port), automatic run.
         let sp = m.segmentationParameters
+        let fullScale = Double((1 << m.bitsPerSample) - 1)
         let pixelRange = sp.nucleusDiameterPixels(pixelSizeMicrons: m.pixelSizeMicrons)
         guard [pixelRange.lowerBound, pixelRange.upperBound] == m.segmentation.nucleusDiameterPixels else {
             throw FixtureError.invalid("diameter range \(pixelRange) px differs from the manifest's \(m.segmentation.nucleusDiameterPixels)")
         }
-        let nucleiResult = Segmentation.nuclei(nuclei, pixelSizeMicrons: m.pixelSizeMicrons, sp, isCancelled: { false })
+        // As CellProfiler loads the file: samples ÷ (2^bits − 1) in float32.
+        let nucleiResult = Segmentation.nuclei(nuclei, pixelSizeMicrons: m.pixelSizeMicrons, sp,
+                                               rawMaximum: fullScale, isCancelled: { false })
         let cytoplasm = Segmentation.cytoplasmImage(red: red, green: green)
         let cellResult = Segmentation.cells(nuclei: nucleiResult, cytoplasm: cytoplasm, sp)
         let cellLabels = cellResult.cells.labelMap(width: m.width, height: m.height)
@@ -67,7 +70,6 @@ enum AnalyzeCommand {
         }
         let classCounts = [SpotClass.red, .yellow, .black].map { c in "\(c.rawValue) \(detected.spots.filter { $0.cls == c }.count)" }
 
-        let fullScale = Double((1 << m.bitsPerSample) - 1)
         let info = """
         fixture: \(m.name) \(m.width)x\(m.height) \(m.bitsPerSample)-bit, pixel \(FixtureText.exact(m.pixelSizeMicrons)) µm
         puncta (\(m.punctaCells) cells): spots \(detected.spots.count) in \(cells.count) cells \
