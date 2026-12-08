@@ -157,8 +157,8 @@ enum AnalysisOverlayRenderer {
         var hovered: Int?
     }
 
-    /// Draws every tile in `frames` (all the same size): outlines (one stroke for all, or only the visible cells' when
-    /// zoomed in), the markers (image-space paths prepared off the main actor while the ring radius is 7 image
+    /// Draws every tile in `frames` (all the same size): outlines (simplified to the zoom level; one stroke for all,
+    /// or only the visible cells' when zoomed in), the markers (image-space paths prepared off the main actor while the ring radius is 7 image
     /// pixels; culled view-space paths, cached per transform, when it is clamped), and the numbers.
     static func draw(_ data: AnalysisOverlayData, in context: GraphicsContext, frames: [CGRect],
                      transform t: ViewportTransform, options: Options, cache: OverlayMarkerCache) {
@@ -170,6 +170,7 @@ enum AnalysisOverlayRenderer {
         let visibleOutlines: [Int]? = visibleImage.width * visibleImage.height < imageArea / 2
             ? data.cells.indices.filter { data.cells[$0].bounds.insetBy(dx: -2, dy: -2).intersects(visibleImage) }
             : nil
+        let lod = data.geometry.outlines(scale: scale)
         let imageMarkers = AnalysisOverlayGeometry.usesImageSpaceMarkers(scale: scale)
         let viewMarkers = imageMarkers ? nil : cache.markers(data, transform: t, size: size)
         var pills = Path()
@@ -197,13 +198,13 @@ enum AnalysisOverlayRenderer {
                 let width = AnalysisOverlayGeometry.outlineWidth / scale
                 if let visibleOutlines {
                     for index in visibleOutlines {
-                        image.stroke(Path(data.outlines[index]), with: .color(.white.opacity(0.82)), lineWidth: width)
+                        image.stroke(Path(lod.outlines[index]), with: .color(.white.opacity(0.82)), lineWidth: width)
                     }
                 } else {
-                    image.stroke(Path(data.allOutlines), with: .color(.white.opacity(0.82)), lineWidth: width)
+                    image.stroke(Path(lod.all), with: .color(.white.opacity(0.82)), lineWidth: width)
                 }
-                if let hovered = options.hovered, data.outlines.indices.contains(hovered) {
-                    let path = Path(data.outlines[hovered])
+                if let hovered = options.hovered, lod.outlines.indices.contains(hovered) {
+                    let path = Path(lod.outlines[hovered])
                     image.fill(path, with: .color(.white.opacity(0.06)), style: FillStyle(eoFill: true))
                     image.stroke(path, with: .color(.white), lineWidth: AnalysisOverlayGeometry.hoveredOutlineWidth / scale)
                 }

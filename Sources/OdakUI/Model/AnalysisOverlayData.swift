@@ -38,6 +38,29 @@ final class OverlayGeometry: @unchecked Sendable {
     let allOutlines: CGPath
     /// The analysis' cell records this was built from (to tell when it can be reused).
     let records: [CellRecord]
+    /// Simplified outlines for zoomed-out views (coarsest last): marching-squares outlines have a vertex every half
+    /// pixel, which costs far more to stroke than it shows once a pixel is smaller than a point.
+    let simplified: [OutlineLevel]
+
+    struct OutlineLevel {
+        /// Largest distance (image pixels) between the simplified and the full outline.
+        let tolerance: CGFloat
+        let outlines: [CGPath]
+        let all: CGPath
+    }
+
+    /// Simplification tolerances (image pixels) of `simplified`.
+    static let tolerances: [CGFloat] = [0.75, 2.5]
+    /// A simplified outline is used while its tolerance is at most this many points on screen.
+    static let screenTolerance: CGFloat = 0.6
+
+    /// The outlines to stroke at `scale` (points per image pixel): the coarsest that stays within 0.6 points.
+    func outlines(scale: CGFloat) -> (outlines: [CGPath], all: CGPath) {
+        if let level = simplified.last(where: { $0.tolerance * scale <= Self.screenTolerance }) {
+            return (level.outlines, level.all)
+        }
+        return (outlines, allOutlines)
+    }
     /// Per image row, the cells' pixel spans sorted by `x0` (cells never overlap).
     private let rows: [[Span]]
 
@@ -49,17 +72,76 @@ final class OverlayGeometry: @unchecked Sendable {
         let cell: Int32
     }
 
-    private init(width: Int, height: Int, cells: [OverlayCell], outlines: [CGPath], records: [CellRecord],
+    private init(width: Int, height: Int, cells: [OverlayCell], loops: [[[CGPoint]]], records: [CellRecord],
                  rows: [[Span]]) {
         self.width = width
         self.height = height
         self.cells = cells
-        self.outlines = outlines
-        let all = CGMutablePath()
-        for path in outlines { all.addPath(path) }
-        allOutlines = all
+        let full = Self.paths(loops)
+        outlines = full.outlines
+        allOutlines = full.all
+        simplified = Self.tolerances.map { tolerance in
+            let level = Self.paths(loops.map { $0.map { Self.simplify($0, tolerance: tolerance) } })
+            return OutlineLevel(tolerance: tolerance, outlines: level.outlines, all: level.all)
+        }
         self.records = records
         self.rows = rows
+    }
+
+    private static func paths(_ loops: [[[CGPoint]]]) -> (outlines: [CGPath], all: CGPath) {
+        let all = CGMutablePath()
+        let outlines = loops.map { cell -> CGPath in
+            let path = CGMutablePath()
+            for loop in cell where loop.count > 1 {
+                path.addLines(between: loop)
+                path.closeSubpath()
+            }
+            all.addPath(path)
+            return path
+        }
+        return (outlines, all)
+    }
+
+    /// Ramer–Douglas–Peucker on a closed loop: split at the first point and the point farthest from it.
+    static func simplify(_ loop: [CGPoint], tolerance: CGFloat) -> [CGPoint] {
+        guard loop.count > 4 else { return loop }
+        let first = loop[0]
+        var far = 0, farDistance: CGFloat = -1
+        for (i, p) in loop.enumerated() {
+            let d = hypot(p.x - first.x, p.y - first.y)
+            if d > farDistance { far = i; farDistance = d }
+        }
+        let a = Array(loop[0...far]), b = Array(loop[far...]) + [first]
+        let left = polyline(a, tolerance: tolerance), right = polyline(b, tolerance: tolerance)
+        let out = left + right.dropFirst().dropLast()
+        return out.count >= 3 ? out : loop
+    }
+
+    /// Ramer–Douglas–Peucker on an open polyline (iterative), keeping both ends.
+    static func polyline(_ points: [CGPoint], tolerance: CGFloat) -> [CGPoint] {
+        guard points.count > 2 else { return points }
+        var keep = [Bool](repeating: false, count: points.count)
+        keep[0] = true
+        keep[points.count - 1] = true
+        var stack = [(0, points.count - 1)]
+        while let (s, e) = stack.popLast() {
+            guard e > s + 1 else { continue }
+            let a = points[s], b = points[e]
+            let dx = b.x - a.x, dy = b.y - a.y
+            let length = max(hypot(dx, dy), 1e-9)
+            var best = s, bestDistance: CGFloat = 0
+            for i in (s + 1)..<e {
+                let p = points[i]
+                let d = abs(dy * (p.x - a.x) - dx * (p.y - a.y)) / length
+                if d > bestDistance { best = i; bestDistance = d }
+            }
+            if bestDistance > tolerance {
+                keep[best] = true
+                stack.append((s, best))
+                stack.append((best, e))
+            }
+        }
+        return points.indices.filter { keep[$0] }.map { points[$0] }
     }
 
     /// The index (into `cells`) of the cell under image point `q`, or nil. O(log spans in that row).
@@ -87,10 +169,10 @@ final class OverlayGeometry: @unchecked Sendable {
         HeavyWorkProbe.note("analysis overlay")
         let width = analysis.width, height = analysis.height
         var cells: [OverlayCell] = []
-        var outlines: [CGPath] = []
+        var loops: [[[CGPoint]]] = []
         var rows = [[Span]](repeating: [], count: max(height, 0))
         cells.reserveCapacity(analysis.cells.count)
-        outlines.reserveCapacity(analysis.cells.count)
+        loops.reserveCapacity(analysis.cells.count)
         for record in analysis.cells {
             if isCancelled() { return nil }
             let mask = record.mask(width: width, height: height)
@@ -115,21 +197,14 @@ final class OverlayGeometry: @unchecked Sendable {
                     }
                 }
             }
-            let path = CGMutablePath()
-            for loop in mask.outline {
-                guard let first = loop.first else { continue }
-                path.move(to: CGPoint(x: first.x, y: first.y))
-                for point in loop.dropFirst() { path.addLine(to: CGPoint(x: point.x, y: point.y)) }
-                path.closeSubpath()
-            }
-            outlines.append(path)
+            loops.append(mask.outline.map { loop in loop.map { CGPoint(x: $0.x, y: $0.y) } })
             let centroid = n > 0 ? CGPoint(x: sumX / n, y: sumY / n) : CGPoint(x: box.minX, y: box.minY)
             cells.append(OverlayCell(id: record.id, label: labelPoint(centroid, mask: mask),
                                      bounds: CGRect(x: box.minX, y: box.minY, width: box.width, height: box.height),
                                      areaMicrons2: analysis.areaMicrons2(record)))
         }
         for y in rows.indices where rows[y].count > 1 { rows[y].sort { $0.x0 < $1.x0 } }
-        return OverlayGeometry(width: width, height: height, cells: cells, outlines: outlines, records: analysis.cells,
+        return OverlayGeometry(width: width, height: height, cells: cells, loops: loops, records: analysis.cells,
                                rows: rows)
     }
 

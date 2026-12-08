@@ -512,6 +512,26 @@ final class AnalyzeTabTests: XCTestCase {
                        "every channel hidden: no overlay")
         XCTAssertEqual(AnalysisOverlayGeometry.tileFrames(tileCount: nil, splitEmpty: true, size: size, imageSize: image), [])
 
+        // Outline simplification: within tolerance, far fewer vertices on a circle, full outlines when zoomed in.
+        let circle = (0..<400).map { i -> CGPoint in
+            let a = Double(i) / 400 * 2 * .pi
+            return CGPoint(x: 200 + 100 * cos(a), y: 200 + 100 * sin(a))
+        }
+        let simple = OverlayGeometry.simplify(circle, tolerance: 2.5)
+        XCTAssertLessThan(simple.count, 60)
+        XCTAssertGreaterThan(simple.count, 8)
+        for p in circle {
+            let d = simple.indices.map { i -> CGFloat in
+                let a = simple[i], b = simple[(i + 1) % simple.count]
+                let dx = b.x - a.x, dy = b.y - a.y, len = max(hypot(dx, dy), 1e-9)
+                let t = max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (len * len)))
+                return hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
+            }.min() ?? 0
+            XCTAssertLessThanOrEqual(d, 2.5 + 1e-6)
+        }
+        let hand = try XCTUnwrap(AnalysisOverlayData.build(handAnalysis(), revision: 1))
+        XCTAssertTrue(hand.geometry.outlines(scale: 4).all === hand.geometry.allOutlines)
+        XCTAssertTrue(hand.geometry.outlines(scale: 0.1).all === hand.geometry.simplified.last?.all)
         XCTAssertTrue(AnalysisOverlayGeometry.usesImageSpaceMarkers(scale: 1))
         XCTAssertTrue(AnalysisOverlayGeometry.usesImageSpaceMarkers(scale: 0.5))
         XCTAssertFalse(AnalysisOverlayGeometry.usesImageSpaceMarkers(scale: 0.4))
@@ -586,9 +606,10 @@ final class AnalyzeTabTests: XCTestCase {
                 let markers = AnalysisOverlayGeometry.usesImageSpaceMarkers(scale: transform.scale)
                     ? nil : cache.markers(data, transform: transform, size: size)
                 let visible = AnalysisOverlayGeometry.visibleImageRect(transform, view: size)
+                let lod = data.geometry.outlines(scale: transform.scale)
                 let outlines = visible.width * visible.height < CGFloat(side * side) / 2
-                    ? data.cells.indices.filter { data.cells[$0].bounds.intersects(visible) }.map { data.outlines[$0] }
-                    : [data.allOutlines]
+                    ? data.cells.indices.filter { data.cells[$0].bounds.intersects(visible) }.map { lod.outlines[$0] }
+                    : [lod.all]
                 for frame in frames {
                     ctx.saveGState()
                     ctx.clip(to: frame)
