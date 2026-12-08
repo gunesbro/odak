@@ -21,6 +21,7 @@ compares Odak with the committed reference outputs in `expected/`.
 | `real8-saturated` | 512×512, **8-bit** | 0.1419 µm | 6 | 0.1, 2, 1, 2 (defaults) | real-like: red background ≈ 13 with noise SD ≈ 9, many saturated red plateaus, saturated DAPI, a merged group of three nuclei, debris; engineered ratio plateaus, 255 with G = 127 / 128, a 5×5 and two flat plateaus at 255 |
 | `real8-dense` | 512×512, **8-bit** | 0.1419 µm | 6 | 0.1, 2, 1, 2 (defaults) | real-like: very dense puncta (≈ 700 maxima in 512², ≈ 2800 per 1024²), saturated red and DAPI, touching cells, debris; engineered ratio and saturated plateaus, a flat plateau at 255 |
 | `real8-clump` | 768×768, **8-bit** | 0.1419 µm | 8 | 0.1, 2, 1, 2 (defaults) | a clump of five 17–21 µm nuclei, 48 µm across (larger than the 40 µm maximum: only declumping keeps them), whose DAPI saturates beyond the cores so the declumping dividing lines run through flat 255 plateaus (CellProfiler splits the 47 µm clump into 13 objects; 1907 of its 2031 dividing-line pixels are 255); a mirror-symmetric pair of untextured saturated nuclei touching on a symmetry axis (an exact watershed tie; split into 4); engineered ratio and saturated plateaus (best effort: 4 of 8 cells have room). Odak matches only because it rounds CellProfiler's float32 intermediates (`Segmentation.nuclei(…, rawMaximum:)`); in Double it finds 16 nuclei |
+| `real12-clump` | 768×768, 16-bit samples (12-bit data) | 0.1419 µm | 8 | 0.1, 2, 1, 2 (defaults) | `real8-clump` as 12-bit data in 16-bit samples: every sample v → round(v·4095/255), so saturation is at 4095 and CellProfiler (uint16 ÷ 65535) sees saturated plateaus at 4095/65535 in float32, not 1.0 — the scale the app uses for 12-bit Leica data. Manifest `"bitDepth": 16` |
 
 The `real8-*` fixtures follow typical properties of 8-bit confocal tandem mRFP-GFP-LC3 data at a 40× pixel of
 0.1419 µm (only aggregate statistics were used, no image data): background clipped at the black level (median 0 in
@@ -57,14 +58,15 @@ what it generates.
   `rThresh`), `segmentation` (`nucleusDiameterMicrons` [8, 40], `nucleusDiameterPixels` = µm ÷ pixel size rounded
   half away from zero, `propagationLambda` 0.05, `discardBorderNuclei`), `imagej` (channel order) and `cellprofiler`
   (file names).
-- `bitDepth` (optional) — absent for the 16-bit fixtures; `8` for the `real8-*` fixtures, whose planes are
+- `bitDepth` (optional) — absent for the original 16-bit fixtures; `8` for the `real8-*` fixtures, whose planes are
   `red.u8`, `green.u8`, `nuclei.u8` (one byte per sample) and whose `imagej.tif` and CellProfiler TIFFs are 8-bit
-  (Bio-Formats then reports uint8 and CellProfiler divides by 255).
+  (Bio-Formats then reports uint8 and CellProfiler divides by 255); `16` for `real12-clump` (u16 planes). A fixture
+  whose manifest states `bitDepth` does not commit its `imagej.tif`.
 - `red.u16`, `green.u16`, `nuclei.u16` — raw planes: `width × height` little-endian UInt16, row-major, no header.
 - `cells.rle` — the cell ROIs (ground-truth cells) as a label image in run-length text: a header line
   `# odak-labels/1 <width> <height>`, then one line `y x length label` per horizontal run of one non-zero label, in
   raster order. The same format is used for every label image here (Odak's and CellProfiler's nuclei and cells).
-- `imagej.tif` — the same planes as an ImageJ hyperstack (not committed for the 8-bit fixtures: `generate` writes it,
+- `imagej.tif` — the same planes as an ImageJ hyperstack (not committed when the manifest states `bitDepth`: `generate` writes it,
   the workflow uses the generated one and checks every committed file): 16-bit (8-bit for `bitDepth` 8; the driver
   checks the depth), 3 channels (1 green, 2 red, 3 nuclei: the macro's
   defaults grnCh = 1, redCh = 2), `ImageJ=1.54f … channels=3 mode=composite unit=micron` in the ImageDescription,
@@ -107,9 +109,14 @@ what it generates.
 R/G and classes except float ties (< 1 % of spots), redMinimum to the table's 3 decimals; CellProfiler: IoU ≥ 0.9 for
 ≥ 95 % of objects — and on top a **regression lock**: on these fixtures Odak matches the references exactly, so any
 departure (a moved pixel, a tie difference, a redMinimum differing in the last bit) fails with "LOCK FAIL" and says
-whether the spec gate still passes. `compare.py` also requires the DAPI image CellProfiler loaded
+whether the spec gate still passes. `compare.py` also requires (a) the DAPI image CellProfiler loaded
 (`cp-dapi-loaded.npy`) to equal float32(raw) / float32(2^bitDepth − 1) exactly, i.e. both tools segment the same
-input. In `chain` the cells of both sides come from segmentation; the spot comparison is
+input; (b) CellProfiler's cytoplasm image (`cp-cytoplasm.npy`) to equal Odak's exactly; (c) Odak's two Otsu
+thresholds (nuclei, cells) to equal `threshold_otsu` of those images computed in the CellProfiler job's own
+environment (`cp-thresholds.txt`). `expected/<name>/cp-cytoplasm.fnv64` (FNV-1a 64 of CellProfiler's float32
+cytoplasm samples) and `cp-thresholds.txt` let `ReferenceValidationTests` check (b) and (c) in the regular CI. Odak
+reaches this through `IntensityScale.cellProfiler(rawMaximum:)`: the plane loaded as CellProfiler loads it and every
+intermediate CellProfiler keeps in float32 rounded to Float (see `Segmentation.nuclei` and `cytoplasmImage`). In `chain` the cells of both sides come from segmentation; the spot comparison is
 then meaningful because the cell label images (and numbering) are identical as well. CellArea, X_tl and Y_tl are
 computed here from the masks (they validate the ROI transfer, not the app's results table, which Task C builds).
 

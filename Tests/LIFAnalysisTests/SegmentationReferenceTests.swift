@@ -24,12 +24,12 @@ final class SegmentationReferenceTests: XCTestCase {
             synthetic.pixelSizeMicrons = scene.pixelSizeMicrons
             let p = SegmentationParameters()
             let nuclei = Segmentation.nuclei(synthetic.dapi, pixelSizeMicrons: synthetic.pixelSizeMicrons, p,
-                                             isCancelled: { false })
+                                             scale: .rawDouble, isCancelled: { false })
             let expectedNuclei = decode(scene.nuclei)
             XCTAssertEqual(expectedNuclei.count, scene.width * scene.height, scene.name)
             let nucleusMismatches = zip(nuclei.labels, expectedNuclei).filter { $0 != $1 }.count
             XCTAssertEqual(nucleusMismatches, 0, "\(scene.name): nucleus pixels differing from the reference")
-            let cytoplasm = Segmentation.cytoplasmImage(red: synthetic.red, green: synthetic.green)
+            let cytoplasm = Segmentation.cytoplasmImage(red: synthetic.red, redScale: .rawDouble, green: synthetic.green, greenScale: .rawDouble)
             let cells = Segmentation.cells(nuclei: nuclei, cytoplasm: cytoplasm, p).cells
             let labels = cells.labelMap(width: scene.width, height: scene.height)
             let cellMismatches = zip(labels, decode(scene.cells)).filter { $0 != $1 }.count

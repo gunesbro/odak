@@ -17,7 +17,7 @@ import XCTest
 final class ReferenceValidationTests: XCTestCase {
     static var root: URL { URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("Fixtures/analysis") }
-    static let fixtures = ["chain", "dense", "dimnoisy", "edges", "packed", "real8-clipped", "real8-clump",
+    static let fixtures = ["chain", "dense", "dimnoisy", "edges", "packed", "real12-clump", "real8-clipped", "real8-clump",
                            "real8-dense", "real8-saturated", "sp8", "sparse", "touching"]
 
     struct Manifest: Decodable {
@@ -125,13 +125,26 @@ final class ReferenceValidationTests: XCTestCase {
     }
 
     /// Odak's automatic segmentation of a fixture.
-    static func segment(_ f: Fixture) -> (nuclei: NucleiSegmentation, cells: CellSegmentation) {
+    static func segment(_ f: Fixture) -> (nuclei: NucleiSegmentation, cells: CellSegmentation, cytoplasm: Image2D<Float>) {
         let m = f.manifest
+        let scale = IntensityScale.bioFormats(bytesPerSample: (m.bitDepth ?? 16) / 8)
         let nuclei = Segmentation.nuclei(f.nuclei, pixelSizeMicrons: m.pixelSizeMicrons, f.segmentation,
-                                         rawMaximum: Double((1 << (m.bitDepth ?? 16)) - 1),
-                                         isCancelled: { false })
-        let cytoplasm = Segmentation.cytoplasmImage(red: f.red, green: f.green)
-        return (nuclei, Segmentation.cells(nuclei: nuclei, cytoplasm: cytoplasm, f.segmentation))
+                                         scale: scale, isCancelled: { false })
+        let cytoplasm = Segmentation.cytoplasmImage(red: f.red, redScale: scale, green: f.green, greenScale: scale)
+        return (nuclei, Segmentation.cells(nuclei: nuclei, cytoplasm: cytoplasm, f.segmentation), cytoplasm)
+    }
+
+    /// FNV-1a 64 of the image's float32 samples, little-endian, row-major (compare.py's `fnv1a64`).
+    static func fnv1a64(_ pixels: [Float]) -> String {
+        var h: UInt64 = 0xcbf29ce484222325
+        for v in pixels {
+            let bits = v.bitPattern
+            for b in 0..<4 {
+                h = (h ^ UInt64((bits >> (8 * UInt32(b))) & 0xFF)) &* 0x100000001b3
+            }
+        }
+        let hex = String(h, radix: 16)
+        return String(repeating: "0", count: 16 - hex.count) + hex
     }
 
     func testFixtureAndReferenceSetsAreComplete() throws {
@@ -144,7 +157,8 @@ final class ReferenceValidationTests: XCTestCase {
             .filter { $0 != "README.md" }
         XCTAssertEqual(expected.sorted(), Self.fixtures, "expected/ folders")
         for name in Self.fixtures {
-            for file in ["fiji-spots.csv", "fiji-cells.csv", "cp-nuclei.rle", "cp-cells.rle"] {
+            for file in ["fiji-spots.csv", "fiji-cells.csv", "cp-nuclei.rle", "cp-cells.rle", "cp-cytoplasm.fnv64",
+                         "cp-thresholds.txt"] {
                 _ = try Self.require(Self.root.appendingPathComponent("expected").appendingPathComponent(name)
                     .appendingPathComponent(file))
             }
@@ -257,7 +271,24 @@ final class ReferenceValidationTests: XCTestCase {
             let m = f.manifest
             let range = f.segmentation.nucleusDiameterPixels(pixelSizeMicrons: m.pixelSizeMicrons)
             XCTAssertEqual([range.lowerBound, range.upperBound], m.segmentation.nucleusDiameterPixels, name)
-            let (nuclei, cells) = Self.segment(f)
+            let (nuclei, cells, cytoplasm) = Self.segment(f)
+            // CellProfiler's cytoplasm image, exactly (checksum of its float32 samples), and both Otsu thresholds.
+            let fnv = try String(contentsOf: Self.require(expected.appendingPathComponent("cp-cytoplasm.fnv64")),
+                                 encoding: .utf8).split(separator: " ").map(String.init)
+            let odakFNV = Self.fnv1a64(cytoplasm.pixels)
+            if fnv.first != odakFNV {
+                lockFailures.append("\(name) cytoplasm image: checksum \(odakFNV), CellProfiler's \(fnv.first ?? "-")")
+            }
+            var thresholds: [String: Double] = [:]
+            for line in try String(contentsOf: Self.require(expected.appendingPathComponent("cp-thresholds.txt")),
+                                   encoding: .utf8).split(separator: "\n") {
+                let parts = line.split(separator: " ")
+                if parts.count == 2, let v = Double(parts[1]) { thresholds[String(parts[0])] = v }
+            }
+            let odakThresholds = ["nuclei": nuclei.threshold, "cells": Segmentation.cytoplasmThreshold(cytoplasm)]
+            for (k, v) in odakThresholds where thresholds[k] != v {
+                lockFailures.append("\(name) \(k) Otsu threshold \(v), CellProfiler's \(thresholds[k].map { "\($0)" } ?? "-")")
+            }
             let results: [(String, [Int32])] = [("nuclei", nuclei.labels),
                                                 ("cells", cells.cells.labelMap(width: m.width, height: m.height))]
             for (kind, odak) in results {

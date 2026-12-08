@@ -395,15 +395,39 @@ extension FixtureGenerator {
 
     /// Summary statistics of an 8-bit fixture (printed by `generate`, compared in the README with the measured ones).
     static func real8Statistics(_ out: Output) -> String {
+        let top: UInt16 = out.manifest.name.hasPrefix("real12") ? 4095 : 255
         func percentile(_ v: [UInt16], _ q: Double) -> UInt16 {
             let s = v.sorted()
             return s[min(Int((q * Double(s.count - 1)).rounded()), s.count - 1)]
         }
         func describe(_ name: String, _ v: [UInt16]) -> String {
             let p = [0.5, 0.9, 0.99, 0.999].map { String(percentile(v, $0)) }.joined(separator: "/")
-            return "\(name) p50/p90/p99/p99.9 \(p), max \(v.max() ?? 0), saturated \(v.filter { $0 == 255 }.count)"
+            return "\(name) p50/p90/p99/p99.9 \(p), max \(v.max() ?? 0), saturated (\(top)) \(v.filter { $0 == top }.count)"
         }
         return [describe("red", out.red), describe("green", out.green), describe("blue", out.nuclei)]
             .joined(separator: "; ")
+    }
+}
+
+extension FixtureGenerator {
+    /// `real12-clump`: `real8-clump` as 12-bit data in 16-bit samples (Leica 12-bit acquisitions are stored that
+    /// way): every sample v → round(v · 4095 / 255), so saturation sits at 4095, and CellProfiler (Bio-Formats
+    /// uint16) divides by 65535 — the saturated plateaus are 4095/65535 in float32, not 1.0. The manifest says
+    /// `"bitDepth": 16` explicitly (which also marks the ImageJ TIFF as not committed).
+    static func makeReal12(fromClump clump: Output) -> Output {
+        func widen(_ v: UInt16) -> UInt16 { UInt16((UInt32(v) * 4095 + 127) / 255) }
+        var m = clump.manifest
+        m.name = "real12-clump"
+        m.description = "12-bit data in 16-bit samples (saturation at 4095): real8-clump rescaled (0.1419 µm/px)."
+        m.planes = .init(red: "red.u16", green: "green.u16", nuclei: "nuclei.u16")
+        m.bitDepth = 16
+        let engineered = clump.engineered.map { s -> EngineeredSpot in
+            var t = s
+            t.red = widen(s.red)
+            t.green = widen(s.green)
+            return t
+        }
+        return Output(manifest: m, red: clump.red.map(widen), green: clump.green.map(widen),
+                      nuclei: clump.nuclei.map(widen), cellLabels: clump.cellLabels, engineered: engineered)
     }
 }

@@ -13,8 +13,9 @@ enum OdakAnalyze {
             switch args.count >= 2 ? args[1] : "" {
             case "generate" where args.count == 3:
                 let root = URL(fileURLWithPath: args[2])
-                let outputs = try FixtureGenerator.specs.map { try FixtureGenerator.make($0) }
-                    + FixtureGenerator.real8Specs.map { FixtureGenerator.makeReal8($0) }
+                let real8 = FixtureGenerator.real8Specs.map { FixtureGenerator.makeReal8($0) }
+                let real12 = real8.filter { $0.manifest.name == "real8-clump" }.map { FixtureGenerator.makeReal12(fromClump: $0) }
+                let outputs = try FixtureGenerator.specs.map { try FixtureGenerator.make($0) } + real8 + real12
                 for output in outputs {
                     let name = output.manifest.name
                     try FixtureGenerator.write(output, to: root.appendingPathComponent(name))
@@ -25,7 +26,7 @@ enum OdakAnalyze {
                     print("\(name): \(output.manifest.width)x\(output.manifest.height) \(output.manifest.bitsPerSample)-bit, "
                           + "\(Set(output.cellLabels.filter { $0 > 0 }).count) cells"
                           + (kinds.isEmpty ? "" : "; engineered: " + kinds.joined(separator: ", ")))
-                    if let spec = FixtureGenerator.real8Specs.first(where: { $0.name == name }) {
+                    if let spec = FixtureGenerator.real8Specs.first(where: { $0.name == name.replacingOccurrences(of: "real12", with: "real8") }) {
                         print("  " + FixtureGenerator.real8Statistics(output))
                         // Plateau placement is best effort: report placed vs asked for, per kind.
                         let cells = Set(output.cellLabels.filter { $0 > 0 }).count

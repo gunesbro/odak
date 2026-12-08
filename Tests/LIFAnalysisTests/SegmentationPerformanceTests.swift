@@ -13,12 +13,16 @@ final class SegmentationPerformanceTests: XCTestCase {
 
     private func bestOfThree(_ scene: SyntheticCells) -> (seconds: Double, nuclei: [CellMask], cells: [CellMask]) {
         let p = SegmentationParameters()
+        // The app's path: 16-bit samples as CellProfiler loads them (÷ 65535, float32 intermediates).
+        let scale = IntensityScale.bioFormats(bytesPerSample: 2)
         var best = Double.infinity
         var nuclei = [CellMask](), cells = [CellMask]()
         for _ in 0..<3 {
             let start = DispatchTime.now().uptimeNanoseconds
-            let n = Segmentation.nuclei(scene.dapi, pixelSizeMicrons: scene.pixelSizeMicrons, p, isCancelled: { false })
-            let cytoplasm = Segmentation.cytoplasmImage(red: scene.red, green: scene.green)
+            let n = Segmentation.nuclei(scene.dapi, pixelSizeMicrons: scene.pixelSizeMicrons, p, scale: scale,
+                                        isCancelled: { false })
+            let cytoplasm = Segmentation.cytoplasmImage(red: scene.red, redScale: scale, green: scene.green,
+                                                        greenScale: scale)
             let c = Segmentation.cells(nuclei: n, cytoplasm: cytoplasm, p)
             best = min(best, Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9)
             nuclei = n.nuclei

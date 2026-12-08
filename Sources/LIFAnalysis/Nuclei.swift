@@ -79,8 +79,8 @@ public struct NucleiSegmentation: Sendable, Equatable {
     public let labels: [Int32]
     /// Watershed labels before border/size filtering (CellProfiler's numbering, not the nucleus ids).
     public let uneditedLabels: [Int32]
-    /// The global Otsu threshold, in the units of the input image (raw values; with `rawMaximum` it is computed on
-    /// the rescaled image and multiplied back by `rawMaximum` for display).
+    /// The global Otsu threshold, in the units segmentation compared in: raw values for `.rawDouble`, the rescaled
+    /// 0–1 values (float32 bin centre, CellProfiler's `Threshold_FinalThreshold`) for `.cellProfiler`.
     public let threshold: Double
     /// True when `isCancelled` stopped the run: everything else is empty and the result must be discarded
     /// (it does not mean "no nuclei").
@@ -130,34 +130,29 @@ public enum Segmentation {
     /// IdentifyPrimaryObjects on a nuclear-stain plane. Pass the result to `cells(nuclei:…)` for
     /// CellProfiler-equivalent cells. A cancelled run has `wasCancelled == true`.
     ///
-    /// - Parameter rawMaximum: the full scale CellProfiler divides by when it loads the file (Bio-Formats:
-    ///   255 for 8-bit, 65535 for 16-bit samples). When given, the plane is rescaled exactly as CellProfiler loads
-    ///   it (`Float(raw) / Float(rawMaximum)`) and every intermediate CellProfiler holds in a float32 array is
-    ///   rounded to Float: the threshold smoothing's Gaussian passes, the declumping blur (`smooth_image`: both
-    ///   `convolve1d` passes and the quotient), the low-resolution maxima image (`map_coordinates` writes float32)
-    ///   and the watershed image `1 − image`. This matters where the image has flat regions: on saturated DAPI the
-    ///   float32 rounding turns near-equal blurred values into exact ties, which changes the local maxima (seeds)
-    ///   and so the declumping (the `real8-clump` validation fixture: 18 nuclei in CellProfiler,
-    ///   16 without it).
-    ///   nil: the raw values in Double throughout (equal to CellProfiler only where no such ties occur).
+    /// - Parameter scale: `.cellProfiler(rawMaximum:)` (the app; choose it with `IntensityScale.bioFormats`) rescales
+    ///   the plane exactly as CellProfiler loads it and rounds to Float every intermediate CellProfiler holds in a
+    ///   float32 array: the Otsu histogram's edges and bin centres, the threshold smoothing's Gaussian passes, the
+    ///   declumping blur (`smooth_image`: both `convolve1d` passes and the quotient), the low-resolution maxima
+    ///   image (`map_coordinates` writes float32) and the watershed image `1 − image`. On flat saturated DAPI the
+    ///   rounding turns near-equal values into exact ties that change the seeds (validation fixture
+    ///   `real8-clump`: 18 nuclei in CellProfiler, 16 in Double). Values CellProfiler keeps in float64 (the
+    ///   smoothing quotient of the threshold step, the bleed and edge arrays) stay Double. `.rawDouble`: raw values
+    ///   in Double throughout.
     public static func nuclei(_ dapi: Image2D<Float>, pixelSizeMicrons: Double, _ p: SegmentationParameters,
-                              rawMaximum: Double? = nil, isCancelled: () -> Bool) -> NucleiSegmentation {
+                              scale: IntensityScale, isCancelled: () -> Bool) -> NucleiSegmentation {
         HeavyWorkProbe.note("segment nuclei")
         let width = dapi.width, height = dapi.height
         guard !isCancelled() else { return .cancelled(width: width, height: height) }
         guard width > 0, height > 0 else { return .empty(width: width, height: height) }
-        let float32 = rawMaximum != nil
-        var image = SegImage(dapi)
-        if let m = rawMaximum {
-            let scale = Float(m)
-            image.pixels = dapi.pixels.map { Double($0 / scale) }
-        }
+        let float32 = scale.rawMaximum != nil
+        let image = scale.load(dapi)
         let diameters = p.nucleusDiameterPixels(pixelSizeMicrons: pixelSizeMicrons)
         let minD = diameters.lowerBound, maxD = diameters.upperBound
 
         // Threshold.get_threshold → get_global_threshold (Otsu) → _correct_global_threshold (×1, bounds) →
         // apply_threshold (smooth sigma = 1.3488 / 0.6744 / 2, then ≥ threshold).
-        let threshold = SegOtsu.threshold(image.pixels) * 1.0
+        let threshold = SegOtsu.threshold(image.pixels, float32: float32) * 1.0
         let sigma = 1.3488 / 0.6744 / 2.0
         let smoothed = SegFilters.smoothWithMask(image, sigma: sigma, float32: float32)
         var binary = smoothed.pixels.map { $0 >= threshold }
@@ -225,7 +220,7 @@ public enum Segmentation {
         if isCancelled() { return .cancelled(width: width, height: height) }
         return NucleiSegmentation(width: width, height: height,
                                   nuclei: masks(from: finalLabels, count: count, width: width, height: height),
-                                  labels: finalLabels, uneditedLabels: unedited, threshold: threshold * (rawMaximum ?? 1))
+                                  labels: finalLabels, uneditedLabels: unedited, threshold: threshold)
     }
 
     /// `IdentifyPrimaryObjects.get_maxima` with `is_local_maximum`, optional low-resolution search

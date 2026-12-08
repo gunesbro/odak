@@ -17,7 +17,9 @@ Java prints the shortest round-trip digits padded with zeros — and Odak's doub
 equality of the macro's d2s(x, 9) and Odak's %.9f), label images equal pixel for pixel including
 numbering. A lock failure is reported as "LOCK FAIL (spec gate PASS|FAIL)".
 DAPI gate: the DAPI image CellProfiler loaded (cp-dapi-loaded.npy) must equal float32(raw) / float32(2**bitDepth - 1)
-exactly, i.e. both tools segment the same input.
+exactly, i.e. both tools segment the same input. Cytoplasm gate: CellProfiler's cytoplasm image must equal Odak's
+exactly. Threshold gate: Odak's nuclei and cells Otsu thresholds must equal threshold_otsu of those images in the
+CellProfiler environment (cp-thresholds.txt, written by the CellProfiler job).
 Writes the reference outputs into --expected/<name>/ (fiji-spots.csv, fiji-cells.csv, cp-nuclei.rle,
 cp-cells.rle) and prints them between "----- BEGIN <path> -----" / "----- END <path> -----" markers.
 Exit status 1 when a gate fails.
@@ -252,36 +254,82 @@ def compare_labels(name, kind, ref, odak, report):
     return gate and gate_and_lock
 
 
-def cytoplasm_diagnostics(name, manifest, odak_dir, cp_dir, report):
-    """Diagnostics of CellProfiler's intermediate images, and one gate: the DAPI image CellProfiler loaded must be
-    exactly float32(raw) / float32(2**bitDepth - 1) (Bio-Formats rescaling in float32), i.e. the input both tools
-    segment is the same."""
+def fnv1a64(data):
+    """FNV-1a 64 of a byte string (the regular CI checks Odak's cytoplasm image against this)."""
+    h = 0xcbf29ce484222325
+    for b in data:
+        h = ((h ^ b) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
+    return "%016x" % h
+
+
+def read_thresholds(path):
+    out = {}
+    with open(path) as f:
+        for line in f:
+            if line.strip():
+                k, v = line.split()
+                out[k] = float(v)
+    return out
+
+
+def cytoplasm_diagnostics(name, manifest, odak_dir, cp_dir, exp_dir, report):
+    """Gates on CellProfiler's intermediate images and thresholds:
+    - DAPI: the image CellProfiler loaded (cp-dapi-loaded.npy) equals float32(raw) / float32(2**bits - 1) exactly;
+    - cytoplasm: CellProfiler's cytoplasm image (cp-cytoplasm.npy, float32) equals Odak's exactly (0 difference);
+    - thresholds: Odak's two Otsu thresholds (odak-thresholds.txt) equal threshold_otsu of those two images computed
+      in the CellProfiler job's own environment (cp-thresholds.txt).
+    Writes expected/<name>/cp-cytoplasm.fnv64 and cp-thresholds.txt for the regular CI."""
     w, h = manifest["width"], manifest["height"]
     bits = manifest.get("bitDepth", 16)
     scale = float(2 ** bits - 1)
     try:
         cp = np.load(os.path.join(cp_dir, "cp-cytoplasm.npy"))
         dapi = np.load(os.path.join(cp_dir, "cp-dapi-loaded.npy"))
-    except OSError as e:
-        report["diagnostics"].append("%s: no CellProfiler diagnostics (%s)" % (name, e))
-        report["lock"].append("%s: DAPI gate FAIL: CellProfiler's loaded DAPI image is missing (%s)" % (name, e))
+        cp_t = read_thresholds(os.path.join(cp_dir, "cp-thresholds.txt"))
+        odak_t = read_thresholds(os.path.join(odak_dir, "odak-thresholds.txt"))
+        odak = np.fromfile(os.path.join(odak_dir, "odak-cytoplasm.f32"), dtype="<f4").reshape(h, w)
+    except (OSError, ValueError) as e:
+        report["diagnostics"].append("%s: diagnostics missing (%s)" % (name, e))
+        report["lock"].append("%s: DAPI/cytoplasm/threshold gate FAIL: an input is missing (%s)" % (name, e))
         return False
-    odak = np.fromfile(os.path.join(odak_dir, "odak-cytoplasm.f32"), dtype="<f4").reshape(h, w)
-    diff = np.abs(cp.astype(np.float64) - odak.astype(np.float64))
+    ok = True
+    # cytoplasm, exact
+    cyto_ok = cp.dtype == np.float32 and cp.shape == odak.shape
+    diff = np.abs(cp.astype(np.float64) - odak.astype(np.float64)).max() if cyto_ok else float("inf")
+    if not (cyto_ok and diff == 0):
+        ok = False
+        report["lock"].append("%s: cytoplasm gate FAIL: CellProfiler's cytoplasm (dtype %s) differs from Odak's by up "
+                              "to %.3g (%d pixels)" % (name, cp.dtype, diff,
+                                                       int((cp != odak).sum()) if cyto_ok else -1))
+    with open(os.path.join(exp_dir, "cp-cytoplasm.fnv64"), "w") as f:
+        f.write("%s %d %d\n" % (fnv1a64(cp.astype("<f4").tobytes()), w, h))
+    # DAPI as loaded
     raw = np.fromfile(os.path.join(manifest["_dir"], manifest["planes"]["nuclei"]),
                       dtype="u1" if bits == 8 else "<u2").reshape(h, w)
     dapi_err = np.abs(dapi.astype(np.float64) - raw.astype(np.float64) / scale).max()
     expected32 = raw.astype(np.float32) / np.float32(scale)
-    ok = dapi.dtype == np.float32 and dapi.shape == raw.shape
-    dapi_err32 = np.abs(dapi.astype(np.float64) - expected32.astype(np.float64)).max() if ok else float("inf")
-    ok = ok and dapi_err32 == 0
-    report["diagnostics"].append(
-        "%s: CellProfiler cytoplasm dtype %s, max |CP - Odak| = %.3g (max value %.4f, Odak's is float32); "
-        "loaded DAPI dtype %s, max |DAPI - raw/%d| = %.3g, max |DAPI - float32(raw)/float32(%d)| = %.3g (gate: 0)" % (
-            name, cp.dtype, diff.max(), float(cp.max()), dapi.dtype, int(scale), dapi_err, int(scale), dapi_err32))
-    if not ok:
+    dapi_ok = dapi.dtype == np.float32 and dapi.shape == raw.shape
+    dapi_err32 = np.abs(dapi.astype(np.float64) - expected32.astype(np.float64)).max() if dapi_ok else float("inf")
+    if not (dapi_ok and dapi_err32 == 0):
+        ok = False
         report["lock"].append("%s: DAPI gate FAIL: CellProfiler's loaded DAPI (dtype %s) differs from "
                               "float32(raw)/float32(%d) by up to %.3g" % (name, dapi.dtype, int(scale), dapi_err32))
+    # thresholds
+    t_diffs = []
+    for k in ("nuclei", "cells"):
+        if k not in cp_t or k not in odak_t or cp_t[k] != odak_t[k]:
+            t_diffs.append("%s: CellProfiler %r, Odak %r" % (k, cp_t.get(k), odak_t.get(k)))
+    if t_diffs:
+        ok = False
+        report["lock"].append("%s: threshold gate FAIL: %s" % (name, "; ".join(t_diffs)))
+    with open(os.path.join(exp_dir, "cp-thresholds.txt"), "w") as f:
+        f.write("nuclei %r\ncells %r\n" % (cp_t.get("nuclei"), cp_t.get("cells")))
+    report["diagnostics"].append(
+        "%s: cytoplasm (CP dtype %s, max %.4f) max |CP - Odak| = %.3g (gate: 0); loaded DAPI dtype %s, "
+        "max |DAPI - raw/%d| = %.3g, max |DAPI - float32(raw)/float32(%d)| = %.3g (gate: 0); Otsu nuclei CP %r / "
+        "Odak %r, cells CP %r / Odak %r (gate: equal)" % (
+            name, cp.dtype, float(cp.max()), diff, dapi.dtype, int(scale), dapi_err, int(scale), dapi_err32,
+            cp_t.get("nuclei"), odak_t.get("nuclei"), cp_t.get("cells"), odak_t.get("cells")))
     return ok
 
 
@@ -334,7 +382,7 @@ def main():
                 ok &= compare_labels(n, kind, ref, odak, report)
                 with open(os.path.join(exp_dir, "cp-%s.rle" % kind), "w") as f:
                     f.write(to_rle(ref))
-            ok &= cytoplasm_diagnostics(n, manifest, odak_dir, cp_dir, report)
+            ok &= cytoplasm_diagnostics(n, manifest, odak_dir, cp_dir, exp_dir, report)
     for kind in ("nuclei", "cells"):
         d, m = report["iou_denominator"][kind], report["iou_matched"][kind]
         if have_cp and d and m / d < 0.95:

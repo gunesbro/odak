@@ -10,6 +10,8 @@ enum AnalyzeCommand {
         let nucleiRLE: String
         let cellsRLE: String
         let cytoplasm: [Float]
+        /// `nuclei <t>` and `cells <t>`: the two Otsu thresholds in CellProfiler's 0–1 units, %.17g.
+        let thresholds: String
         let info: String
     }
 
@@ -34,10 +36,14 @@ enum AnalyzeCommand {
         guard [pixelRange.lowerBound, pixelRange.upperBound] == m.segmentation.nucleusDiameterPixels else {
             throw FixtureError.invalid("diameter range \(pixelRange) px differs from the manifest's \(m.segmentation.nucleusDiameterPixels)")
         }
-        // As CellProfiler loads the file: samples ÷ (2^bits − 1) in float32.
-        let nucleiResult = Segmentation.nuclei(nuclei, pixelSizeMicrons: m.pixelSizeMicrons, sp,
-                                               rawMaximum: fullScale, isCancelled: { false })
-        let cytoplasm = Segmentation.cytoplasmImage(red: red, green: green)
+        // As CellProfiler loads the file: samples ÷ (2^bits − 1) in float32 (Bio-Formats: uint8 ÷ 255, uint16 ÷ 65535).
+        let scale = IntensityScale.bioFormats(bytesPerSample: m.bitsPerSample / 8)
+        guard scale == .cellProfiler(rawMaximum: fullScale) else { throw FixtureError.invalid("scale \(scale)") }
+        let nucleiResult = Segmentation.nuclei(nuclei, pixelSizeMicrons: m.pixelSizeMicrons, sp, scale: scale,
+                                               isCancelled: { false })
+        let cytoplasm = Segmentation.cytoplasmImage(red: red, redScale: scale, green: green, greenScale: scale)
+        let thresholds = "nuclei \(FixtureText.exact(nucleiResult.threshold))\n"
+            + "cells \(FixtureText.exact(Segmentation.cytoplasmThreshold(cytoplasm)))\n"
         let cellResult = Segmentation.cells(nuclei: nucleiResult, cytoplasm: cytoplasm, sp)
         let cellLabels = cellResult.cells.labelMap(width: m.width, height: m.height)
 
@@ -76,15 +82,15 @@ enum AnalyzeCommand {
         (\(classCounts.joined(separator: ", "))); DoG SD \(FixtureText.exact(detected.dogStandardDeviation)); \
         prominence \(FixtureText.exact(detected.prominence))
         nuclei: \(nucleiResult.nuclei.count) (diameter \(pixelRange.lowerBound)-\(pixelRange.upperBound) px); \
-        Otsu threshold \(FixtureText.exact(nucleiResult.threshold)) raw = \(FixtureText.exact(nucleiResult.threshold / fullScale)) \
-        of \(Int(fullScale))
+        Otsu threshold \(FixtureText.exact(nucleiResult.threshold)) of 1 = \(FixtureText.exact(nucleiResult.threshold * fullScale)) \
+        raw (of \(Int(fullScale)))
         cells: \(cellResult.cells.count)
 
         """
         return Result(spotsCSV: spots, cellsCSV: rows,
                       nucleiRLE: FixtureIO.rle(nucleiResult.labels, width: m.width, height: m.height),
                       cellsRLE: FixtureIO.rle(cellLabels, width: m.width, height: m.height),
-                      cytoplasm: cytoplasm.pixels, info: info)
+                      cytoplasm: cytoplasm.pixels, thresholds: thresholds, info: info)
     }
 
     static func write(_ r: Result, to out: URL) throws {
@@ -94,6 +100,7 @@ enum AnalyzeCommand {
         try FixtureIO.write(r.nucleiRLE, to: out.appendingPathComponent("odak-nuclei.rle"))
         try FixtureIO.write(r.cellsRLE, to: out.appendingPathComponent("odak-cells.rle"))
         try FixtureIO.float32Data(r.cytoplasm).write(to: out.appendingPathComponent("odak-cytoplasm.f32"))
+        try FixtureIO.write(r.thresholds, to: out.appendingPathComponent("odak-thresholds.txt"))
         try FixtureIO.write(r.info, to: out.appendingPathComponent("odak-info.txt"))
     }
 }

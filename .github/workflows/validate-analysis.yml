@@ -205,6 +205,22 @@ jobs:
             cellprofiler -c -r -p "cp-out/$n/cells.cppipe" -i "gen/$n/cellprofiler" -o "cp-out/$n" 2>&1 | tee "cp-out/$n/log.txt"
             ls -l "cp-out/$n"
             test -s "cp-out/$n/cp-nuclei.tiff" && test -s "cp-out/$n/cp-cells.tiff" || { echo "error: no CellProfiler output for $n"; exit 1; }
+            # The Otsu thresholds IdentifyPrimaryObjects / IdentifySecondaryObjects use (threshold_otsu of the loaded
+            # DAPI and of the cytoplasm image, × correction 1), computed in this environment (NumPy 1.23.5,
+            # scikit-image 0.18.3); compare.py requires Odak's to be equal.
+            python3 -B - "cp-out/$n" <<'EOF'
+          import sys, numpy, skimage, skimage.filters
+          d = sys.argv[1]
+          out = []
+          for name, f in (("nuclei", "cp-dapi-loaded.npy"), ("cells", "cp-cytoplasm.npy")):
+              a = numpy.load(d + "/" + f)
+              data = a[numpy.ones(a.shape, bool)]
+              t = float(skimage.filters.threshold_otsu(data) * 1.0)
+              print("%s: %s dtype %s, histogram edges dtype %s, Otsu %r (numpy %s, scikit-image %s)" % (
+                  d, f, a.dtype, numpy.histogram(data, 256)[1].dtype, t, numpy.__version__, skimage.__version__))
+              out.append("%s %r" % (name, t))
+          open(d + "/cp-thresholds.txt", "w").write("\n".join(out) + "\n")
+          EOF
             # Cell labels as run-length text, the ROIs of the end-to-end fixture in the ImageJ job.
             python3 -B -c 'import sys; sys.path.insert(0, "Tests/Fixtures/analysis"); import compare
           open(sys.argv[2], "w").write(compare.to_rle(compare.read_tiff_labels(sys.argv[1])))' "cp-out/$n/cp-cells.tiff" "cp-out/$n/cp-cells.rle"
@@ -248,9 +264,10 @@ jobs:
           for d in artifacts/fixtures/*/; do
             n=$(basename "$d")
             # cellprofiler/*.tif are generated but not committed (the same samples as the raw planes); neither is the
-            # imagej.tif of the 8-bit fixtures (also the same samples; the ImageJ job uses the generated one).
+            # imagej.tif of fixtures whose manifest states "bitDepth" (the real8/real12 ones; also the same samples,
+            # the ImageJ job uses the generated one).
             skip=""
-            if grep -q '"bitDepth": 8' "artifacts/fixtures/$n/manifest.json"; then
+            if grep -q '"bitDepth":' "artifacts/fixtures/$n/manifest.json"; then
               skip="-x imagej.tif"
               tar_skip+=("--exclude=./$n/imagej.tif")
               if test -e "Tests/Fixtures/analysis/$n/imagej.tif"; then echo "$n: imagej.tif must not be committed"; status=1; fi
