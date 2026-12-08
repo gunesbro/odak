@@ -24,7 +24,7 @@ concurrency:
 env:
   # ImageJ 1.54f (the core ImageJ the macro needs; Fiji 1.54f bundles the same ij.jar).
   IJ_URL: https://repo1.maven.org/maven2/net/imagej/ij/1.54f/ij-1.54f.jar
-  IJ_SHA256: '0000000000000000000000000000000000000000000000000000000000000000'
+  IJ_SHA256: e5ee9b846e3c2f819d945e6d3fca5641ca690b1ef28591415ae0dc7c6d82fcd9   # Maven Central sha1 42e9829a…f53b2 also checked
   # autoQC_counter.ijm @ 3af7b6a (MIT, Graeme Ball).
   MACRO_URL: https://raw.githubusercontent.com/graemeball/autoQC_counter/3af7b6a25b8173e0ce12d33d9db3c87af6df0626/autoQC_counter.ijm
   MACRO_SHA256: 6dfcc2353e795237af7aed436d351932f1c910b65a579c854f3eb126dfe7a90a
@@ -121,18 +121,21 @@ jobs:
     # CellProfiler 4.2.8 supports Python 3.8/3.9, which the ubuntu-latest image no longer offers.
     container: python:3.9-bullseye
     timeout-minutes: 60
-    env:
-      JAVA_HOME: /usr/lib/jvm/java-11-openjdk-amd64
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: fixtures
           path: gen
+      # python-javabridge 4.0.3 builds against a JDK 8/11 (JAVA_HOME is set by setup-java).
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
       - name: Install CellProfiler 4.2.8 with pip (without wxPython, which headless runs do not import)
         run: |
           set -eux
-          apt-get update -q && apt-get install -y -q openjdk-11-jdk-headless
+          echo "JAVA_HOME=$JAVA_HOME"
           python -m pip install --upgrade "pip<24.1" "setuptools<70" wheel
           python -m pip install "numpy==1.23.5" "cython<3"
           python -m pip install --no-build-isolation "python-javabridge==4.0.3"
