@@ -41,6 +41,42 @@ jobs:
         env:
           ODAK_ANALYSIS_ONLY: "1"
         run: swift test -c release -Xswiftc -enable-testing --build-path .build-analysis --filter 'PunctaPerformanceTests|SegmentationPerformanceTests'
+      - name: TEMP (D1 fix round) size breakdown, base 2dfc3ed vs head
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/mapsum.py" <<'PY'
+          import re, sys, collections
+          def load(path):
+              files, sizes = {}, collections.Counter()
+              section = None
+              for line in open(path, errors="replace"):
+                  if line.startswith("# Object files:"): section = "o"; continue
+                  if line.startswith("# Sections:"): section = None; continue
+                  if line.startswith("# Symbols:"): section = "s"; continue
+                  if line.startswith("# Dead Stripped Symbols:"): break
+                  if section == "o":
+                      m = re.match(r"\[\s*(\d+)\]\s+(.*)", line)
+                      if m: files[m.group(1)] = m.group(2).split("/")[-1]
+                  elif section == "s":
+                      m = re.match(r"0x[0-9A-F]+\s+0x([0-9A-F]+)\s+\[\s*(\d+)\]", line)
+                      if m: sizes[files.get(m.group(2), "?")] += int(m.group(1), 16)
+              return sizes
+          base, head = load(sys.argv[1]), load(sys.argv[2])
+          print("total base %d head %d diff %+d" % (sum(base.values()), sum(head.values()), sum(head.values()) - sum(base.values())))
+          rows = sorted(set(base) | set(head), key=lambda k: -(head[k] - base[k]))
+          for k in rows[:40]:
+              if head[k] != base[k]: print("%+9d %9d %s" % (head[k] - base[k], head[k], k))
+          PY
+          measure() {
+            swift build -c release --product Odak -Xlinker -map -Xlinker "$RUNNER_TEMP/$1.map" >/dev/null
+            cp .build/release/Odak "$RUNNER_TEMP/$1.bin"; strip -x "$RUNNER_TEMP/$1.bin"
+            echo "$1: stripped $(stat -f %z "$RUNNER_TEMP/$1.bin") B; exported symbols (count, name bytes): $(nm -gU .build/release/Odak | awk '{n++; s+=length($3)} END{print n, s}')"
+          }
+          measure head
+          git fetch --depth=1 origin 2dfc3ed
+          git worktree add "$RUNNER_TEMP/base" 2dfc3ed
+          (cd "$RUNNER_TEMP/base" && measure base)
+          python3 "$RUNNER_TEMP/mapsum.py" "$RUNNER_TEMP/base.map" "$RUNNER_TEMP/head.map"
       - name: Check release binary and resource bundles
         run: |
           ls -l .build/release/Odak
