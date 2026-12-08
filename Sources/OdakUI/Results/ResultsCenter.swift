@@ -26,12 +26,12 @@ public final class ResultsCenter: ObservableObject {
 
     public let model: ResultsModel
     let viewer: ViewerState
-    /// The last revealed cell (for the analysis overlay's highlight).
-    @Published public var revealedCell: RevealedCell?
-    /// The methods sheet of the results window.
-    @Published public var methods: MethodsModel?
+    /// The last revealed cell (for the analysis overlay's highlight; observe `objectWillChange`).
+    public var revealedCell: RevealedCell? { willSet { objectWillChange.send() } }
+    /// The methods sheet last opened from the results window.
+    public private(set) var methods: MethodsModel?
     /// A short note in the results window's status bar ("Saved 2 files"), cleared after a few seconds.
-    @Published public private(set) var notice: String?
+    public private(set) var notice: String? { willSet { objectWillChange.send() } }
     /// Where exports remember their folder.
     var exportStore: ExportSettingsStore = .shared
     /// Replaces SwiftUI's `openWindow(id:)` (tests).
@@ -122,11 +122,13 @@ public final class ResultsCenter: ObservableObject {
         return true
     }
 
-    /// Opens the methods sheet in the results window for its selection (or scope).
-    public func showMethodsSheet() {
+    /// Opens the methods sheet on `parent` (the results window) for its selection (or scope).
+    public func showMethodsSheet(parent: NSWindow? = nil) {
         let subjects = resultsMethodsSubjects()
         guard !subjects.isEmpty else { return }
-        methods = MethodsModel(subjects: subjects)
+        let methods = MethodsModel(subjects: subjects)
+        self.methods = methods
+        if let parent { MethodsSheetPresenter.present(methods, on: parent, l10n: Self.appL10n) }
     }
 
     static func copy(_ text: String) {

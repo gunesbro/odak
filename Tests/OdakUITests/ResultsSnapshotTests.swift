@@ -130,8 +130,9 @@ final class ResultsSnapshotTests: XCTestCase {
         let center = boardCenter()
         center.model.chartStyle = .bars
         center.model.chartGrouping = .series
-        try variants("results-sidebar-bars", size: CGSize(width: 380, height: 560), titled: false) {
-            ResultsSidebar(model: center.model)
+        center.model.scope = .all
+        try variants("results-window-bars", size: CGSize(width: 1280, height: 820), titled: true) {
+            ResultsWindow(center: center)
         }
     }
 

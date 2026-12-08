@@ -99,7 +99,7 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
         super.init()
         for column in ResultsModel.Column.allCases {
             let c = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(column.rawValue))
-            let width = ResultsColumns.widths[column] ?? 40
+            let width = ResultsColumns.width(column)
             c.width = width
             c.minWidth = column == .image ? width : min(width, 36)
             c.resizingMask = column == .image ? .autoresizingMask : .userResizingMask
@@ -109,6 +109,8 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
         }
         outline.outlineTableColumn = outline.tableColumns.first
         outline.style = .plain
+        // One row height for every row: AppKit then never measures rows one by one (thousands of cells).
+        outline.rowHeight = 22
         outline.indentationPerLevel = 6
         outline.intercellSpacing = NSSize(width: ResultsColumns.gap, height: 0)
         outline.usesAlternatingRowBackgroundColors = true
@@ -195,11 +197,9 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
     private func applyState() {
         syncing = true
         defer { syncing = false }
+        outline.expandItem(nil, expandChildren: true)
         for root in roots {
-            outline.expandItem(root)
-            for series in root.children {
-                if model.collapsedSeries.contains(series.id) { outline.collapseItem(series) } else { outline.expandItem(series) }
-            }
+            for series in root.children where model.collapsedSeries.contains(series.id) { outline.collapseItem(series) }
             if model.sections.indices.contains(root.section),
                model.collapsedConditions.contains(model.sections[root.section].condition) {
                 outline.collapseItem(root)
@@ -244,14 +244,6 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
     }
 
     // MARK: Delegate
-
-    func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
-        switch (item as? Node)?.level ?? 2 {
-        case 0: return 26
-        case 1: return 24
-        default: return 22
-        }
-    }
 
     func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
         let view = ResultsRowView()

@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import LIFKit
 import LIFAnalysis
 import OdakCore
@@ -41,10 +42,10 @@ public final class MethodsModel: ObservableObject {
 
     public let subjects: [MethodsSubject]
     public let choices: [Choice]
-    @Published public var choiceIndex = 0
+    public var choiceIndex = 0 { willSet { objectWillChange.send() } }
     /// The paragraph's language (the sheet's "Text language"; English by default: methods are mostly written in
     /// English).
-    @Published public var language: Language = .en
+    public var language: Language = .en { willSet { objectWillChange.send() } }
 
     /// `subjects` must not be empty.
     public init(subjects: [MethodsSubject]) {

@@ -48,7 +48,7 @@ final class MethodsSheetController: NSObject {
     var l10n: L10n
     var locale = Locale(identifier: "en")
     let onDone: () -> Void
-    let view = NSView(frame: NSRect(origin: .zero, size: MethodsSheet.size))
+    let view = ResultsFillView(MethodsSheetController.windowColor)
     private var copyButton: NSButton?
     private var observation: AnyCancellable?
 
@@ -215,8 +215,6 @@ final class MethodsSheetController: NSObject {
             footer.centerYAnchor.constraint(equalTo: done.centerYAnchor),
             footer.trailingAnchor.constraint(lessThanOrEqualTo: done.leadingAnchor, constant: -10),
         ])
-        view.wantsLayer = true
-        view.layer?.backgroundColor = Self.windowColor.cgColor
     }
 
     // MARK: Pieces
