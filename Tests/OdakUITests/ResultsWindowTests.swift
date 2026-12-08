@@ -518,6 +518,17 @@ final class ResultsWindowTests: XCTestCase {
         window.orderFrontRegardless()
         defer { window.orderOut(nil) }
 
+        // Warm-up on a small table: AppKit's and SwiftUI's one-time costs (first selection, first sort, first
+        // chart) are not what this test measures.
+        model.setSources(Array(sources.prefix(1)))
+        spin(0.3)
+        model.moveSelection(by: 1)
+        model.toggleSort(.cell)
+        spin(0.3)
+        model.sort = nil
+        model.selection = []
+        spin(0.2)
+
         let beat = Beat()
         let timer = Timer(timeInterval: 0.005, repeats: true) { _ in beat.tick() }
         RunLoop.main.add(timer, forMode: .common)
