@@ -10,12 +10,18 @@ For each fixture <name> (a folder of --fixtures with a manifest.json):
     equal to the macro's printed precision (3 decimals in the Results table); exact equality is reported too.
   * CellProfiler gate: nuclei and cells separately, a reference object matches when its best IoU with an Odak
     object is >= 0.9; >= 95 % of max(#reference, #Odak) objects must match. Pixel agreement is reported.
+Regression lock (on top of the spec gates): for the committed fixtures Odak currently matches the references
+exactly, so the workflow also fails when that changes even if the spec gate still passes — spot sets and classes
+identical, no tie differences, redMinimum and CellArea equal as printed (Decimal equality of the macro's %.17g text
+and Odak's, string equality of the macro's d2s(x, 9) and Odak's %.9f), label images equal pixel for pixel including
+numbering. A lock failure is reported as "LOCK FAIL (spec gate PASS|FAIL)".
 Writes the reference outputs into --expected/<name>/ (fiji-spots.csv, fiji-cells.csv, cp-nuclei.rle,
 cp-cells.rle) and prints them between "----- BEGIN <path> -----" / "----- END <path> -----" markers.
 Exit status 1 when a gate fails.
 """
 import argparse
 import csv
+import decimal
 import io
 import json
 import os
@@ -82,13 +88,17 @@ def compare_spots(name, manifest, odak_dir, fiji_dir, report):
     ok = True
     lines = []
 
-    def by_cell(rows):
+    def by_cell(rows, who):
         d = {}
         for r in rows:
-            d.setdefault(int(r["cell"]), {})[(int(r["x"]), int(r["y"]))] = r
+            key = (int(r["x"]), int(r["y"]))
+            cell = d.setdefault(int(r["cell"]), {})
+            assert key not in cell, "%s %s: duplicate spot %s in cell %s" % (name, who, key, r["cell"])
+            cell[key] = r
         return d
 
-    o_by, f_by = by_cell(o_spots), by_cell(f_spots)
+    o_by, f_by = by_cell(o_spots, "Odak"), by_cell(f_spots, "Fiji")
+    assert len(f_spots) > 0, "%s: the reference found no spots" % name
     total = len(f_spots)
     pos_mismatch = 0
     class_mismatch_tie = 0
@@ -122,6 +132,7 @@ def compare_spots(name, manifest, odak_dir, fiji_dir, report):
                                % (cell, p, o[p]["class"], f[p]["class"], d1, d2, ", tie" if tie else ""))
     count_mismatch = 0
     red_min_exact = 0
+    printed_diffs = []
     red_min_3dp = 0
     red_min_maxdiff = 0.0
     for cell in sorted(set(o_cells) | set(f_cells)):
@@ -137,6 +148,12 @@ def compare_spots(name, manifest, odak_dir, fiji_dir, report):
         if float(oc["CellArea"]) != float(fc["CellArea"]):
             count_mismatch += 1
             details.append("cell %d CellArea: Odak %s Fiji %s" % (cell, oc["CellArea"], fc["CellArea"]))
+        D = decimal.Decimal
+        for k in ("redMinimum", "CellArea"):
+            if D(oc[k]) != D(fc[k]):
+                printed_diffs.append("cell %d %s: Odak %s, Fiji %s" % (cell, k, oc[k], fc[k]))
+        if oc["redMinimum_d2s9"] != fc["redMinimum_d2s9"]:
+            printed_diffs.append("cell %d redMinimum d2s(9): Odak %s, Fiji %s" % (cell, oc["redMinimum_d2s9"], fc["redMinimum_d2s9"]))
         a, b = float(oc["redMinimum"]), float(fc["redMinimum"])
         red_min_exact += a == b
         red_min_3dp += ("%.3f" % a) == ("%.3f" % b)
@@ -145,7 +162,14 @@ def compare_spots(name, manifest, odak_dir, fiji_dir, report):
     tie_fraction = class_mismatch_tie / total if total else 0.0
     gate = (pos_mismatch == 0 and class_mismatch_hard == 0 and value_mismatch == 0 and count_mismatch == 0
             and tie_fraction < 0.01 and red_min_3dp == n_cells and len(o_spots) == total)
-    ok = ok and gate
+    lock = (gate and class_mismatch_tie == 0 and not printed_diffs)
+    if not lock:
+        report["lock"].append("%s puncta: LOCK FAIL (spec gate %s): %d position diffs, %d class diffs (%d at ties), "
+                              "%d R/G diffs, %d count diffs, %d printed-value diffs%s" % (
+                                  name, "PASS" if gate else "FAIL", pos_mismatch, class_mismatch_hard + class_mismatch_tie,
+                                  class_mismatch_tie, value_mismatch, count_mismatch, len(printed_diffs),
+                                  "; " + "; ".join(printed_diffs[:10]) if printed_diffs else ""))
+    ok = ok and gate and lock
     lines.append("| %s | %d | %d | %d | %d | %d (%.2f %%) | %d | %d | %d/%d | %d/%d | %.3g | %s |" % (
         name, total, len(o_spots), pos_mismatch, class_mismatch_hard, class_mismatch_tie, 100 * tie_fraction,
         value_mismatch, near_tie, red_min_exact, n_cells, red_min_3dp, n_cells, red_min_maxdiff,
@@ -193,6 +217,14 @@ def compare_labels(name, kind, ref, odak, report):
     raw_disagree = int((ref != odak).sum())
     fg = int(((ref != 0) | (odak != 0)).sum())
     gate = frac >= 0.95
+    assert ref_ids, "%s %s: the reference has no objects" % (name, kind)
+    if raw_disagree != 0 or len(ref_ids) != len(odak_ids):
+        report["lock"].append("%s %s: LOCK FAIL (spec gate %s): %d pixels differ (raw labels, numbering included), "
+                              "%d after matching; %d reference vs %d Odak objects" % (
+                                  name, kind, "PASS" if gate else "FAIL", raw_disagree, disagree, len(ref_ids), len(odak_ids)))
+        gate_and_lock = False
+    else:
+        gate_and_lock = True
     hist = [0, 0, 0, 0, 0]  # [1.0 exact, >=0.99, >=0.95, >=0.9, <0.9]
     for v in ious:
         hist[0 if v == 1.0 else 1 if v >= 0.99 else 2 if v >= 0.95 else 3 if v >= 0.9 else 4] += 1
@@ -211,7 +243,7 @@ def compare_labels(name, kind, ref, odak, report):
     report["iou"][kind].extend(ious)
     report["iou_denominator"][kind] += denom
     report["iou_matched"][kind] += matched
-    return gate
+    return gate and gate_and_lock
 
 
 def cytoplasm_diagnostics(name, manifest, odak_dir, cp_dir, report):
@@ -248,7 +280,8 @@ def main():
     ap.add_argument("--expected", required=True)
     a = ap.parse_args()
     names = sorted(d for d in os.listdir(a.fixtures) if os.path.isfile(os.path.join(a.fixtures, d, "manifest.json")))
-    report = {"spots": [], "spot_details": [], "labels": [], "label_details": [], "diagnostics": [],
+    assert names, "no fixtures in %s" % a.fixtures
+    report = {"spots": [], "spot_details": [], "lock": [], "labels": [], "label_details": [], "diagnostics": [],
               "iou": {"nuclei": [], "cells": []}, "iou_denominator": {"nuclei": 0, "cells": 0},
               "iou_matched": {"nuclei": 0, "cells": 0}, "totals": {"spots": 0, "spot_mismatches": 0}}
     ok = True
@@ -317,6 +350,9 @@ def main():
             out.write("Diagnostics:\n\n" + "\n".join("- " + d for d in report["diagnostics"]) + "\n\n")
     else:
         out.write("## CellProfiler: no results\n\n")
+    out.write("## Regression lock (exact equality with the references)\n\n")
+    out.write(("\n".join("- " + l for l in report["lock"]) if report["lock"] else "All fixtures: exact (spots, classes, "
+              "printed redMinimum/CellArea, label images incl. numbering).") + "\n\n")
     out.write("Overall: %s\n" % ("PASS" if ok else "FAIL"))
     with open(a.report, "w") as f:
         f.write(out.getvalue())

@@ -51,8 +51,15 @@ Stack.getDisplayMode(mode);
 if (mode != "composite") fail("display mode is " + mode + ", expected composite");
 Stack.getDimensions(width, height, nc, nz, nt);
 if (nc != 3 || nz != 1 || nt != 1 || bitDepth() != 16) fail("expected a 16-bit image with 3 channels, 1 slice, 1 frame");
+// The TIFF's resolution rational only approximates most pixel sizes (e.g. 0.142045... um), so the calibration is
+// set explicitly from the manifest's text, as a user would in Image > Properties, and checked bit for bit.
 getPixelSize(unit, pw, ph);
+print("TIFF calibration: " + String.format("%.17g", pw) + " x " + String.format("%.17g", ph) + " " + unit);
+setVoxelSize(pixelSize, pixelSize, 1, "micron");
+getVoxelSize(pw, ph, pd, unit);
 if (pw != pixelSize || ph != pixelSize) fail("pixel size " + pw + " x " + ph + " " + unit + ", expected " + pixelSize);
+getPixelSize(unit, pw, ph);
+if (pw != pixelSize || ph != pixelSize) fail("getPixelSize " + pw + " x " + ph + ", expected " + pixelSize);
 print(fixtureTitle + ": " + width + "x" + height + ", " + nc + " channels, composite, pixel " + String.format("%.17g", pw) + " " + unit);
 
 // 2. Cell ROIs traced from the label runs.
@@ -96,6 +103,10 @@ for (k = 1; k <= nLabels; k++) {
 		}
 	}
 	if (inside != area[k]) fail("ROI " + k + " covers " + inside + " px, label has " + area[k]);
+	// The macro measures through the ROI's mask (getStatistics); on this uncalibrated label image the area is the
+	// mask's pixel count, and its mean must be exactly k.
+	getStatistics(maskArea, maskMean);
+	if (maskArea != area[k] || maskMean != k) fail("ROI " + k + " mask: " + maskArea + " px, mean " + maskMean);
 	Roi.setName("cell-" + k);
 	roiManager("add");
 	nCells++;

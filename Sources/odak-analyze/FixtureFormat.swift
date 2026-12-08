@@ -42,6 +42,9 @@ struct FixtureManifest: Codable, Equatable {
     var pixelSizeMicrons: Double
     var planes: Planes
     var cells: String
+    /// "ground-truth": puncta are counted in `cells`; "segmentation": in the cells segmentation produced (Odak: its
+    /// own; Fiji: CellProfiler's, from the same validation run) — the end-to-end chain.
+    var punctaCells: String
     var puncta: Puncta
     var segmentation: Segmentation
     var imagej: ImageJ
@@ -77,6 +80,7 @@ struct FixtureManifest: Codable, Equatable {
           "pixelSizeMicrons": \(num(pixelSizeMicrons)),
           "planes": { "red": \(str(planes.red)), "green": \(str(planes.green)), "nuclei": \(str(planes.nuclei)) },
           "cells": \(str(cells)),
+          "punctaCells": \(str(punctaCells)),
           "puncta": { "spotSizeMicrons": \(num(puncta.spotSizeMicrons)), "peakNstd": \(num(puncta.peakNstd)), \
         "redMinimumSD": \(num(puncta.redMinimumSD)), "rThresh": \(num(puncta.rThresh)) },
           "segmentation": { "nucleusDiameterMicrons": [\(segmentation.nucleusDiameterMicrons.map(num).joined(separator: ", "))], \

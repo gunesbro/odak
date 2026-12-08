@@ -13,6 +13,10 @@ on:
       - 'Sources/odak-analyze/**'
       - 'Tests/Fixtures/analysis/**'
       - '.github/workflows/validate-analysis.yml'
+  # Monthly, so that drift in the pinned environment (EOL container image, PyPI sdists, Maven Central) is noticed
+  # before someone needs the workflow.
+  schedule:
+    - cron: '23 4 7 * *'
 
 permissions:
   contents: read
@@ -60,15 +64,20 @@ jobs:
 
   fiji:
     name: auto-QC counter (ImageJ 1.54f)
-    needs: odak
+    # The end-to-end fixture ("punctaCells": "segmentation") gets CellProfiler's cells from this run.
+    needs: [odak, cellprofiler]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: fixtures
           path: gen
+      - uses: actions/download-artifact@v4
+        with:
+          name: cellprofiler
+          path: cp-out
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -87,26 +96,40 @@ jobs:
           echo "$MACRO_SHA256  $RUNNER_TEMP/macro/autoQC_counter.ijm" | sha256sum -c -
           Tests/Fixtures/analysis/patch_autoqc.sh "$RUNNER_TEMP/macro/autoQC_counter.ijm" "$RUNNER_TEMP/macro/autoQC_counter_noninteractive.ijm"
       - name: Run the macro on every fixture (headless ImageJ under Xvfb)
+        shell: bash
         run: |
-          set -eu
+          set -euo pipefail
           command -v xvfb-run >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q xvfb; }
           java -version
+          failed=""
           for d in gen/*/; do
             n=$(basename "$d")
             mkdir -p "fiji-out/$n"
+            src="gen/$n"
+            if [ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["punctaCells"])' "gen/$n/manifest.json")" = segmentation ]; then
+              # End to end: the same fixture with CellProfiler's cells (this run) as the ROIs.
+              src="fiji-in/$n"
+              rm -rf "$src"; mkdir -p fiji-in; cp -r "gen/$n" "$src"
+              cp "cp-out/$n/cp-cells.rle" "$src/cells.rle"
+              echo "== $n: ROIs from CellProfiler's cells ($(grep -vc '^#' "$src/cells.rle") runs)"
+            fi
             args=$(python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); p=m["puncta"]; i=m["imagej"]
           print("%d,%d,%r,%r,%r,%r" % (i["greenChannel"], i["redChannel"], p["spotSizeMicrons"], p["peakNstd"], p["redMinimumSD"], p["rThresh"]))' "gen/$n/manifest.json")
             px=$(python3 -c 'import json,sys; print(repr(json.load(open(sys.argv[1]))["pixelSizeMicrons"]))' "gen/$n/manifest.json")
             echo "== $n (pixel size $px; macro arguments $args)"
-            # A macro error would open a dialog and wait: the time limit turns that into a failure with a stack dump.
-            set +e
-            timeout -s QUIT 300 xvfb-run -a java -Xmx2g -Duser.language=en -Duser.country=US -jar "$RUNNER_TEMP/ij/ij.jar" \
+            # A macro error would open a dialog and wait: the time limit (QUIT for a stack dump, KILL 20 s later)
+            # turns that into a failure.
+            status=0
+            timeout -k 20 -s QUIT 300 xvfb-run -a java -Xmx2g -Duser.language=en -Duser.country=US -jar "$RUNNER_TEMP/ij/ij.jar" \
               -batch "$PWD/Tests/Fixtures/analysis/autoqc_driver.ijm" \
-              "$PWD/gen/$n|$PWD/fiji-out/$n|$RUNNER_TEMP/macro/autoQC_counter_noninteractive.ijm|$px|$args" 2>&1 | tee "fiji-out/$n/log.txt"
-            set -e
-            test -s "fiji-out/$n/fiji-spots.csv" && test -s "fiji-out/$n/fiji-cells.csv" || { echo "error: no Fiji output for $n"; exit 1; }
-            grep -q '^error' "fiji-out/$n/log.txt" && exit 1 || true
+              "$PWD/$src|$PWD/fiji-out/$n|$RUNNER_TEMP/macro/autoQC_counter_noninteractive.ijm|$px|$args" 2>&1 \
+              | tee "fiji-out/$n/log.txt" || status=$?
+            if [ "$status" -ne 0 ] || grep -q '^error' "fiji-out/$n/log.txt" \
+               || ! test -s "fiji-out/$n/fiji-spots.csv" || ! test -s "fiji-out/$n/fiji-cells.csv"; then
+              echo "error: ImageJ failed on $n (exit $status)"; failed="$failed $n"
+            fi
           done
+          [ -z "$failed" ] || { echo "error: ImageJ failed on:$failed"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -150,8 +173,9 @@ jobs:
           python -m pip freeze
           python -c "import cellprofiler, cellprofiler_core; print('cellprofiler', cellprofiler.__version__)"
       - name: Run the pipeline on every fixture
+        shell: bash
         run: |
-          set -eu
+          set -euo pipefail
           for d in gen/*/; do
             n=$(basename "$d")
             mkdir -p "cp-out/$n"
@@ -173,6 +197,9 @@ jobs:
             cellprofiler -c -r -p "cp-out/$n/cells.cppipe" -i "gen/$n/cellprofiler" -o "cp-out/$n" 2>&1 | tee "cp-out/$n/log.txt"
             ls -l "cp-out/$n"
             test -s "cp-out/$n/cp-nuclei.tiff" && test -s "cp-out/$n/cp-cells.tiff" || { echo "error: no CellProfiler output for $n"; exit 1; }
+            # Cell labels as run-length text, the ROIs of the end-to-end fixture in the ImageJ job.
+            python3 -B -c 'import sys; sys.path.insert(0, "Tests/Fixtures/analysis"); import compare
+          open(sys.argv[2], "w").write(compare.to_rle(compare.read_tiff_labels(sys.argv[1])))' "cp-out/$n/cp-cells.tiff" "cp-out/$n/cp-cells.rle"
           done
       - uses: actions/upload-artifact@v4
         if: always()
@@ -192,10 +219,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-      - run: python3 -m pip install --quiet numpy tifffile
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --quiet "numpy==2.2.6" "tifffile==2025.5.10"
       - name: Gates (auto-QC equivalence, CellProfiler IoU) and the reference outputs for expected/
         run: |
-          python3 Tests/Fixtures/analysis/compare.py --fixtures artifacts/fixtures --odak artifacts/odak \
+          python Tests/Fixtures/analysis/compare.py --fixtures artifacts/fixtures --odak artifacts/odak \
             --fiji artifacts/fiji --cellprofiler artifacts/cellprofiler \
             --report report.md --expected reference-expected
       - name: Report
@@ -208,12 +238,13 @@ jobs:
           status=0
           for d in artifacts/fixtures/*/; do
             n=$(basename "$d")
-            if ! diff -r "artifacts/fixtures/$n" "Tests/Fixtures/analysis/$n"; then status=1; fi
+            # cellprofiler/*.tif are generated but not committed (the same samples as the raw planes).
+            if ! diff -r -x cellprofiler "artifacts/fixtures/$n" "Tests/Fixtures/analysis/$n"; then status=1; fi
           done
           if [ $status -ne 0 ]; then
             echo "The committed fixtures differ from the generated ones; generated set (tar.gz, base64):"
             echo "----- BEGIN fixtures.tar.gz.b64 -----"
-            tar -C artifacts/fixtures -czf - . | base64 -w 120
+            tar -C artifacts/fixtures --exclude=cellprofiler -czf - . | base64 -w 120
             echo "----- END fixtures.tar.gz.b64 -----"
           fi
           exit $status

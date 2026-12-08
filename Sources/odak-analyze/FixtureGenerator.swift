@@ -14,6 +14,22 @@ enum FixtureGenerator {
         var b: Double
         var direction: (Double, Double) = (1, 0)
         var cellScale: Double = 2.0
+        /// Normalised radius of a dark hole in the nucleus (0 = none): exercises hole filling.
+        var hole: Double = 0
+        /// Puncta in this cell (nil = the fixture's `punctaPerCell`).
+        var puncta: Int? = nil
+        /// Scale of this cell's cytoplasm (1 = the fixture's level).
+        var cytoplasm: Double = 1
+    }
+
+    /// How puncta are planted: random Moffat puncta only, or in addition engineered 3×3 plateaus (exact R and G at
+    /// the maximum after the 3×3 median) at the ROI edge, at class boundaries and below redMinimum.
+    enum SpotPlan: Sendable {
+        case random
+        /// Per cell one plateau with R = 2·G exactly (with rThresh = 2 − 1 ulp: R > G·rThresh by one ulp).
+        case randomPlusRatioTies
+        /// Edge and tie cases (see `engineeredSpots`).
+        case edges
     }
 
     /// Kinds of planted puncta, cycled per cell.
@@ -45,6 +61,16 @@ enum FixtureGenerator {
         /// auto-QC parameters for this fixture (two fixtures use non-default values, which also exercises the
         /// macro's number → text conversion of σ and the prominence).
         var puncta: PunctaParameters
+        /// Cytoplasm profile: red = (5 + cytoRed·c)·intensity, green = (4 + cytoGreen·c)·intensity, c = 150·fall·edge·seam,
+        /// fall = fallFloor + (1 − fallFloor) / (1 + t + t²/2), t = (r − 1)·falloff (r: radius in nucleus units).
+        var cytoRed = 0.5
+        var cytoGreen = 0.35
+        var falloff = 0.9
+        var fallFloor = 0.45
+        var plan: SpotPlan = .random
+        /// "ground-truth": the macro and Odak get `cells.rle`; "segmentation": the end-to-end chain — Fiji gets
+        /// CellProfiler's cells from the same workflow run, Odak uses its own segmentation.
+        var punctaCells = "ground-truth"
     }
 
     static let specs: [Spec] = [
@@ -93,6 +119,64 @@ enum FixtureGenerator {
              punctaPerCell: 4, minSpotDistance: 5, intensity: 4, punctumAmplitude: 700, punctumScale: 1.3,
              noise: 9,
              puncta: PunctaParameters(spotSizeMicrons: 1.0, peakNstd: 2.5, redMinimumSD: 1.75, rThresh: 2)),
+        // Six touching nuclei pairs in rows (declumping, propagation between neighbours), a nucleus with a hole, one too
+        // small and one too large for the 8–40 µm range, nuclei crossing the left and right borders; rThresh one ulp
+        // below 2 with an R = 2·G plateau per cell (R > G·rThresh by one ulp).
+        Spec(name: "packed", description: "Rows of touching nuclei and cells, a ring nucleus, size-filtered nuclei, border nuclei (0.5 µm/px).",
+             seed: 71, width: 224, height: 224, pixelSizeMicrons: 0.5,
+             cells: [CellSpec(cx: 20, cy: 35, a: 12, b: 10, direction: (1, 0.1), cellScale: 1.6),
+                     CellSpec(cx: 44, cy: 36, a: 12, b: 10, direction: (1, -0.1), cellScale: 1.6),
+                     CellSpec(cx: 68, cy: 34, a: 12, b: 11, direction: (1, 0.2), cellScale: 1.6),
+                     CellSpec(cx: 92, cy: 36, a: 12, b: 10, direction: (1, 0), cellScale: 1.6),
+                     CellSpec(cx: 216, cy: 36, a: 13, b: 10, direction: (1, 0.2), cellScale: 1.6),
+                     CellSpec(cx: 4, cy: 98, a: 12, b: 10, direction: (0.2, 1), cellScale: 1.6),
+                     CellSpec(cx: 58, cy: 96, a: 14, b: 12, direction: (1, 0.3), cellScale: 1.6, hole: 0.45),
+                     CellSpec(cx: 112, cy: 96, a: 12, b: 10, direction: (1, 0.1), cellScale: 1.6),
+                     CellSpec(cx: 136, cy: 97, a: 12, b: 10, direction: (1, -0.2), cellScale: 1.6),
+                     CellSpec(cx: 160, cy: 95, a: 12, b: 11, direction: (1, 0), cellScale: 1.6),
+                     CellSpec(cx: 30, cy: 160, a: 12, b: 10, direction: (1, 0.2), cellScale: 1.6),
+                     CellSpec(cx: 54, cy: 161, a: 12, b: 10, direction: (1, 0), cellScale: 1.6),
+                     CellSpec(cx: 96, cy: 170, a: 4.5, b: 4.5, direction: (1, 0), cellScale: 3.0),
+                     CellSpec(cx: 172, cy: 172, a: 44, b: 44, direction: (1, 0), cellScale: 1.15)],
+             punctaPerCell: 3, minSpotDistance: 7, intensity: 12, punctumAmplitude: 2000, punctumScale: 1.5,
+             noise: 7, puncta: PunctaParameters(spotSizeMicrons: 0.5, rThresh: 1.9999999999999998),
+             plan: .randomPlusRatioTies),
+        // Engineered plateaus: maxima on / 1 px inside / 1 px outside an ROI edge, on both sides of the boundary between
+        // touching cells, R − G·rThresh ∈ {+1 ulp, −1, +1 − 1 ulp…} (rThresh one ulp above 2: R = 2·G is 1 ulp below),
+        // R = ⌊redMinimum⌋ and ⌈redMinimum⌉, ≥ 20 black spots; cell 3 has no puncta and a dim cytoplasm (zero maxima);
+        // cell 6 crosses the right border. Darker outer cytoplasm so black spots are still maxima.
+        Spec(name: "edges", description: "Engineered maxima at ROI edges, class-boundary values, black spots, a cell without maxima (0.5 µm/px).",
+             seed: 89, width: 192, height: 192, pixelSizeMicrons: 0.5,
+             cells: [CellSpec(cx: 45, cy: 50, a: 12, b: 10, direction: (1, 0.2), cellScale: 2.0),
+                     CellSpec(cx: 93, cy: 52, a: 12, b: 10, direction: (1, -0.2), cellScale: 2.2),
+                     CellSpec(cx: 158, cy: 45, a: 11, b: 9, direction: (1, 0.4), cellScale: 2.0, puncta: 0, cytoplasm: 0.15),
+                     CellSpec(cx: 48, cy: 140, a: 13, b: 10, direction: (1, 0.1), cellScale: 2.0),
+                     CellSpec(cx: 100, cy: 146, a: 12, b: 10, direction: (1, -0.3), cellScale: 2.1),
+                     CellSpec(cx: 178, cy: 138, a: 12, b: 10, direction: (0.3, 1), cellScale: 2.0)],
+             punctaPerCell: 0, minSpotDistance: 7, intensity: 12, punctumAmplitude: 2000, punctumScale: 1.5,
+             noise: 6, puncta: PunctaParameters(spotSizeMicrons: 0.5, rThresh: 2.0000000000000004),
+             cytoRed: 0.8, cytoGreen: 0.5, falloff: 2.0, fallFloor: 0.15, plan: .edges),
+        // A realistic Leica SP8 40× pixel (145.45 µm / 1024 px) with the macro's default parameters (spotSize 0.1 µm,
+        // σ₁ ≈ 0.704 px); nucleus range 56–282 px (lower-resolution maxima factor 10/56).
+        Spec(name: "sp8", description: "Realistic SP8 pixel size 0.142045… µm, macro defaults (spotSize 0.1 µm).",
+             seed: 97, width: 320, height: 320, pixelSizeMicrons: 0.14204545454545456,
+             cells: [CellSpec(cx: 82, cy: 84, a: 38, b: 31, direction: (1, 0.3), cellScale: 1.55),
+                     CellSpec(cx: 238, cy: 80, a: 36, b: 32, direction: (0.4, 1), cellScale: 1.55),
+                     CellSpec(cx: 84, cy: 238, a: 40, b: 30, direction: (1, -0.2), cellScale: 1.5),
+                     CellSpec(cx: 236, cy: 236, a: 37, b: 33, direction: (1, 1), cellScale: 1.55)],
+             punctaPerCell: 20, minSpotDistance: 6, intensity: 12, punctumAmplitude: 2000, punctumScale: 1.0,
+             noise: 6, puncta: PunctaParameters()),
+        // End to end: the macro gets CellProfiler's cells from the same workflow run, Odak uses its own segmentation.
+        Spec(name: "chain", description: "End-to-end: puncta counted in segmented cells (Fiji: CellProfiler's; Odak: its own) (0.5 µm/px).",
+             seed: 101, width: 192, height: 192, pixelSizeMicrons: 0.5,
+             cells: [CellSpec(cx: 48, cy: 50, a: 13, b: 10, direction: (1, 0.2), cellScale: 2.0),
+                     CellSpec(cx: 96, cy: 56, a: 12, b: 10, direction: (12, 5), cellScale: 2.0),
+                     CellSpec(cx: 152, cy: 48, a: 12, b: 11, direction: (0.3, 1), cellScale: 2.0),
+                     CellSpec(cx: 50, cy: 140, a: 13, b: 11, direction: (1, -0.3), cellScale: 1.9),
+                     CellSpec(cx: 100, cy: 142, a: 12, b: 10, direction: (1, 0.4), cellScale: 2.0),
+                     CellSpec(cx: 150, cy: 145, a: 12, b: 10, direction: (1, 0), cellScale: 2.0)],
+             punctaPerCell: 6, minSpotDistance: 8, intensity: 12, punctumAmplitude: 2000, punctumScale: 1.5,
+             noise: 6, puncta: PunctaParameters(spotSizeMicrons: 0.5), punctaCells: "segmentation"),
     ]
 
     struct Output {
@@ -101,9 +185,10 @@ enum FixtureGenerator {
         let green: [UInt16]
         let nuclei: [UInt16]
         let cellLabels: [Int32]
+        let engineered: [EngineeredSpot]
     }
 
-    static func make(_ spec: Spec) -> Output {
+    static func make(_ spec: Spec) throws -> Output {
         let width = spec.width, height = spec.height, n = width * height
         var dapi = [Double](repeating: 0, count: n)
         var red = [Double](repeating: 0, count: n)
@@ -132,7 +217,8 @@ enum FixtureGenerator {
                     let v = -(x - c.cx) * sn + (y - c.cy) * cs
                     let rn = ((u / c.a) * (u / c.a) + (v / c.b) * (v / c.b)).squareRoot()
                     let clamped = min(rn, 1)
-                    let value = 200 * (1 - 0.25 * clamped * clamped) * smooth((rn - 1) * min(c.a, c.b), 1.5)
+                    var value = 200 * (1 - 0.25 * clamped * clamped) * smooth((rn - 1) * min(c.a, c.b), 1.5)
+                    if c.hole > 0 { value *= 1 - smooth((rn - c.hole) * min(c.a, c.b), 1.5) }
                     if value > nucleusMax { nucleusMax = value }
                     let ca = c.a * c.cellScale, cb = c.b * c.cellScale
                     let rc = ((u / ca) * (u / ca) + (v / cb) * (v / cb)).squareRoot()
@@ -153,20 +239,20 @@ enum FixtureGenerator {
                     let c = spec.cells[owner]
                     let radius = min(c.a, c.b) * c.cellScale
                     let edge = smooth((rMin - 1) * radius, 6)
-                    let t = max(ownerRn - 1, 0) * 0.9
-                    let fall = 0.45 + 0.55 / (1 + t + t * t / 2)
+                    let t = max(ownerRn - 1, 0) * spec.falloff
+                    let fall = spec.fallFloor + (1 - spec.fallFloor) / (1 + t + t * t / 2)
                     var seam = 1.0
                     if rSecond.isFinite {
                         let z = (rSecond - rMin) * radius / 1.2
                         seam = 1 - 0.85 / (1 + z * z + z * z * z * z / 2)
                     }
-                    cyto = 150 * fall * edge * seam
+                    cyto = 150 * fall * edge * seam * c.cytoplasm
                 }
                 dapi[i] = (12 + nucleusMax) * spec.intensity
                 // Diffuse cytoplasm at about half the puncta's contrast, with soft edges (6 px): sharp, bright cell
                 // edges would make a DoG ridge around every cell that joins all its puncta into one maximum.
-                red[i] = (5 + 0.5 * cyto) * spec.intensity
-                green[i] = (4 + 0.35 * cyto) * spec.intensity
+                red[i] = (5 + spec.cytoRed * cyto) * spec.intensity
+                green[i] = (4 + spec.cytoGreen * cyto) * spec.intensity
             }
         }
 
@@ -192,7 +278,8 @@ enum FixtureGenerator {
             }
             guard !pixels.isEmpty else { continue }
             var count = 0, attempts = 0
-            while count < spec.punctaPerCell && attempts < 500 {
+            let wanted = spec.cells[Int(cell) - 1].puncta ?? spec.punctaPerCell
+            while count < wanted && attempts < 500 {
                 attempts += 1
                 let i = pixels[Int(rng.uniform() * Double(pixels.count))]
                 let x = i % width, y = i / width
@@ -234,7 +321,13 @@ enum FixtureGenerator {
                 return UInt16(min(max((v + noise + 0.5).rounded(.down), 0), 65535))
             }
         }
-        let redOut = finish(red), greenOut = finish(green), dapiOut = finish(dapi)
+        var redOut = finish(red), greenOut = finish(green)
+        let dapiOut = finish(dapi)
+        var engineered: [EngineeredSpot] = []
+        if spec.plan != .random {
+            engineered = engineeredSpots(spec, owner: cellOwner, radius: cellRadius, avoid: placed, rng: &rng)
+            try applyPlateaus(&engineered, spec: spec, owner: cellOwner, red: &redOut, green: &greenOut)
+        }
 
         let p = spec.puncta
         var seg = SegmentationParameters()
@@ -244,6 +337,7 @@ enum FixtureGenerator {
             format: FixtureManifest.formatName, name: spec.name, description: spec.description,
             width: width, height: height, pixelSizeMicrons: spec.pixelSizeMicrons,
             planes: .init(red: "red.u16", green: "green.u16", nuclei: "nuclei.u16"), cells: "cells.rle",
+            punctaCells: spec.punctaCells,
             puncta: .init(spotSizeMicrons: p.spotSizeMicrons, peakNstd: p.peakNstd, redMinimumSD: p.redMinimumSD,
                           rThresh: p.rThresh),
             segmentation: .init(nucleusDiameterMicrons: [seg.nucleusDiameterMicrons.lowerBound,
@@ -252,7 +346,8 @@ enum FixtureGenerator {
                                 propagationLambda: seg.propagationLambda, discardBorderNuclei: seg.discardBorderNuclei),
             imagej: .init(file: "imagej.tif", greenChannel: 1, redChannel: 2, nucleiChannel: 3),
             cellprofiler: .init(folder: "cellprofiler", nuclei: "dapi.tif", red: "rfp.tif", green: "gfp.tif"))
-        return Output(manifest: manifest, red: redOut, green: greenOut, nuclei: dapiOut, cellLabels: cellOwner)
+        return Output(manifest: manifest, red: redOut, green: greenOut, nuclei: dapiOut, cellLabels: cellOwner,
+                      engineered: engineered)
     }
 
     /// Writes one fixture folder: Odak's raw format, the ImageJ hyperstack and the CellProfiler TIFFs.
@@ -266,14 +361,17 @@ enum FixtureGenerator {
         try FixtureIO.planeData(out.nuclei).write(to: dir.appendingPathComponent(m.planes.nuclei))
         try FixtureIO.write(FixtureIO.rle(out.cellLabels, width: m.width, height: m.height),
                             to: dir.appendingPathComponent(m.cells))
-        guard TIFFWriter.pixelSizeReadBack(m.pixelSizeMicrons) == m.pixelSizeMicrons else {
-            throw FixtureError.invalid("pixel size \(m.pixelSizeMicrons) does not survive the TIFF resolution rational")
+        if !out.engineered.isEmpty {
+            try FixtureIO.write(engineeredCSV(out.engineered), to: dir.appendingPathComponent("engineered.csv"))
         }
+        // The TIFF resolution rational is only approximate for most pixel sizes (e.g. 0.142045… µm); the driver sets
+        // the exact calibration with setVoxelSize and checks it.
         // ImageJ channel order: 1 green, 2 red, 3 nuclei (the macro's defaults grnCh = 1, redCh = 2).
         try TIFFWriter.imageJHyperstack(planes: [out.green, out.red, out.nuclei], width: m.width, height: m.height,
                                         pixelSizeMicrons: m.pixelSizeMicrons)
             .write(to: dir.appendingPathComponent(m.imagej.file))
         let cp = dir.appendingPathComponent(m.cellprofiler.folder)
+        // CellProfiler's TIFFs are written by `generate` but not committed (identical to the raw planes).
         try TIFFWriter.plain(out.nuclei, width: m.width, height: m.height).write(to: cp.appendingPathComponent(m.cellprofiler.nuclei))
         try TIFFWriter.plain(out.red, width: m.width, height: m.height).write(to: cp.appendingPathComponent(m.cellprofiler.red))
         try TIFFWriter.plain(out.green, width: m.width, height: m.height).write(to: cp.appendingPathComponent(m.cellprofiler.green))

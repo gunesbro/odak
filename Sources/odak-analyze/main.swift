@@ -14,10 +14,15 @@ enum OdakAnalyze {
             case "generate" where args.count == 3:
                 let root = URL(fileURLWithPath: args[2])
                 for spec in FixtureGenerator.specs {
-                    let output = FixtureGenerator.make(spec)
+                    let output = try FixtureGenerator.make(spec)
                     try FixtureGenerator.write(output, to: root.appendingPathComponent(spec.name))
+                    let kinds = FixtureGenerator.EngineeredKind.allCases.compactMap { k -> String? in
+                        let n = output.engineered.filter { $0.kind == k }.count
+                        return n > 0 ? "\(k.rawValue) \(n)" : nil
+                    }
                     print("\(spec.name): \(output.manifest.width)x\(output.manifest.height), "
-                          + "\(Set(output.cellLabels.filter { $0 > 0 }).count) cells")
+                          + "\(Set(output.cellLabels.filter { $0 > 0 }).count) cells"
+                          + (kinds.isEmpty ? "" : "; engineered: " + kinds.joined(separator: ", ")))
                 }
                 return 0
             case "analyze" where args.count == 4:

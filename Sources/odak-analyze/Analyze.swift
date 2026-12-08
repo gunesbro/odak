@@ -23,9 +23,25 @@ enum AnalyzeCommand {
         let nuclei = try FixtureIO.readPlane(dir.appendingPathComponent(m.planes.nuclei), width: m.width, height: m.height)
         let labels = try FixtureIO.readRLE(dir.appendingPathComponent(m.cells))
         guard labels.width == m.width, labels.height == m.height else { throw FixtureError.invalid("cells.rle size") }
-        let cells = FixtureIO.cellMasks(labels.labels, width: m.width, height: m.height)
 
-        // Puncta: the validating entry point the app's service uses.
+        // Cells: nuclei (IdentifyPrimaryObjects port) → propagation (IdentifySecondaryObjects port), automatic run.
+        let sp = m.segmentationParameters
+        let pixelRange = sp.nucleusDiameterPixels(pixelSizeMicrons: m.pixelSizeMicrons)
+        guard [pixelRange.lowerBound, pixelRange.upperBound] == m.segmentation.nucleusDiameterPixels else {
+            throw FixtureError.invalid("diameter range \(pixelRange) px differs from the manifest's \(m.segmentation.nucleusDiameterPixels)")
+        }
+        let nucleiResult = Segmentation.nuclei(nuclei, pixelSizeMicrons: m.pixelSizeMicrons, sp, isCancelled: { false })
+        let cytoplasm = Segmentation.cytoplasmImage(red: red, green: green)
+        let cellResult = Segmentation.cells(nuclei: nucleiResult, cytoplasm: cytoplasm, sp)
+        let cellLabels = cellResult.cells.labelMap(width: m.width, height: m.height)
+
+        // Puncta in the ground-truth cells, or (end-to-end fixture) in Odak's own segmented cells.
+        let cells: [CellMask]
+        switch m.punctaCells {
+        case "ground-truth": cells = FixtureIO.cellMasks(labels.labels, width: m.width, height: m.height)
+        case "segmentation": cells = cellResult.cells.sorted { $0.id < $1.id }
+        default: throw FixtureError.invalid("unknown punctaCells \(m.punctaCells)")
+        }
         let p = m.punctaParameters
         let detected = try Puncta.detect(red: red, green: green, cells: cells, pixelWidthMicrons: m.pixelSizeMicrons,
                                          pixelHeightMicrons: m.pixelSizeMicrons, z: 0, parameters: p,
@@ -46,21 +62,12 @@ enum AnalyzeCommand {
                                     FixtureText.exact(redMinimum), String(format: "%.9f", redMinimum)]
             rows += fields.joined(separator: ",") + "\n"
         }
-
-        // Cells: nuclei (IdentifyPrimaryObjects port) → propagation (IdentifySecondaryObjects port), automatic run.
-        let sp = m.segmentationParameters
-        let pixelRange = sp.nucleusDiameterPixels(pixelSizeMicrons: m.pixelSizeMicrons)
-        guard [pixelRange.lowerBound, pixelRange.upperBound] == m.segmentation.nucleusDiameterPixels else {
-            throw FixtureError.invalid("diameter range \(pixelRange) px differs from the manifest's \(m.segmentation.nucleusDiameterPixels)")
-        }
-        let nucleiResult = Segmentation.nuclei(nuclei, pixelSizeMicrons: m.pixelSizeMicrons, sp, isCancelled: { false })
-        let cytoplasm = Segmentation.cytoplasmImage(red: red, green: green)
-        let cellResult = Segmentation.cells(nuclei: nucleiResult, cytoplasm: cytoplasm, sp)
-        let cellLabels = cellResult.cells.labelMap(width: m.width, height: m.height)
+        let classCounts = [SpotClass.red, .yellow, .black].map { c in "\(c.rawValue) \(detected.spots.filter { $0.cls == c }.count)" }
 
         let info = """
         fixture: \(m.name) \(m.width)x\(m.height) pixel \(FixtureText.exact(m.pixelSizeMicrons)) µm
-        puncta: spots \(detected.spots.count) in \(cells.count) cells; DoG SD \(FixtureText.exact(detected.dogStandardDeviation)); \
+        puncta (\(m.punctaCells) cells): spots \(detected.spots.count) in \(cells.count) cells \
+        (\(classCounts.joined(separator: ", "))); DoG SD \(FixtureText.exact(detected.dogStandardDeviation)); \
         prominence \(FixtureText.exact(detected.prominence))
         nuclei: \(nucleiResult.nuclei.count) (diameter \(pixelRange.lowerBound)-\(pixelRange.upperBound) px); \
         Otsu threshold \(FixtureText.exact(nucleiResult.threshold)) raw = \(FixtureText.exact(nucleiResult.threshold / 65535)) of 65535
