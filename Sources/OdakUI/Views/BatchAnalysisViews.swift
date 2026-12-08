@@ -114,7 +114,7 @@ struct BatchAnalyzePanel: View {
         guard same else { return l10n["Sizes, channels or slices differ between series"] }
         var parts = ["\(first.width) × \(first.height)", l10n.format("%lld channels", first.channels.count)]
         if first.depth > 1 { parts.append(l10n.format("%lld slices", first.depth)) }
-        if bits > 0 { parts.append(l10n.format("%lld-bit", bits)) }
+        if bits > 0 { parts.append(l10n.format("%lld-bit (bit depth)", bits)) }
         return parts.joined(separator: " · ")
     }
 
@@ -164,7 +164,7 @@ private struct BatchRunningButton: View {
         let c = job.counts
         Button { batch.showProgress = true } label: {
             HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
+                BatchItemRing(fraction: job.fraction, size: 13, lineWidth: 2)
                 Text(l10n.format("Analysing… %@ of %@", l10n.count(c.finished, .possessive), l10n.count(c.total, .ablative)))
             }
             .frame(maxWidth: .infinity)
@@ -297,10 +297,14 @@ struct BatchAnalysisPopover: View {
         .controlSize(.small)
     }
 
+    /// BatchAnalysisDone board. All analysed: Done and Open Results. With a warning, a skipped or failed series or after
+    /// a cancel: Copy Details on the left, Open Series (the first such series) and Open Results; no Done (the result
+    /// stays in the toolbar until the next batch). Export CSV… (not on the board) sits on the left in both.
     private func finishedButtons(_ c: BatchAnalysisCounts) -> some View {
         let problem = job.items.first { $0.status == .skipped || $0.status == .failed || !$0.warnings.isEmpty }
-        let secondary = HStack(spacing: 8) {
-            if problem != nil {
+        let flagged = problem != nil || job.state == .cancelled
+        let leading = HStack(spacing: 8) {
+            if flagged {
                 Button(l10n["Copy Details"]) {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(details, forType: .string)
@@ -311,10 +315,12 @@ struct BatchAnalysisPopover: View {
                 .buttonStyle(.borderless).foregroundStyle(Color.accentColor)
                 .disabled(c.done == 0)
         }
-        let primary = HStack(spacing: 8) {
-            Button(l10n["Done (batch analysis)"]) {
-                window.jobs.dismiss(job)
-                close()
+        let trailing = HStack(spacing: 8) {
+            if !flagged {
+                Button(l10n["Done (batch analysis)"]) {
+                    window.jobs.dismiss(job)
+                    close()
+                }
             }
             if let problem {
                 Button(l10n["Open Series"]) {
@@ -329,11 +335,12 @@ struct BatchAnalysisPopover: View {
             .keyboardShortcut(.defaultAction)
             .disabled(c.done == 0)
         }
+        // One row as on the board; two when the words don't fit (Turkish).
         return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { secondary; Spacer(minLength: 4); primary }
+            HStack(spacing: 8) { leading; Spacer(minLength: 4); trailing }
             VStack(alignment: .trailing, spacing: 8) {
-                secondary.frame(maxWidth: .infinity, alignment: .leading)
-                primary
+                leading.frame(maxWidth: .infinity, alignment: .leading)
+                trailing
             }
         }
         .controlSize(.small)
@@ -409,7 +416,7 @@ struct BatchAnalysisItemRow: View {
         HStack(alignment: .top, spacing: 9) {
             Group {
                 if item.status == .running {
-                    ProgressView().controlSize(.mini)
+                    BatchItemRing(fraction: item.progress?.fraction ?? 0, size: 12.4, lineWidth: 2.2)
                 } else {
                     Image(systemName: style.name).foregroundStyle(style.color)
                 }
@@ -479,11 +486,11 @@ struct BatchAnalysisItemRow: View {
 
     static func symbol(_ item: BatchAnalysisItem) -> (name: String, color: Color) {
         switch item.status {
-        case .queued: return ("clock", .secondary)
-        case .running: return ("circle.dotted", .accentColor)
-        case .done: return item.warnings.isEmpty ? ("checkmark.circle.fill", .green)
-                                                 : ("exclamationmark.triangle.fill", .orange)
-        case .skipped, .failed: return ("xmark.circle.fill", .red)
+        case .queued: return ("circle.dashed", .secondary)
+        case .running: return ("circle.dashed", .accentColor)
+        case .done: return item.warnings.isEmpty ? ("checkmark.circle", .green)
+                                                 : ("exclamationmark.triangle", .orange)
+        case .skipped, .failed: return ("xmark.circle", .red)
         case .cancelled: return ("xmark.circle", .secondary)
         }
     }
@@ -493,19 +500,22 @@ struct BatchAnalysisItemRow: View {
                        l10n: L10n) -> String? {
         switch item.status {
         case .done:
-            guard let warning = item.warnings.first else { return nil }
-            switch warning {
-            case let .saturated(channel, percent):
-                let name = AnalysisText.channelRoleName(channel, roles: roles ?? ChannelRoles(), l10n: l10n)
-                return l10n.format("%@ %@ saturated — counts may be underestimated", name,
-                                   AnalysisText.percent(percent, l10n: l10n))
-            case .outOfFocus:
-                return l10n.format("Slice %lld looks out of focus", (item.slice ?? 0) + 1)
-            case .noPuncta:
-                return l10n.format("No puncta found on slice %lld", (item.slice ?? 0) + 1)
-            case .noCells:
-                return nil
+            // Every warning (owner ruling: a saturated channel and an out-of-focus slice are both flagged).
+            let lines = item.warnings.compactMap { warning -> String? in
+                switch warning {
+                case let .saturated(channel, percent):
+                    let name = AnalysisText.channelRoleName(channel, roles: roles ?? ChannelRoles(), l10n: l10n)
+                    return l10n.format("%@ %@ saturated — counts may be underestimated", name,
+                                       AnalysisText.percent(percent, l10n: l10n))
+                case .outOfFocus:
+                    return l10n.format("Slice %lld looks out of focus", (item.slice ?? 0) + 1)
+                case .noPuncta:
+                    return l10n.format("No puncta found on slice %lld", (item.slice ?? 0) + 1)
+                case .noCells:
+                    return nil
+                }
             }
+            return lines.isEmpty ? nil : lines.joined(separator: "\n")
         case .skipped:
             let action = l10n["Open it and mark cells by click or drawing."]
             if item.error == .noNuclearChannel { return l10n["No nuclear channel."] + " " + action }
@@ -605,5 +615,23 @@ private struct TileBadge: View {
             .background(Color.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .padding(8)
             .accessibilityElement(children: .combine)
+    }
+}
+
+/// The board's small progress ring (a running series, the disabled "Analysing…" button).
+struct BatchItemRing: View {
+    let fraction: Double
+    let size: CGFloat
+    let lineWidth: CGFloat
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(Color.secondary.opacity(0.35), lineWidth: lineWidth)
+            Circle().trim(from: 0, to: CGFloat(min(1, max(0.04, fraction))))
+                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: lineWidth, lineCap: .butt))
+                .rotationEffect(.degrees(-90))
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
 }

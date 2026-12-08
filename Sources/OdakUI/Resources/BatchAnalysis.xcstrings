@@ -83,6 +83,22 @@
         }
       }
     },
+    "%lld-bit (bit depth)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld-bit"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld-bit"
+          }
+        }
+      }
+    },
     "1 warning": {
       "localizations": {
         "tr": {
