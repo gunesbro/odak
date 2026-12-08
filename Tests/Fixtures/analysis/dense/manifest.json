@@ -1,0 +1,14 @@
+{
+  "format": "odak-analysis-fixture/1",
+  "name": "dense",
+  "description": "Nine cells on a jittered grid, many close puncta (0.5 µm/px).",
+  "width": 192,
+  "height": 192,
+  "pixelSizeMicrons": 0.5,
+  "planes": { "red": "red.u16", "green": "green.u16", "nuclei": "nuclei.u16" },
+  "cells": "cells.rle",
+  "puncta": { "spotSizeMicrons": 0.45, "peakNstd": 1.5, "redMinimumSD": 1.5, "rThresh": 1.8 },
+  "segmentation": { "nucleusDiameterMicrons": [8, 40], "nucleusDiameterPixels": [16, 80], "propagationLambda": 0.05, "discardBorderNuclei": true },
+  "imagej": { "file": "imagej.tif", "greenChannel": 1, "redChannel": 2, "nucleiChannel": 3 },
+  "cellprofiler": { "folder": "cellprofiler", "nuclei": "dapi.tif", "red": "rfp.tif", "green": "gfp.tif" }
+}
