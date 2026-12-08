@@ -1,0 +1,450 @@
+import SwiftUI
+import AppKit
+import LIFAnalysis
+import OdakCore
+
+// v1.1 Task D2: the red/green threshold helper (RatioHelper board). A popover from the Analyze tab's Adjust… glyph:
+// a histogram of the detected puncta's mRFP / GFP ratios (log axis 0.1…10) with a draggable threshold, a slider,
+// a crop of one cell whose spots recolour live, the counts, and Confirm (stored in the preset, owner decision 2).
+// Dragging re-classifies the analysis through `OpenDocument.reclassify` (one "Change Threshold" undo step).
+
+/// The puncta's ratios for the helper (pure; tested). Black (dim) spots are left out: rThresh never changes them.
+struct RatioHistogram: Equatable, Sendable {
+    static let binCount = 40
+    /// The axis: 10^-1 … 10^1.
+    static let minimum = 0.1
+    static let maximum = 10.0
+
+    /// mRFP and GFP of every yellow or red-only spot.
+    let red: [Double]
+    let green: [Double]
+    /// Spots per bin of the log axis (ratios beyond the axis in the end bins; G = 0 in the last).
+    let bins: [Int]
+    let black: Int
+
+    init(_ spots: [Spot]) {
+        var red: [Double] = [], green: [Double] = [], black = 0
+        var bins = [Int](repeating: 0, count: Self.binCount)
+        for spot in spots {
+            if spot.cls == .black {
+                black += 1
+                continue
+            }
+            red.append(Double(spot.red))
+            green.append(Double(spot.green))
+            bins[Self.bin(Self.ratio(red: Double(spot.red), green: Double(spot.green)))] += 1
+        }
+        self.red = red
+        self.green = green
+        self.bins = bins
+        self.black = black
+    }
+
+    var count: Int { red.count }
+
+    static func ratio(red: Double, green: Double) -> Double { green > 0 ? red / green : .infinity }
+
+    /// 0…1 along the log axis (clamped).
+    static func position(_ ratio: Double) -> Double {
+        guard ratio > 0 else { return 0 }
+        guard ratio.isFinite else { return 1 }
+        return min(1, max(0, (log10(ratio) + 1) / 2))
+    }
+
+    static func bin(_ ratio: Double) -> Int { min(binCount - 1, max(0, Int((position(ratio) * Double(binCount)).rounded(.down)))) }
+
+    /// The ratio at the middle of bin `k`.
+    static func binCenter(_ k: Int) -> Double { pow(10, (Double(k) + 0.5) / Double(binCount) * 2 - 1) }
+
+    /// A threshold as the helper sets it: two decimals, within the axis.
+    static func rounded(_ r: Double) -> Double {
+        guard r.isFinite else { return maximum }
+        return min(maximum, max(minimum, (r * 100).rounded() / 100))
+    }
+
+    /// The threshold at `x` (0…1) along the axis.
+    static func threshold(atPosition x: Double) -> Double { rounded(pow(10, min(1, max(0, x)) * 2 - 1)) }
+
+    /// Yellow and red-only at threshold `r`, as `Puncta.classify` decides (R > G × r → red-only).
+    func counts(threshold r: Double) -> (yellow: Int, red: Int) {
+        var n = 0
+        for i in red.indices where red[i] > green[i] * r { n += 1 }
+        return (red.count - n, n)
+    }
+
+    /// Spots whose class differs between thresholds `a` and `b`.
+    func changed(from a: Double, to b: Double) -> Int {
+        var n = 0
+        for i in red.indices where (red[i] > green[i] * a) != (red[i] > green[i] * b) { n += 1 }
+        return n
+    }
+}
+
+/// A crop of the image around one cell and its spots, recoloured with the threshold.
+struct RatioPreview {
+    let image: CGImage
+    /// The crop in image pixels.
+    let rect: CGRect
+    let cell: Int
+    /// Spot centre (image pixels), mRFP, GFP.
+    let spots: [(point: CGPoint, red: Double, green: Double)]
+}
+
+@MainActor
+final class RatioHelperModel: ObservableObject {
+    @Published var isPresented = false
+    @Published private(set) var threshold = 2.0
+    @Published private(set) var histogram = RatioHistogram([])
+    /// The threshold when the helper opened (Cancel goes back to it, "changed class vs." compares with it).
+    private(set) var original = 2.0
+    private(set) var series = 0
+    private(set) var slice = 0
+    private(set) var presetName = ""
+    /// The preset's threshold is not confirmed yet (the first-use note shows).
+    private(set) var firstUse = false
+    private(set) var hasAnalysis = false
+    private(set) var preview: RatioPreview?
+    weak var analysis: AnalysisModel?
+
+    /// The macro's default, for Reset.
+    static let defaultThreshold = 2.0
+
+    /// Opens the helper on the series on screen (`delayed`: after the inspector has switched to the tab).
+    func present(delayed: Bool = false) {
+        prepare()
+        guard delayed else {
+            isPresented = true
+            return
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            self?.isPresented = true
+        }
+    }
+
+    func prepare() {
+        guard let analysis, let doc = analysis.document else { return }
+        series = doc.selectedSeries
+        let current = doc.analysis(for: series)
+        hasAnalysis = current != nil
+        histogram = RatioHistogram(current?.spots ?? [])
+        original = current?.parameters.rThresh ?? analysis.draftParameters?.rThresh ?? analysis.preset.puncta.rThresh
+        threshold = original
+        slice = current?.z ?? doc.z
+        presetName = analysis.preset.name
+        firstUse = !analysis.preset.rThreshConfirmed
+        preview = current.flatMap { makePreview($0, doc: doc) }
+    }
+
+    /// The selected cell (else the one with most puncta) cropped from the composite on screen.
+    private func makePreview(_ a: SeriesAnalysis, doc: OpenDocument) -> RatioPreview? {
+        guard let analysis, let window = analysis.window, analysis.overlay.placement == .shown,
+              doc.viewMode == .composite, let image = window.canvas.image, a.width > 0, a.height > 0 else { return nil }
+        let counts = a.countsByCell
+        func puncta(_ cell: CellRecord) -> Int { counts[cell.id].map { $0.yellow + $0.red } ?? 0 }
+        let chosen = analysis.editing.selection.first.flatMap { a.cell($0) } ?? a.cells.max { puncta($0) < puncta($1) }
+        guard let cell = chosen, !cell.bounds.isEmpty else { return nil }
+        let side = min(CGFloat(max(cell.bounds.width, cell.bounds.height)) * 1.15 + 8, CGFloat(min(a.width, a.height)))
+        let cx = CGFloat(cell.bounds.minX + cell.bounds.maxX) / 2, cy = CGFloat(cell.bounds.minY + cell.bounds.maxY) / 2
+        let x = min(max(cx - side / 2, 0), CGFloat(a.width) - side), y = min(max(cy - side / 2, 0), CGFloat(a.height) - side)
+        let rect = CGRect(x: x, y: y, width: side, height: side)
+        let sx = CGFloat(image.width) / CGFloat(a.width), sy = CGFloat(image.height) / CGFloat(a.height)
+        guard let crop = image.cropping(to: CGRect(x: rect.minX * sx, y: rect.minY * sy, width: side * sx,
+                                                   height: side * sy).integral) else { return nil }
+        let spots = a.spots.compactMap { s -> (point: CGPoint, red: Double, green: Double)? in
+            let p = CGPoint(x: Double(s.x) + 0.5, y: Double(s.y) + 0.5)
+            guard s.cls != .black, rect.contains(p) else { return nil }
+            return (p, Double(s.red), Double(s.green))
+        }
+        return RatioPreview(image: crop, rect: rect, cell: cell.id, spots: spots)
+    }
+
+    /// Sets the threshold and re-classifies the analysis at once (the overlay and counts recolour live).
+    func setThreshold(_ r: Double) {
+        let value = RatioHistogram.rounded(r)
+        guard value != threshold else { return }
+        threshold = value
+        apply(value)
+    }
+
+    func reset() { setThreshold(Self.defaultThreshold) }
+
+    private func apply(_ value: Double) {
+        guard let analysis else { return }
+        if let doc = analysis.document, doc.selectedSeries == series, let current = doc.analysis(for: series) {
+            var p = current.parameters
+            p.rThresh = value
+            _ = try? doc.reclassify(series: series, parameters: p)
+        }
+        analysis.setValue(value, for: .ratio)
+    }
+
+    /// Confirm: keeps the threshold and stores it, confirmed, in the preset.
+    func confirm() {
+        guard let analysis else { return }
+        analysis.presetStore.confirmRThreshold(threshold, forPreset: presetName)
+        analysis.reloadPresets()
+        isPresented = false
+    }
+
+    /// Cancel: back to the threshold the helper opened with.
+    func cancel() {
+        if threshold != original {
+            threshold = original
+            apply(original)
+        }
+        isPresented = false
+    }
+}
+
+extension WindowModel {
+    /// The red/green threshold helper (Adjust…, and the first explicit Analyze with an unconfirmed preset).
+    func showRatioHelper() {
+        guard document != nil, !isMultiSelect else { return }
+        let switching = inspectorTab != .analyze || !showInspector
+        inspectorTab = .analyze
+        showInspector = true
+        analysis.ratioHelper.present(delayed: switching)
+    }
+}
+
+/// The Analyze tab's Adjust… glyph next to the red/green threshold, with the helper's popover.
+struct RatioHelperButton: View {
+    @ObservedObject var helper: RatioHelperModel
+    let window: WindowModel
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        Button { window.showRatioHelper() } label: {
+            ThresholdHistogramGlyph().frame(width: 22, height: 22).contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(Color.accentColor)
+        .help(l10n["Open the red/green threshold helper"])
+        .accessibilityLabel(l10n["Adjust…"])
+        .popover(isPresented: $helper.isPresented, arrowEdge: .leading) {
+            RatioHelperView(helper: helper).localized(l10n)
+        }
+    }
+}
+
+/// The helper's content (560 points wide).
+struct RatioHelperView: View {
+    @ObservedObject var helper: RatioHelperModel
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        let h = helper.histogram
+        let r = helper.threshold
+        let counts = h.counts(threshold: r)
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Text(l10n["Red/green threshold"]).font(.system(size: 15, weight: .semibold))
+                    Text(verbatim: "rThresh").font(.system(size: 11).monospaced()).foregroundStyle(.secondary)
+                }
+                Text(subtitle(h)).analyzeCaption()
+            }
+            if helper.firstUse {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "info.circle").foregroundStyle(Color.accentColor)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(l10n["Set the red/green threshold once for these acquisition settings"])
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(l10n.format("First analysis with the new preset “%@”. Your choice is saved in the preset and reused for every image taken with the same settings.",
+                                         helper.presetName))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.12)))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 0.5))
+            }
+            RatioHistogramView(helper: helper, yellow: counts.yellow, red: counts.red)
+            HStack(spacing: 10) {
+                Text(l10n["Red/green threshold"]).font(.system(size: 12))
+                Slider(value: Binding(get: { RatioHistogram.position(helper.threshold) },
+                                      set: { helper.setThreshold(RatioHistogram.threshold(atPosition: $0)) }),
+                       in: 0...1, step: 0.005)
+                    .labelsHidden()
+                    .accessibilityLabel(l10n["Red/green threshold"])
+                    .accessibilityValue(Self.number(r))
+                Text(verbatim: Self.number(r))
+                    .font(.system(size: 11).monospacedDigit())
+                    .frame(width: 58, height: 22, alignment: .trailing)
+                    .padding(.trailing, 4)
+                    .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color(nsColor: .separatorColor)))
+                Text(verbatim: "×").analyzeCaption()
+                Button(l10n["Reset to 2.0"]) { helper.reset() }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 11))
+            }
+            Divider()
+            HStack(alignment: .top, spacing: 14) {
+                RatioPreviewView(helper: helper)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(l10n["A punctum is red-only when mRFP > GFP × threshold; otherwise yellow."])
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        Text(verbatim: "\(h.changed(from: helper.original, to: r))")
+                            .font(.system(size: 20, weight: .semibold).monospacedDigit())
+                        Text(l10n.format("changed class vs. %@", Self.number(helper.original))).foregroundStyle(.secondary)
+                    }
+                    HStack(spacing: 6) {
+                        AnalyzeStat(value: counts.yellow, title: l10n["Yellow"], swatch: .yellow, help: nil)
+                        AnalyzeStat(value: counts.red, title: l10n["Red-only"], swatch: .red, help: nil)
+                    }
+                    HStack(spacing: 8) {
+                        Text(l10n["Yellow / red"]).foregroundStyle(.secondary)
+                        Text(AnalysisText.ratio(ResultsTable.ratio(yellow: counts.yellow, red: counts.red), l10n: l10n))
+                            .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    }
+                }
+                .font(.system(size: 12))
+                .padding(.top, 4)
+            }
+            Divider()
+            HStack(spacing: 8) {
+                Text(l10n.format("Saved in “%@”", helper.presetName)).analyzeCaption()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button(l10n["Cancel"]) { helper.cancel() }
+                    .keyboardShortcut(.cancelAction)
+                Button(l10n.format("Confirm %@", Self.number(r))) { helper.confirm() }
+                    .keyboardShortcut(.defaultAction)
+            }
+            .controlSize(.regular)
+        }
+        .padding(16)
+        .frame(width: 560)
+    }
+
+    private func subtitle(_ h: RatioHistogram) -> String {
+        guard helper.hasAnalysis else { return l10n["Analyze this slice to see its puncta here."] }
+        if h.black == 0 { return l10n.format("%lld puncta on slice %lld", h.count, helper.slice + 1) }
+        return l10n.format("%lld puncta on slice %lld · %lld dim (black) spots not shown", h.count, helper.slice + 1,
+                           h.black)
+    }
+
+    /// Thresholds always show two decimals with a point (as the field and the board: "2.00").
+    static func number(_ r: Double) -> String { String(format: "%.2f", r) }
+}
+
+/// The histogram (bars coloured by the side of the threshold they fall on), the threshold line with its value, and
+/// the axis; drag anywhere on it to move the threshold.
+private struct RatioHistogramView: View {
+    /// The box's width in the 560-point helper.
+    static let width: CGFloat = 528
+    @ObservedObject var helper: RatioHelperModel
+    let yellow: Int
+    let red: Int
+    @Environment(\.l10n) private var l10n
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let bins = helper.histogram.bins
+        let r = helper.threshold
+        let rim = colorScheme == .light ? Color.black.opacity(0.45) : Color.clear
+        let label = RatioHelperView.number(r)
+        VStack(spacing: 4) {
+            ZStack(alignment: .top) {
+                RoundedRectangle(cornerRadius: 7).fill(Color(nsColor: .textBackgroundColor).opacity(0.55))
+                HStack(spacing: 6) {
+                    ClassSwatch(kind: .yellow, size: 8)
+                    Text(l10n["Yellow"])
+                    Text(verbatim: "\(yellow)").fontWeight(.semibold).monospacedDigit()
+                    Spacer(minLength: 8)
+                    ClassSwatch(kind: .red, size: 8)
+                    Text(l10n["Red-only"])
+                    Text(verbatim: "\(red)").fontWeight(.semibold).monospacedDigit()
+                }
+                .font(.system(size: 11))
+                .padding(.horizontal, 10)
+                .padding(.top, 6)
+                Canvas { context, size in
+                    // Bars in the box inset by 22 at the top and 10 at the sides (the line and its value above them).
+                    let left: CGFloat = 10, w = size.width - 20, top: CGFloat = 22, height = size.height - 28
+                    let most = CGFloat(max(bins.max() ?? 0, 1))
+                    let gap: CGFloat = 1, bar = (w - gap * CGFloat(bins.count - 1)) / CGFloat(bins.count)
+                    for (k, n) in bins.enumerated() where n > 0 {
+                        let h = max(2, (CGFloat(n) / most * (height - 6)).rounded())
+                        let rect = CGRect(x: left + CGFloat(k) * (bar + gap), y: top + height - h, width: bar, height: h)
+                        let color = RatioHistogram.binCenter(k) > r ? AnalysisColors.red : AnalysisColors.yellow
+                        context.fill(Path(rect), with: .color(color))
+                        context.stroke(Path(rect), with: .color(rim), lineWidth: 0.5)
+                    }
+                    let x = left + CGFloat(RatioHistogram.position(r)) * w
+                    context.fill(Path(CGRect(x: x - 1, y: top - 16, width: 2, height: height + 16)), with: .foreground)
+                    let text = context.resolve(Text(verbatim: label).font(.system(size: 11, weight: .semibold).monospaced())
+                        .foregroundColor(colorScheme == .dark ? .black : .white))
+                    let textSize = text.measure(in: size)
+                    let pill = CGRect(x: x - textSize.width / 2 - 6, y: top - 21, width: textSize.width + 12, height: 18)
+                    context.fill(Path(roundedRect: pill, cornerRadius: 9), with: .foreground)
+                    context.draw(text, at: CGPoint(x: pill.midX, y: pill.midY), anchor: .center)
+                }
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                    let x = (value.location.x - 10) / (Self.width - 20)
+                    helper.setThreshold(RatioHistogram.threshold(atPosition: Double(x)))
+                })
+                .help(l10n["Drag to set the threshold (← →)"])
+            }
+            .frame(width: Self.width, height: 132)
+            Canvas { context, size in
+                let w = size.width - 20
+                for tick in [0.1, 0.2, 0.5, 1, 2, 5, 10] {
+                    let x = 10 + CGFloat(RatioHistogram.position(tick)) * w
+                    context.fill(Path(CGRect(x: x - 0.5, y: 0, width: 1, height: 5)), with: .color(.secondary))
+                    context.draw(Text(verbatim: tick < 1 ? String(format: "%.1f", tick) : "\(Int(tick))")
+                        .font(.system(size: 10).monospaced()).foregroundColor(.secondary),
+                                 at: CGPoint(x: x, y: 7), anchor: .top)
+                }
+            }
+            .frame(width: Self.width, height: 22)
+            Text(l10n["mRFP / GFP ratio per punctum (log scale)"]).analyzeCaption()
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(l10n["mRFP / GFP ratio per punctum (log scale)"])
+        .accessibilityValue(label)
+        .accessibilityAdjustableAction { direction in
+            let step = direction == .increment ? 0.01 : -0.01
+            helper.setThreshold(helper.threshold + step)
+        }
+    }
+}
+
+/// 180 × 180: the cell's crop with its yellow / red-only spots recoloured by the threshold.
+private struct RatioPreviewView: View {
+    @ObservedObject var helper: RatioHelperModel
+    @Environment(\.l10n) private var l10n
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ZStack {
+                Color.black
+                if let preview = helper.preview {
+                    let r = helper.threshold
+                    Image(decorative: preview.image, scale: 1).resizable().interpolation(.none)
+                    Canvas { context, size in
+                        let k = size.width / preview.rect.width
+                        for spot in preview.spots {
+                            let p = CGPoint(x: (spot.point.x - preview.rect.minX) * k, y: (spot.point.y - preview.rect.minY) * k)
+                            let color = spot.red > spot.green * r ? AnalysisColors.red : AnalysisColors.yellow
+                            context.stroke(Path(ellipseIn: CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10)),
+                                           with: .color(color), lineWidth: 2)
+                        }
+                    }
+                }
+            }
+            .frame(width: 180, height: 180)
+            .clipShape(RoundedRectangle(cornerRadius: 7))
+            .accessibilityHidden(true)
+            if let preview = helper.preview {
+                Text(l10n.format("Cell %lld · spots recolour as you drag", preview.cell)).analyzeCaption()
+            }
+        }
+        .frame(width: 180, alignment: .leading)
+    }
+}

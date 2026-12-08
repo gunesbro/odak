@@ -298,6 +298,9 @@ struct AnalysisTooltip: View {
             Divider().padding(.vertical, 3)
             TooltipRow(kind: nil, title: l10n["Total"], value: "\(cell.total)")
             TooltipRow(kind: nil, title: l10n["Yellow / red"], value: AnalysisText.ratio(cell.ratio, l10n: l10n))
+            if !state.editing {
+                Text(l10n["Click to select · double-click to edit outline"]).analyzeCaption().padding(.top, 3)
+            }
         }
         .font(.system(size: 12))
         .padding(EdgeInsets(top: 9, leading: 11, bottom: 9, trailing: 11))

@@ -8,10 +8,4 @@ extension WindowModel {
 
     /// The methods sheet (Methods ⓘ, "Methods…" in the parameter help). D3
     func showMethodsSheet() {}
-
-    /// Cell edit mode (Edit Cells, Click to Outline, Draw). D2
-    func beginCellEditing() {}
-
-    /// The red/green threshold helper (Adjust…, the first run with an unconfirmed preset). D2
-    func showRatioHelper() {}
 }

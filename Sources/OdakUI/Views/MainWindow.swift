@@ -526,7 +526,8 @@ struct ViewportView: View {
                            onKey: { Self.handle($0, model: model) },
                            onTileDoubleClick: { index in
                                if tiles.indices.contains(index) { model.openTile(tiles[index].tile) }
-                           })
+                           },
+                           editing: model.analysis.editing)
             .overlay {
                 AnalysisOverlayCanvas(state: model.analysis.overlay, hover: model.analysis.hover,
                                       viewport: model.viewport, tileCount: split && !tiles.isEmpty ? tiles.count : nil,
@@ -544,6 +545,7 @@ struct ViewportView: View {
                     AnalysisCanvasChips(state: model.analysis.overlay, model: model.analysis, document: document) {
                         model.setZ($0)
                     }
+                    CellEditTools(editing: model.analysis.editing)
                 }
                 .padding(12)
             }
@@ -571,6 +573,11 @@ struct ViewportView: View {
             }
             .overlay {
                 if splitEmpty { SplitEmptyMessage() }
+            }
+            .overlay {
+                CellEditOverlay(model: model.analysis, viewport: model.viewport,
+                                tileCount: split && !tiles.isEmpty ? tiles.count : nil, splitEmpty: splitEmpty,
+                                imageSize: imageSize(tiles))
             }
             .overlay {
                 AnalysisTooltip(state: model.analysis.overlay, hover: model.analysis.hover,
