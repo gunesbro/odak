@@ -24,11 +24,10 @@ concurrency:
 env:
   # ImageJ 1.54f (the core ImageJ the macro needs; Fiji 1.54f bundles the same ij.jar).
   IJ_URL: https://repo1.maven.org/maven2/net/imagej/ij/1.54f/ij-1.54f.jar
-  IJ_SHA256: 0000000000000000000000000000000000000000000000000000000000000000
+  IJ_SHA256: '0000000000000000000000000000000000000000000000000000000000000000'
   # autoQC_counter.ijm @ 3af7b6a (MIT, Graeme Ball).
   MACRO_URL: https://raw.githubusercontent.com/graemeball/autoQC_counter/3af7b6a25b8173e0ce12d33d9db3c87af6df0626/autoQC_counter.ijm
   MACRO_SHA256: 6dfcc2353e795237af7aed436d351932f1c910b65a579c854f3eb126dfe7a90a
-  CP_IMAGE: cellprofiler/cellprofiler:4.2.8
 
 jobs:
   odak:
@@ -119,25 +118,21 @@ jobs:
     name: CellProfiler 4.2.8
     needs: odak
     runs-on: ubuntu-latest
+    # CellProfiler 4.2.8 supports Python 3.8/3.9, which the ubuntu-latest image no longer offers.
+    container: python:3.9-bullseye
     timeout-minutes: 60
+    env:
+      JAVA_HOME: /usr/lib/jvm/java-11-openjdk-amd64
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: fixtures
           path: gen
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.9'
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '11'
       - name: Install CellProfiler 4.2.8 with pip (without wxPython, which headless runs do not import)
-        id: pip
-        continue-on-error: true
         run: |
           set -eux
+          apt-get update -q && apt-get install -y -q openjdk-11-jdk-headless
           python -m pip install --upgrade "pip<24.1" "setuptools<70" wheel
           python -m pip install "numpy==1.23.5" "cython<3"
           python -m pip install --no-build-isolation "python-javabridge==4.0.3"
@@ -148,20 +143,10 @@ jobs:
           python -m pip install imageio "inflect<7" Jinja2 joblib mahotas "scikit-learn<1" six "tifffile<2022.4.22" \
             "sentry-sdk==0.18.0" requests Pillow
           python -m pip freeze
-          cellprofiler --version || true
+          python -c "import cellprofiler, cellprofiler_core; print('cellprofiler', cellprofiler.__version__)"
       - name: Run the pipeline on every fixture
         run: |
           set -eu
-          python3 -m pip install --quiet tifffile numpy || true
-          if [ "${{ steps.pip.outcome }}" = "success" ]; then
-            ROUTE=pip
-          else
-            ROUTE=docker
-            echo "pip installation failed; using the official image $CP_IMAGE"
-            docker pull "$CP_IMAGE"
-            docker image inspect --format '{{json .RepoDigests}}' "$CP_IMAGE"
-          fi
-          echo "CellProfiler route: $ROUTE" | tee cp-route.txt
           for d in gen/*/; do
             n=$(basename "$d")
             mkdir -p "cp-out/$n"
@@ -180,16 +165,10 @@ jobs:
               Tests/Fixtures/analysis/cells.cppipe > "cp-out/$n/cells.cppipe"
             grep -q "^    Typical diameter of objects, in pixel units (Min,Max):$range\$" "cp-out/$n/cells.cppipe"
             echo "== $n (nucleus diameter $range px)"
-            if [ "$ROUTE" = pip ]; then
-              cellprofiler -c -r -p "cp-out/$n/cells.cppipe" -i "gen/$n/cellprofiler" -o "cp-out/$n" 2>&1 | tee "cp-out/$n/log.txt"
-            else
-              docker run --rm -v "$PWD:/work" -w /work "$CP_IMAGE" \
-                -c -r -p "/work/cp-out/$n/cells.cppipe" -i "/work/gen/$n/cellprofiler" -o "/work/cp-out/$n" 2>&1 | tee "cp-out/$n/log.txt"
-            fi
+            cellprofiler -c -r -p "cp-out/$n/cells.cppipe" -i "gen/$n/cellprofiler" -o "cp-out/$n" 2>&1 | tee "cp-out/$n/log.txt"
             ls -l "cp-out/$n"
             test -s "cp-out/$n/cp-nuclei.tiff" && test -s "cp-out/$n/cp-cells.tiff" || { echo "error: no CellProfiler output for $n"; exit 1; }
           done
-          cp cp-route.txt cp-out/
       - uses: actions/upload-artifact@v4
         if: always()
         with:

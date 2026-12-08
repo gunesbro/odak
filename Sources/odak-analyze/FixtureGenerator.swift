@@ -87,7 +87,7 @@ enum FixtureGenerator {
                                  b: 5.5 + Double(k % 2) * 0.5, direction: (1, Double(k % 5) * 0.3 - 0.6),
                                  cellScale: 2.0 + Double(k % 4) * 0.1)
              },
-             punctaPerCell: 4, minSpotDistance: 5, intensity: 4, punctumAmplitude: 420, punctumScale: 1.3,
+             punctaPerCell: 4, minSpotDistance: 5, intensity: 4, punctumAmplitude: 700, punctumScale: 1.3,
              noise: 9, spotSizeMicrons: 1.0),
     ]
 
@@ -146,7 +146,7 @@ enum FixtureGenerator {
                     if rMin <= 1 { cellOwner[i] = Int32(owner + 1) }
                     let c = spec.cells[owner]
                     let radius = min(c.a, c.b) * c.cellScale
-                    let edge = smooth((rMin - 1) * radius, 1.5)
+                    let edge = smooth((rMin - 1) * radius, 6)
                     let t = max(ownerRn - 1, 0) * 0.9
                     let fall = 0.45 + 0.55 / (1 + t + t * t / 2)
                     var seam = 1.0
@@ -157,8 +157,10 @@ enum FixtureGenerator {
                     cyto = 150 * fall * edge * seam
                 }
                 dapi[i] = (12 + nucleusMax) * spec.intensity
-                red[i] = (5 + cyto) * spec.intensity
-                green[i] = (4 + 0.7 * cyto) * spec.intensity
+                // Diffuse cytoplasm at about half the puncta's contrast, with soft edges (6 px): sharp, bright cell
+                // edges would make a DoG ridge around every cell that joins all its puncta into one maximum.
+                red[i] = (5 + 0.5 * cyto) * spec.intensity
+                green[i] = (4 + 0.35 * cyto) * spec.intensity
             }
         }
 
