@@ -41,20 +41,47 @@ extension CellMask {
 public extension Segmentation {
     /// (R / max R + G / max G) / 2, Gaussian σ = 1 px (edge-normalised, as CellProfiler's Smooth module).
     /// A channel whose maximum is ≤ 0 contributes 0.
-    static func cytoplasmImage(red: Image2D<Float>, green: Image2D<Float>) -> Image2D<Float> {
+    ///
+    /// With `.cellProfiler` scales (the app) every step reproduces the pinned pipeline's dtypes: the planes loaded
+    /// as float32 `raw / scale`; RescaleIntensity "Divide by the image's maximum" (float32 ÷ the float32 maximum);
+    /// ImageMath Average (float32 sum, halved in float32); Smooth "Gaussian Filter" (`gaussian_filter` writes each
+    /// axis pass as float32, divided by the float64 bleed + eps, stored as float32 by the Image constructor). The
+    /// result equals CellProfiler's cytoplasm image exactly (validation gate). If either scale is `.rawDouble`,
+    /// the ratio and the smoothing are computed in Double on the raw values and rounded once.
+    static func cytoplasmImage(red: Image2D<Float>, redScale: IntensityScale, green: Image2D<Float>,
+                               greenScale: IntensityScale) -> Image2D<Float> {
         HeavyWorkProbe.note("cytoplasm image")
         precondition(red.width == green.width && red.height == green.height, "channels must have the same size")
         let width = red.width, height = red.height
         guard width > 0, height > 0 else { return Image2D(width: width, height: height, pixels: []) }
-        let maxR = Double(red.pixels.max() ?? 0), maxG = Double(green.pixels.max() ?? 0)
-        var sum = SegImage(width: width, height: height)
-        for i in 0..<sum.pixels.count {
-            let r = maxR > 0 ? Double(red.pixels[i]) / maxR : 0
-            let g = maxG > 0 ? Double(green.pixels[i]) / maxG : 0
-            sum.pixels[i] = (r + g) / 2
+        guard let redMaximum = redScale.rawMaximum, let greenMaximum = greenScale.rawMaximum else {
+            let maxR = Double(red.pixels.max() ?? 0), maxG = Double(green.pixels.max() ?? 0)
+            var sum = SegImage(width: width, height: height)
+            for i in 0..<sum.pixels.count {
+                let r = maxR > 0 ? Double(red.pixels[i]) / maxR : 0
+                let g = maxG > 0 ? Double(green.pixels[i]) / maxG : 0
+                sum.pixels[i] = (r + g) / 2
+            }
+            let smoothed = SegFilters.smoothWithMask(sum, sigma: 1)
+            return Image2D(width: width, height: height, pixels: smoothed.pixels.map { Float($0) })
         }
-        let smoothed = SegFilters.smoothWithMask(sum, sigma: 1)
+        let rs = Float(redMaximum), gs = Float(greenMaximum)
+        let r32 = red.pixels.map { $0 / rs }, g32 = green.pixels.map { $0 / gs }
+        let maxR = r32.max() ?? 0, maxG = g32.max() ?? 0
+        var average = SegImage(width: width, height: height)
+        for i in 0..<average.pixels.count {
+            let r: Float = maxR > 0 ? r32[i] / maxR : 0
+            let g: Float = maxG > 0 ? g32[i] / maxG : 0
+            average.pixels[i] = Double((r + g) / 2)
+        }
+        let smoothed = SegFilters.smoothWithMask(average, sigma: 1, float32: true)
         return Image2D(width: width, height: height, pixels: smoothed.pixels.map { Float($0) })
+    }
+
+    /// IdentifySecondaryObjects' global Otsu threshold of a cytoplasm image (a float32 image in CellProfiler, so
+    /// the histogram has float32 edges and centres). Cytoplasm pixels ≥ this value are foreground.
+    static func cytoplasmThreshold(_ cytoplasm: Image2D<Float>) -> Double {
+        SegOtsu.threshold(cytoplasm.pixels.map { Double($0) }, float32: true) * 1.0
     }
 
     /// Cells grown from `nuclei(…)`'s result exactly as CellProfiler does: propagation is seeded with the
@@ -108,7 +135,8 @@ public extension Segmentation {
 
     /// The foreground mask of IdentifySecondaryObjects: cytoplasm ≥ its Otsu threshold (smoothing scale 0).
     internal static func foregroundMask(_ image: SegImage) -> [Bool] {
-        let threshold = SegOtsu.threshold(image.pixels) * 1.0
+        // The cytoplasm image is float32 (Image2D<Float>), as CellProfiler's is: float32 histogram.
+        let threshold = SegOtsu.threshold(image.pixels, float32: true) * 1.0
         return image.pixels.map { $0 >= threshold }
     }
 
