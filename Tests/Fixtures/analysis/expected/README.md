@@ -19,3 +19,9 @@ other fixture's files unchanged.
 
 The workflow fails when a new run's outputs differ from these files. Refresh them only from a workflow run and only
 via a PR (see ../README.md), never by hand.
+
+Fix round 2 (Task A4): `real12-clump/*` and, for every fixture, `cp-cytoplasm.fnv64` (FNV-1a 64 of CellProfiler's
+float32 cytoplasm samples, then width and height) and `cp-thresholds.txt` (threshold_otsu of the loaded DAPI and of
+the cytoplasm image in the CellProfiler job's environment) come from run
+[48069892751](https://github.com/gunesbro/odak/actions/runs/48069892751) on commit 3ae12dd; every other file was
+reproduced unchanged by that run.
