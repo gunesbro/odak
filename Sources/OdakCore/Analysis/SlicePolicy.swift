@@ -20,12 +20,15 @@ public enum SlicePolicy: String, Sendable, Codable, CaseIterable {
         let w = image.width, h = image.height
         guard w >= 3, h >= 3 else { return 0 }
         var sum = 0.0, sum2 = 0.0
-        image.pixels.withUnsafeBufferPointer { p in
+        image.pixels.withUnsafeBufferPointer { (p: UnsafeBufferPointer<Float>) -> Void in
             for y in 1..<(h - 1) {
                 let row = y * w
                 for x in 1..<(w - 1) {
                     let i = row + x
-                    let l = Double(p[i - 1]) + Double(p[i + 1]) + Double(p[i - w]) + Double(p[i + w]) - 4 * Double(p[i])
+                    let horizontal: Double = Double(p[i - 1]) + Double(p[i + 1])
+                    let vertical: Double = Double(p[i - w]) + Double(p[i + w])
+                    let centre: Double = 4 * Double(p[i])
+                    let l: Double = horizontal + vertical - centre
                     sum += l
                     sum2 += l * l
                 }
