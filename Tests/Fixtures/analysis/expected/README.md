@@ -6,7 +6,9 @@ Produced by `.github/workflows/validate-analysis.yml`, run
 and `----- END … -----` markers). The four original fixtures' files are unchanged from run 47955548102. The
 `real8-*` files (8-bit fixtures, Task A4) come from run
 [48034132527](https://github.com/gunesbro/odak/actions/runs/48034132527) on commit 423498d (branch `v1.1/a4-realstats`);
-that run reproduced every other fixture's files unchanged.
+that run reproduced every other fixture's files unchanged. `real8-clump` (Task A4 fix round 1) comes from run
+[48063958409](https://github.com/gunesbro/odak/actions/runs/48063958409) on commit a31cb2c, which again reproduced every
+other fixture's files unchanged.
 
 - `<fixture>/fiji-spots.csv`, `fiji-cells.csv` — ImageJ 1.54f (`net.imagej:ij:1.54f`, sha256 `e5ee9b84…82fcd9`,
   Temurin JDK 21, Xvfb) running autoQC_counter.ijm @ 3af7b6a (sha256 `6dfcc235…7a90a`, Dialog block replaced as

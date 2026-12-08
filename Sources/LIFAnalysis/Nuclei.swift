@@ -137,7 +137,8 @@ public enum Segmentation {
     ///   `convolve1d` passes and the quotient), the low-resolution maxima image (`map_coordinates` writes float32)
     ///   and the watershed image `1 − image`. This matters where the image has flat regions: on saturated DAPI the
     ///   float32 rounding turns near-equal blurred values into exact ties, which changes the local maxima (seeds)
-    ///   and so the declumping (the `real8-clump` validation fixture: 22 nuclei in CellProfiler, 18 without it).
+    ///   and so the declumping (the `real8-clump` validation fixture: 18 nuclei in CellProfiler,
+    ///   16 without it).
     ///   nil: the raw values in Double throughout (equal to CellProfiler only where no such ties occur).
     public static func nuclei(_ dapi: Image2D<Float>, pixelSizeMicrons: Double, _ p: SegmentationParameters,
                               rawMaximum: Double? = nil, isCancelled: () -> Bool) -> NucleiSegmentation {
