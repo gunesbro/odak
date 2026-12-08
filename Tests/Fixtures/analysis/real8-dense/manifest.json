@@ -1,0 +1,16 @@
+{
+  "format": "odak-analysis-fixture/1",
+  "name": "real8-dense",
+  "description": "8-bit, very dense puncta, saturated red and DAPI, touching cells, debris (0.1419 µm/px).",
+  "width": 512,
+  "height": 512,
+  "pixelSizeMicrons": 0.1419,
+  "bitDepth": 8,
+  "planes": { "red": "red.u8", "green": "green.u8", "nuclei": "nuclei.u8" },
+  "cells": "cells.rle",
+  "punctaCells": "ground-truth",
+  "puncta": { "spotSizeMicrons": 0.1, "peakNstd": 2, "redMinimumSD": 1, "rThresh": 2 },
+  "segmentation": { "nucleusDiameterMicrons": [8, 40], "nucleusDiameterPixels": [56, 282], "propagationLambda": 0.05, "discardBorderNuclei": true },
+  "imagej": { "file": "imagej.tif", "greenChannel": 1, "redChannel": 2, "nucleiChannel": 3 },
+  "cellprofiler": { "folder": "cellprofiler", "nuclei": "dapi.tif", "red": "rfp.tif", "green": "gfp.tif" }
+}

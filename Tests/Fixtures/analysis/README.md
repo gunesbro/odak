@@ -61,7 +61,9 @@ what it generates.
 - `cells.rle` — the cell ROIs (ground-truth cells) as a label image in run-length text: a header line
   `# odak-labels/1 <width> <height>`, then one line `y x length label` per horizontal run of one non-zero label, in
   raster order. The same format is used for every label image here (Odak's and CellProfiler's nuclei and cells).
-- `imagej.tif` — the same planes as an ImageJ hyperstack: 16-bit (8-bit for `bitDepth` 8; the driver checks the depth), 3 channels (1 green, 2 red, 3 nuclei: the macro's
+- `imagej.tif` — the same planes as an ImageJ hyperstack (not committed for the 8-bit fixtures: `generate` writes it,
+  the workflow uses the generated one and checks every committed file): 16-bit (8-bit for `bitDepth` 8; the driver
+  checks the depth), 3 channels (1 green, 2 red, 3 nuclei: the macro's
   defaults grnCh = 1, redCh = 2), `ImageJ=1.54f … channels=3 mode=composite unit=micron` in the ImageDescription,
   X/YResolution = ⌊10⁶/pixel size⌋ ÷ 10⁶, which only approximates most pixel sizes: the driver therefore sets the
   calibration with `setVoxelSize` from the manifest's text and checks `getVoxelSize`/`getPixelSize` return it exactly.

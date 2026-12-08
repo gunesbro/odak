@@ -246,13 +246,19 @@ jobs:
           status=0
           for d in artifacts/fixtures/*/; do
             n=$(basename "$d")
-            # cellprofiler/*.tif are generated but not committed (the same samples as the raw planes).
-            if ! diff -r -x cellprofiler "artifacts/fixtures/$n" "Tests/Fixtures/analysis/$n"; then status=1; fi
+            # cellprofiler/*.tif are generated but not committed (the same samples as the raw planes); neither is the
+            # imagej.tif of the 8-bit fixtures (also the same samples; the ImageJ job uses the generated one).
+            skip=""
+            if grep -q '"bitDepth": 8' "artifacts/fixtures/$n/manifest.json"; then
+              skip="-x imagej.tif"
+              if test -e "Tests/Fixtures/analysis/$n/imagej.tif"; then echo "$n: imagej.tif must not be committed"; status=1; fi
+            fi
+            if ! diff -r -x cellprofiler $skip "artifacts/fixtures/$n" "Tests/Fixtures/analysis/$n"; then status=1; fi
           done
           if [ $status -ne 0 ]; then
             echo "The committed fixtures differ from the generated ones; generated set (tar.gz, base64):"
             echo "----- BEGIN fixtures.tar.gz.b64 -----"
-            tar -C artifacts/fixtures --exclude=cellprofiler -czf - . | base64 -w 120
+            tar -C artifacts/fixtures --exclude=cellprofiler --exclude='./real8-*/imagej.tif' -czf - . | base64 -w 120
             echo "----- END fixtures.tar.gz.b64 -----"
           fi
           exit $status
