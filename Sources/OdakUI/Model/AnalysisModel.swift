@@ -555,14 +555,16 @@ public final class AnalysisModel: ObservableObject {
         runningSlice = z
         inFlight = parameters
         let preset = self.preset
+        // Progress comes from a worker thread: hop to the main actor, keep only this run's.
+        let reportProgress: @Sendable (AnalysisProgress) -> Void = { [weak self] progress in
+            Task { @MainActor in self?.report(progress, token: token) }
+        }
         Task { @MainActor [weak self] in
             // Cancelled (or superseded) before it started.
             guard let current = self, current.runToken == token else { return }
             do {
                 _ = try await doc.analyze(series: series, z: z, preset: preset, parameters: parameters, roles: roles,
-                                          cells: cells, progress: { progress in
-                    Task { @MainActor [weak self] in self?.report(progress, token: token) }
-                })
+                                          cells: cells, progress: reportProgress)
                 guard let self, self.runToken == token else { return }
                 self.finishRun()
                 if explicit { self.offerRatioHelper(preset) }

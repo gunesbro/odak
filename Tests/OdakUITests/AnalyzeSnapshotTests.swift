@@ -158,7 +158,10 @@ extension SnapshotTests {
         }
         closeModel(c)
 
-        let d = try openLC3()
+        // A saturated band in the sharp slice only (its SD swamps every spot there); slice 1 is a dim copy.
+        var dim = LC3Sample.Options()
+        dim.saturatedFraction = 0.02
+        let d = try openLC3(dim)
         d.setZ(0)
         d.analysis.setValue(1000, for: .sensitivity)
         runAnalysis(d)

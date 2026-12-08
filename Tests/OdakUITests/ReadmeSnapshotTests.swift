@@ -4,6 +4,7 @@ import AppKit
 import LIFKit
 import LIFRender
 import OdakCore
+import LIFAnalysis
 @testable import OdakUI
 
 /// Screenshots for the README, rendered from the real views over `ReadmeSample` (synthetic fluorescent cells):
@@ -620,7 +621,8 @@ extension ReadmeSnapshotTests {
         options.name = "HeLa mRFP-GFP-LC3 40x"
         options.seed = 21
         options.side = 512
-        options.pixelSizeMicrons = 0.1
+        // 0.25 µm pixels: nuclei of about 12 µm (the preset's 8–40 µm range), spot size 0.25 µm (σ₁ = 1 px).
+        options.pixelSizeMicrons = 0.25
         options.cells = 9
         options.spots = 10
         options.depth = 5
@@ -631,7 +633,8 @@ extension ReadmeSnapshotTests {
         let model = WindowModel(viewer: ViewerState(renderService: RenderService(), autoContrastOnOpen: true),
                                 recents: recents, exportStore: ExportSettingsStore(defaults: defaults))
         let store = AnalysisPresetStore(directory: dir.appendingPathComponent("presets"))
-        store.save(AnalysisPreset(name: AnalysisPreset.defaultName, rThreshConfirmed: true))
+        store.save(AnalysisPreset(name: AnalysisPreset.defaultName, puncta: PunctaParameters(spotSizeMicrons: 0.25),
+                                  rThreshConfirmed: true))
         model.analysis.presetStore = store
         let done = expectation(description: "open")
         Task { @MainActor in
@@ -652,6 +655,8 @@ extension ReadmeSnapshotTests {
         }
         let analysis = try XCTUnwrap(document.analysis(for: 0))
         print("README: analysis \(analysis.cells.count) cells, counts \(analysis.counts())")
+        XCTAssertGreaterThan(analysis.cells.count, 4, "cells on the README shot")
+        XCTAssertGreaterThan(analysis.spots.count, 20, "puncta on the README shot")
         let window = host(MainWindow(fileURL: .constant(url), model: model, recents: recents,
                                      coordinator: OpenCoordinator()),
                           size: Self.windowSize, dark: true, titled: true)
