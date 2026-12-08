@@ -84,8 +84,32 @@ final class ResultsSnapshotTests: XCTestCase {
                                                  colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         rep.size = bounds.size
         view.cacheDisplay(in: bounds, to: rep)
+        composeAppKitContent(of: window, into: rep, scale: rep.size.width > 0 ? CGFloat(rep.pixelsWide) / rep.size.width : 1)
         check?(window, rep)
         return rep
+    }
+
+    /// `cacheDisplay` of the window does not draw the AppKit views SwiftUI hosts for `ResultsContent` (their layers
+    /// are drawn by Core Animation; the views are laid out and on screen, see `assertContentDrawn`'s log). Their
+    /// layer tree is rendered here and drawn over the capture at their place, as the README tests do for the canvas.
+    @MainActor
+    private func composeAppKitContent(of window: NSWindow, into rep: NSBitmapImageRep, scale: CGFloat) {
+        guard let content = window.contentView, !(content is ResultsFillView),
+              let root = content.firstSubview(of: ResultsFillView.self), let layer = root.layer,
+              let context = NSGraphicsContext(bitmapImageRep: rep) else { return }
+        let frame = root.convert(root.bounds, to: nil)
+        let cg = context.cgContext
+        cg.saveGState()
+        cg.scaleBy(x: scale, y: scale)
+        cg.translateBy(x: frame.minX, y: frame.minY)
+        if layer.isGeometryFlipped || root.isFlipped {
+            cg.translateBy(x: 0, y: frame.height)
+            cg.scaleBy(x: 1, y: -1)
+        }
+        layer.render(in: cg)
+        cg.restoreGState()
+        context.flushGraphics()
+        print("RESULTS-SNAPSHOT composed the AppKit content at \(frame.integral) (layer \(layer.bounds.integral))")
     }
 
     /// The SwiftUI results window in a hosting view (its toolbar bridged into a titled window).

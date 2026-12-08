@@ -208,6 +208,7 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
         if series != appliedSeries || conditions != appliedConditions {
             NSAnimationContext.beginGrouping()
             NSAnimationContext.current.duration = 0
+            outline.beginUpdates()
             for root in roots where model.sections.indices.contains(root.section) {
                 let open = !conditions.contains(model.sections[root.section].condition)
                 if open {
@@ -217,6 +218,7 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
                     outline.collapseItem(root)
                 }
             }
+            outline.endUpdates()
             NSAnimationContext.endGrouping()
             appliedSeries = series
             appliedConditions = conditions
@@ -246,12 +248,14 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
         if outline.sortDescriptors != descriptors { outline.sortDescriptors = descriptors }
     }
 
-    /// Opens or closes the series of an open condition as the model says.
+    /// Opens or closes the series of an open condition as the model says (a no-op for a series already so; AppKit's
+    /// own state of a series under a just-reopened condition is not trusted).
     private func applySeriesState(of root: Node) {
         for series in root.children {
-            let open = !model.collapsedSeries.contains(series.id)
-            if open != outline.isItemExpanded(series) {
-                if open { outline.expandItem(series) } else { outline.collapseItem(series) }
+            if model.collapsedSeries.contains(series.id) {
+                outline.collapseItem(series)
+            } else if !outline.isItemExpanded(series) {
+                outline.expandItem(series)
             }
         }
     }

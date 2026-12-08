@@ -143,15 +143,17 @@ final class ResultsOutlineTests: XCTestCase {
         XCTAssertEqual(box.stringValue, "Control")
         XCTAssertEqual(box.objectValues as? [String], ["Control", "Torin1"])
         XCTAssertTrue((box.cell as? NSComboBoxCell)?.sendsActionOnEndEditing ?? false, "leaving the field saves")
-        // The table changes under the field before it commits (another series relabelled, a re-sort).
+        // The model changes under the field before it commits and before the table reloads (another series
+        // relabelled, a re-sort): the row indices of the shown table no longer match the model.
+        box.stringValue = "torin1"
         model.setCondition("Bafilomycin", for: series(0))
         model.sort = ResultsModel.Sort(column: .condition, ascending: true)
-        controller.sync()
-        box.stringValue = "torin1"
         controller.conditionEdited(box)
         XCTAssertEqual(model.condition(of: series(2)), "Torin1", "its own series, matched case-insensitively")
         XCTAssertEqual(model.condition(of: series(0)), "Bafilomycin")
         XCTAssertEqual(model.sections.map(\.condition), ["Bafilomycin", "Torin1"])
+        controller.sync()
+        XCTAssertEqual(controller.outline.numberOfRows, 2 + 3 + 5)
     }
 
     func testContextMenuHasRowActions() {
