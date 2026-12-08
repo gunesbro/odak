@@ -89,11 +89,8 @@ public final class ResultsModel: ObservableObject {
         public var meanRedPerCell: Double? { cells > 0 ? Double(red) / Double(cells) : nil }
     }
 
-    public enum LineID: Hashable, Sendable {
-        case condition(String)
-        case series(ResultsSeriesKey)
-        case cell(ResultsSeriesKey, Int)
-    }
+    /// A line's id (`ResultsLine`): a string, so selection sets and indexes reuse the app's `String` collections.
+    public typealias LineID = String
 
     /// A shown line of the table, pointing into `sections`.
     public struct Line: Identifiable, Equatable, Sendable {
@@ -139,28 +136,45 @@ public final class ResultsModel: ObservableObject {
     // MARK: State
 
     /// Every analysed series of the open documents, in document then series order (unscoped).
-    @Published public private(set) var sources: [ResultsSource] = []
+    // Plain properties announcing changes themselves (`@Published` would add a publisher type per property).
+    public private(set) var sources: [ResultsSource] = [] { willSet { objectWillChange.send() } }
     /// The scoped, grouped and sorted table.
-    @Published public private(set) var sections: [ConditionSection] = []
+    public private(set) var sections: [ConditionSection] = [] { willSet { objectWillChange.send() } }
     /// The shown lines (collapsed groups left out).
-    @Published public private(set) var lines: [Line] = []
-    @Published public var scope: Scope = .all { didSet { if scope != oldValue { recompute() } } }
+    public private(set) var lines: [Line] = [] { willSet { objectWillChange.send() } }
+    public var scope: Scope = .all {
+        willSet { objectWillChange.send() }
+        didSet { if scope != oldValue { recompute() } }
+    }
     /// Nil: the analysis order (conditions by first appearance, series in file order, cells by number).
-    @Published public var sort: Sort? { didSet { if sort != oldValue { recompute() } } }
-    @Published public var collapsedSeries: Set<ResultsSeriesKey> = [] { didSet { if collapsedSeries != oldValue { relayout() } } }
-    @Published public var collapsedConditions: Set<String> = [] { didSet { if collapsedConditions != oldValue { relayout() } } }
-    @Published public var selection: Set<LineID> = []
+    public var sort: Sort? {
+        willSet { objectWillChange.send() }
+        didSet { if sort != oldValue { recompute() } }
+    }
+    /// Collapsed series, by their line id (`ResultsLine.series`).
+    public var collapsedSeries: Set<String> = [] {
+        willSet { objectWillChange.send() }
+        didSet { if collapsedSeries != oldValue { relayout() } }
+    }
+    public var collapsedConditions: Set<String> = [] {
+        willSet { objectWillChange.send() }
+        didSet { if collapsedConditions != oldValue { relayout() } }
+    }
+    public var selection: Set<LineID> = [] { willSet { objectWillChange.send() } }
     /// The line keyboard navigation moves from (the last one clicked or reached by an arrow key).
-    @Published public var cursor: LineID?
-    @Published public var chartGrouping: ChartGrouping = .condition
-    @Published public var chartStyle: ChartStyle = .dots
+    public var cursor: LineID? { willSet { objectWillChange.send() } }
+    public var chartGrouping: ChartGrouping = .condition { willSet { objectWillChange.send() } }
+    public var chartStyle: ChartStyle = .dots { willSet { objectWillChange.send() } }
 
     /// Bumped by every rebuild (tests, views that cache).
     public private(set) var revision = 0
 
     private let viewer: ViewerState?
     private var documentsObservation: AnyCancellable?
-    private var documentObservations: [DocumentID: AnyCancellable] = [:]
+    private var documentObservations: [AnyCancellable] = []
+    /// What the last rebuild read: each document's id and analysis revision.
+    private var readState: [UInt64] = []
+    private var observedIDs: [Int] = []
     private var rebuildScheduled = false
     private var lineIndex: [LineID: Int] = [:]
 
@@ -172,41 +186,50 @@ public final class ResultsModel: ObservableObject {
         self.viewer = viewer
         onReveal = { [weak self] key, cell in ResultsCenter.reveal(key, cell: cell, in: self?.document(key.document)) }
         guard let viewer else { return }
-        documentsObservation = viewer.$documents.sink { [weak self] documents in
-            // `@Published` sends before the change lands (on the main thread): observe the new list, read it on
-            // the next turn.
-            MainActor.assumeIsolated {
-                self?.observe(documents)
-                self?.scheduleRebuild()
-            }
+        // `objectWillChange` comes before the change lands (on the main thread): check on the next turn.
+        documentsObservation = viewer.objectWillChange.sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.scheduleCheck() }
         }
+        scheduleCheck()
     }
 
     // MARK: Sources
 
-    private func observe(_ documents: [OpenDocument]) {
-        let ids = Set(documents.map(\.id))
-        for id in documentObservations.keys where !ids.contains(id) { documentObservations[id] = nil }
-        for doc in documents where documentObservations[doc.id] == nil {
-            documentObservations[doc.id] = Publishers.Merge(doc.$analyses.map { _ in () },
-                                                            doc.$conditionLabels.map { _ in () })
-                .sink { [weak self] in MainActor.assumeIsolated { self?.scheduleRebuild() } }
-        }
+    /// The documents' ids and analysis revisions (analyses and condition labels bump it; display changes don't).
+    private func currentState() -> [UInt64] {
+        viewer?.documents.flatMap { [UInt64(bitPattern: Int64($0.id.raw)), $0.analysisRevision] } ?? []
     }
 
-    /// Coalesces changes into one rebuild on the next main-actor turn.
-    func scheduleRebuild() {
+    /// Coalesces document changes into one check on the next main-actor turn; rebuilds only when an analysis or
+    /// a condition label changed, or documents came or went.
+    func scheduleCheck() {
         guard !rebuildScheduled else { return }
         rebuildScheduled = true
         DispatchQueue.main.async { [weak self] in
-            MainActor.assumeIsolated { self?.rebuildNow() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.rebuildScheduled = false
+                self.observeDocuments()
+                if self.currentState() != self.readState { self.rebuildNow() }
+            }
+        }
+    }
+
+    /// Follows each open document's `objectWillChange` (the list is renewed whenever the documents change).
+    private func observeDocuments() {
+        guard let viewer else { return }
+        let ids = viewer.documents.map(\.id.raw)
+        guard ids != observedIDs else { return }
+        observedIDs = ids
+        documentObservations = viewer.documents.map { doc in
+            doc.objectWillChange.sink { [weak self] _ in MainActor.assumeIsolated { self?.scheduleCheck() } }
         }
     }
 
     /// Reads the documents' analyses now (also done automatically after any change).
     public func rebuildNow() {
-        rebuildScheduled = false
         guard let viewer else { return }
+        readState = currentState()
         var list: [ResultsSource] = []
         for doc in viewer.documents where !doc.isClosed {
             for item in doc.analysedSeries() {
@@ -271,13 +294,13 @@ public final class ResultsModel: ObservableObject {
         var out: [Line] = []
         out.reserveCapacity(sections.reduce(0) { $0 + 1 + $1.series.count + $1.cells })
         for (si, section) in sections.enumerated() {
-            out.append(Line(id: .condition(section.condition), kind: .condition(section: si), zebra: false))
+            out.append(Line(id: ResultsLine.condition(section.condition), kind: .condition(section: si), zebra: false))
             guard !collapsedConditions.contains(section.condition) else { continue }
             for (gi, group) in section.series.enumerated() {
-                out.append(Line(id: .series(group.key), kind: .series(section: si, group: gi), zebra: false))
-                guard !collapsedSeries.contains(group.key) else { continue }
+                out.append(Line(id: ResultsLine.series(group.key), kind: .series(section: si, group: gi), zebra: false))
+                guard !collapsedSeries.contains(ResultsLine.series(group.key)) else { continue }
                 for (ri, row) in group.rows.enumerated() {
-                    out.append(Line(id: .cell(group.key, row.cell), kind: .cell(section: si, group: gi, row: ri),
+                    out.append(Line(id: ResultsLine.cell(group.key, row.cell), kind: .cell(section: si, group: gi, row: ri),
                                     zebra: ri % 2 == 1))
                 }
             }
@@ -297,10 +320,10 @@ public final class ResultsModel: ObservableObject {
     private func allLineIDs() -> [LineID] {
         var ids: [LineID] = []
         for section in sections {
-            ids.append(.condition(section.condition))
+            ids.append(ResultsLine.condition(section.condition))
             for group in section.series {
-                ids.append(.series(group.key))
-                for row in group.rows { ids.append(.cell(group.key, row.cell)) }
+                ids.append(ResultsLine.series(group.key))
+                for row in group.rows { ids.append(ResultsLine.cell(group.key, row.cell)) }
             }
         }
         return ids
@@ -508,21 +531,21 @@ public final class ResultsModel: ObservableObject {
 
     /// Whether a condition or series line is expanded.
     public func isExpanded(_ id: LineID) -> Bool {
-        switch id {
+        switch ResultsLine.parse(id) {
         case .condition(let c): return !collapsedConditions.contains(c)
-        case .series(let key): return !collapsedSeries.contains(key)
-        case .cell: return false
+        case .series: return !collapsedSeries.contains(id)
+        case .cell, nil: return false
         }
     }
 
     /// ←/→ and the disclosure buttons: collapses or expands a condition or series line.
     public func setExpanded(_ id: LineID, _ expanded: Bool) {
-        switch id {
+        switch ResultsLine.parse(id) {
         case .condition(let c):
             if expanded { collapsedConditions.remove(c) } else { collapsedConditions.insert(c) }
-        case .series(let key):
-            if expanded { collapsedSeries.remove(key) } else { collapsedSeries.insert(key) }
-        case .cell:
+        case .series:
+            if expanded { collapsedSeries.remove(id) } else { collapsedSeries.insert(id) }
+        case .cell, nil:
             break
         }
     }
@@ -532,9 +555,9 @@ public final class ResultsModel: ObservableObject {
     /// ← on a cell row goes to its series line (as in a Finder list); otherwise collapses.
     public func collapseOrParent() {
         guard let cursor else { return }
-        if case .cell(let key, _) = cursor {
-            selection = [.series(key)]
-            self.cursor = .series(key)
+        if case .cell(let key, _)? = ResultsLine.parse(cursor) {
+            selection = [ResultsLine.series(key)]
+            self.cursor = ResultsLine.series(key)
         } else {
             setExpanded(cursor, false)
         }
@@ -545,10 +568,10 @@ public final class ResultsModel: ObservableObject {
         guard !selection.isEmpty else { return [] }
         var out: [ResultsSource] = []
         for section in sections {
-            let whole = selection.contains(.condition(section.condition))
+            let whole = selection.contains(ResultsLine.condition(section.condition))
             for group in section.series {
-                let picked = whole || selection.contains(.series(group.key))
-                    || group.rows.contains { selection.contains(.cell(group.key, $0.cell)) }
+                let picked = whole || selection.contains(ResultsLine.series(group.key))
+                    || group.rows.contains { selection.contains(ResultsLine.cell(group.key, $0.cell)) }
                 if picked { out.append(group.source) }
             }
         }
@@ -557,8 +580,8 @@ public final class ResultsModel: ObservableObject {
 
     /// Reveals the line's series (and cell) in its viewer window.
     public func reveal(_ id: LineID) {
-        switch id {
-        case .condition: return
+        switch ResultsLine.parse(id) {
+        case .condition, nil: return
         case .series(let key): onReveal(key, nil)
         case .cell(let key, let cell): onReveal(key, cell)
         }
@@ -589,10 +612,11 @@ public final class ResultsModel: ObservableObject {
     public func tsv(l10n: L10n, onlySelected: Bool = false, header: Bool = true) -> String {
         var out = header ? Column.allCases.map { Self.columnTitle($0, l10n) }.joined(separator: "\t") + "\n" : ""
         for section in sections {
-            let whole = selection.contains(.condition(section.condition))
+            let whole = selection.contains(ResultsLine.condition(section.condition))
             for group in section.series {
-                let groupPicked = whole || selection.contains(.series(group.key))
-                for row in group.rows where !onlySelected || groupPicked || selection.contains(.cell(group.key, row.cell)) {
+                let groupPicked = whole || selection.contains(ResultsLine.series(group.key))
+                for row in group.rows where !onlySelected || groupPicked
+                    || selection.contains(ResultsLine.cell(group.key, row.cell)) {
                     out += Self.tsvLine(row)
                 }
             }
@@ -624,5 +648,39 @@ public final class ResultsModel: ObservableObject {
     public var singleFileURL: URL? {
         let urls = Set(scopedSources.compactMap(\.fileURL))
         return urls.count == 1 ? urls.first : nil
+    }
+}
+
+/// Line ids of the results table: "c" + condition, "s" + document and series, "r" + document, series and cell,
+/// joined with U+0001 (never in a label).
+public enum ResultsLine {
+    public enum Parsed: Equatable, Sendable {
+        case condition(String)
+        case series(ResultsSeriesKey)
+        case cell(ResultsSeriesKey, Int)
+    }
+
+    static let separator = "\u{1}"
+
+    public static func condition(_ condition: String) -> String { "c" + separator + condition }
+
+    public static func series(_ key: ResultsSeriesKey) -> String {
+        "s" + separator + String(key.document.raw) + separator + String(key.series)
+    }
+
+    public static func cell(_ key: ResultsSeriesKey, _ cell: Int) -> String {
+        "r" + separator + String(key.document.raw) + separator + String(key.series) + separator + String(cell)
+    }
+
+    public static func parse(_ id: String) -> Parsed? {
+        let parts = id.components(separatedBy: separator)
+        guard let kind = parts.first else { return nil }
+        if kind == "c", parts.count >= 2 { return .condition(parts.dropFirst().joined(separator: separator)) }
+        let numbers = parts.dropFirst().compactMap { Int($0) }
+        guard numbers.count == parts.count - 1, numbers.count >= 2 else { return nil }
+        let key = ResultsSeriesKey(document: DocumentID(raw: numbers[0]), series: numbers[1])
+        if kind == "s", numbers.count == 2 { return .series(key) }
+        if kind == "r", numbers.count == 3 { return .cell(key, numbers[2]) }
+        return nil
     }
 }

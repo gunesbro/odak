@@ -36,8 +36,8 @@ final class ResultsSnapshotTests: XCTestCase {
         let center = ResultsCenter(viewer: ViewerState(renderService: RenderService()), follows: false)
         center.model.setSources(ResultsFixture.boardSources())
         let groups = center.model.sections.flatMap(\.series)
-        center.model.collapsedSeries = [groups[3].key, groups[5].key]
-        center.model.click(.cell(groups[0].key, 3))
+        center.model.collapsedSeries = [ResultsLine.series(groups[3].key), ResultsLine.series(groups[5].key)]
+        center.model.click(ResultsLine.cell(groups[0].key, 3))
         return center
     }
 

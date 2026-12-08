@@ -1,67 +1,301 @@
 import SwiftUI
 import AppKit
+import Combine
 import LIFKit
 import OdakCore
 
 /// The methods sheet (MethodsSheet board): the puncta steps, how cells were made and changed by hand, the
 /// parameter table with CSV names, references with DOI links, and the generated paragraph with Copy Methods Text.
-/// It describes one analysis; when the series it was opened for differ in parameters a picker chooses which, and a
-/// note says when they were analysed with different presets.
-struct MethodsSheet: View {
-    @ObservedObject var model: MethodsModel
+/// It describes one analysis; when the series it was opened for differ in parameters a pop-up chooses which, and a
+/// note says when they were analysed with different presets. Built with AppKit (`MethodsSheetController`: a much
+/// smaller binary than the SwiftUI version), hosted in SwiftUI by this wrapper.
+struct MethodsSheet: NSViewRepresentable {
+    let model: MethodsModel
     let onDone: () -> Void
-    @Environment(\.l10n) private var l10n
-    @Environment(\.locale) private var locale
-    @State private var copied = false
 
     init(model: MethodsModel, onDone: @escaping () -> Void) {
         self.model = model
         self.onDone = onDone
     }
 
-    var body: some View {
-        let a = model.analysis
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(l10n["Methods"]).font(.system(size: 15, weight: .semibold))
-                Text(subtitle(a)).font(.system(size: 12)).foregroundStyle(.secondary)
-                if model.choices.count > 1 || model.presetsDiffer { choiceBar }
-            }
-            .padding(.horizontal, 24)
-            .padding(.top, 20)
-            HStack(alignment: .top, spacing: 24) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        stepsCard(a)
-                        cellsCard(a)
-                        parameterTable(a)
-                    }
-                    .padding(.bottom, 8)
-                }
-                VStack(alignment: .leading, spacing: 14) {
-                    paragraphSection
-                    referencesSection
-                }
-                .frame(width: 356)
-            }
-            .padding(.horizontal, 24)
-            .padding(.top, 16)
-            Divider().padding(.top, 14)
-            HStack(spacing: 10) {
-                Text(footer(a)).font(.system(size: 11)).foregroundStyle(.secondary)
-                Spacer()
-                Button(l10n["Done"], action: onDone)
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
-            }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 14)
-        }
-        .frame(width: 900, height: 820)
-        .background(ResultsPalette.window)
+    func makeCoordinator() -> MethodsSheetController {
+        MethodsSheetController(model: model, l10n: L10n(code: "en"), onDone: onDone)
     }
 
-    // MARK: Header
+    func makeNSView(context: Context) -> NSView {
+        context.coordinator.l10n = context.environment.l10n
+        context.coordinator.locale = context.environment.locale
+        context.coordinator.rebuild()
+        return context.coordinator.view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        let l10n = context.environment.l10n
+        if l10n != context.coordinator.l10n {
+            context.coordinator.l10n = l10n
+            context.coordinator.locale = context.environment.locale
+            context.coordinator.rebuild()
+        }
+    }
+
+    static let size = NSSize(width: 900, height: 820)
+}
+
+/// Builds the methods sheet's views and keeps them in step with the model (choice, language).
+@MainActor
+final class MethodsSheetController: NSObject {
+    let model: MethodsModel
+    var l10n: L10n
+    var locale = Locale(identifier: "en")
+    let onDone: () -> Void
+    let view = NSView(frame: NSRect(origin: .zero, size: MethodsSheet.size))
+    private var copyButton: NSButton?
+    private var observation: AnyCancellable?
+
+    init(model: MethodsModel, l10n: L10n, onDone: @escaping () -> Void) {
+        self.model = model
+        self.l10n = l10n
+        self.onDone = onDone
+        super.init()
+        view.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            view.widthAnchor.constraint(equalToConstant: MethodsSheet.size.width),
+            view.heightAnchor.constraint(equalToConstant: MethodsSheet.size.height),
+        ])
+        observation = model.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.rebuild() } }
+        }
+    }
+
+    // MARK: Building
+
+    func rebuild() {
+        view.subviews.forEach { $0.removeFromSuperview() }
+        let a = model.analysis
+
+        let header = column([
+            text(l10n["Methods"], size: 15, weight: .semibold),
+            text(subtitle(a), size: 12, color: .secondaryLabelColor, width: 852),
+        ], spacing: 4)
+        if model.choices.count > 1 {
+            let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+            popup.controlSize = .small
+            for choice in model.choices { popup.addItem(withTitle: choiceLabel(choice)) }
+            popup.selectItem(at: model.choiceIndex)
+            popup.target = self
+            popup.action = #selector(choiceChanged(_:))
+            popup.setAccessibilityLabel(l10n["Describe"])
+            header.addArrangedSubview(popup)
+        }
+        if model.presetsDiffer {
+            header.addArrangedSubview(text("⚠︎ " + l10n.format("These series were analysed with different presets: %@.",
+                                                               model.presetNames.joined(separator: ", ")),
+                                           size: 11, color: Self.warn, width: 852))
+        }
+
+        let left = column([
+            card(l10n["PUNCTA — AUTO-QC COUNTER"],
+                 l10n["Port of autoQC_counter.ijm @ 3af7b6a (MIT), Singh, Ball & Ganley 2020"],
+                 numbered(MethodsWording.steps(a, l10n))),
+            card(l10n["CELLS — CELLPROFILER-STYLE"],
+                 l10n.format("Matches CellProfiler %@ IdentifyPrimary/SecondaryObjects", MethodsText.cellProfilerVersion),
+                 numbered(MethodsWording.cellLines(a, l10n))
+                    + [text("✎ " + MethodsWording.editLine(a, l10n), size: 12,
+                            color: a.edits.isEmpty ? .secondaryLabelColor : Self.warn, width: 440)]),
+            heading(l10n["PARAMETERS"]),
+            parameterGrid(a),
+            text(l10n["The same values head every exported CSV as “# key: value” lines."], size: 11,
+                 color: .secondaryLabelColor, width: 460),
+        ], spacing: 14)
+        for card in left.arrangedSubviews.prefix(2) {
+            card.widthAnchor.constraint(equalTo: left.widthAnchor).isActive = true
+        }
+        let leftScroll = NSScrollView()
+        leftScroll.hasVerticalScroller = true
+        leftScroll.autohidesScrollers = true
+        leftScroll.drawsBackground = false
+        let flipped = FlippedView()
+        flipped.addSubview(left)
+        left.translatesAutoresizingMaskIntoConstraints = false
+        flipped.translatesAutoresizingMaskIntoConstraints = false
+        leftScroll.documentView = flipped
+        NSLayoutConstraint.activate([
+            left.topAnchor.constraint(equalTo: flipped.topAnchor),
+            left.leadingAnchor.constraint(equalTo: flipped.leadingAnchor),
+            left.trailingAnchor.constraint(equalTo: flipped.trailingAnchor, constant: -4),
+            left.bottomAnchor.constraint(equalTo: flipped.bottomAnchor, constant: -8),
+            flipped.widthAnchor.constraint(equalTo: leftScroll.contentView.widthAnchor),
+        ])
+
+        let language = NSSegmentedControl(labels: [l10n["English"], l10n["Turkish"]], trackingMode: .selectOne,
+                                          target: self, action: #selector(languageChanged(_:)))
+        language.controlSize = .small
+        language.selectedSegment = model.language == .tr ? 1 : 0
+        language.setAccessibilityLabel(l10n["Text language"])
+        let languageRow = NSStackView(views: [text(l10n["Text language"], size: 12, color: .secondaryLabelColor),
+                                              language])
+        languageRow.spacing = 8
+
+        let paragraph = NSTextView()
+        paragraph.string = model.paragraph()
+        paragraph.isEditable = false
+        paragraph.isSelectable = true
+        paragraph.drawsBackground = false
+        let base = NSFont.systemFont(ofSize: 12.5)
+        paragraph.font = NSFont(descriptor: base.fontDescriptor.withDesign(.serif) ?? base.fontDescriptor, size: 12.5)
+        paragraph.textColor = .labelColor
+        paragraph.textContainerInset = NSSize(width: 10, height: 10)
+        paragraph.isVerticallyResizable = true
+        paragraph.autoresizingMask = [.width]
+        paragraph.textContainer?.widthTracksTextView = true
+        paragraph.setAccessibilityLabel(l10n["METHODS TEXT"])
+        let paragraphScroll = NSScrollView()
+        paragraphScroll.documentView = paragraph
+        paragraphScroll.hasVerticalScroller = true
+        paragraphScroll.autohidesScrollers = true
+        paragraphScroll.borderType = .noBorder
+        paragraphScroll.drawsBackground = false
+        let paragraphBox = box(paragraphScroll, radius: 8)
+        paragraphBox.heightAnchor.constraint(equalToConstant: 330).isActive = true
+
+        let copy = NSButton(title: l10n["Copy Methods Text"], target: self, action: #selector(copyText(_:)))
+        copy.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)
+        copy.imagePosition = .imageLeading
+        copy.toolTip = l10n["Copy the paragraph above with its references"]
+        copyButton = copy
+
+        let references = NSTextView()
+        references.isEditable = false
+        references.isSelectable = true
+        references.drawsBackground = false
+        references.textContainerInset = .zero
+        references.textContainer?.lineFragmentPadding = 0
+        references.textStorage?.setAttributedString(referenceText())
+        references.setAccessibilityLabel(l10n["REFERENCES"])
+        references.translatesAutoresizingMaskIntoConstraints = false
+        references.heightAnchor.constraint(equalToConstant: 200).isActive = true
+
+        let right = column([
+            column([heading(l10n["METHODS TEXT"]),
+                    text(l10n["Generated from this analysis — paste into your paper and edit freely"], size: 11,
+                         color: .secondaryLabelColor, width: 356)], spacing: 2),
+            languageRow, paragraphBox, copy,
+            heading(l10n["REFERENCES"]), references,
+        ], spacing: 8)
+        right.setCustomSpacing(14, after: copy)
+        for v in [paragraphBox, references] { v.widthAnchor.constraint(equalTo: right.widthAnchor).isActive = true }
+
+        let footer = text(footerText(a), size: 11, color: .secondaryLabelColor)
+        let done = NSButton(title: l10n["Done"], target: self, action: #selector(done(_:)))
+        done.keyEquivalent = "\r"
+        let separator = NSBox()
+        separator.boxType = .separator
+
+        for v in [header, leftScroll, right, separator, footer, done] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(v)
+        }
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: view.topAnchor, constant: 20),
+            header.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
+            header.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -24),
+            leftScroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 16),
+            leftScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
+            leftScroll.trailingAnchor.constraint(equalTo: right.leadingAnchor, constant: -24),
+            leftScroll.bottomAnchor.constraint(equalTo: separator.topAnchor, constant: -14),
+            right.topAnchor.constraint(equalTo: leftScroll.topAnchor),
+            right.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
+            right.widthAnchor.constraint(equalToConstant: 356),
+            separator.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            separator.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            separator.bottomAnchor.constraint(equalTo: done.topAnchor, constant: -14),
+            done.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
+            done.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -18),
+            footer.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
+            footer.centerYAnchor.constraint(equalTo: done.centerYAnchor),
+            footer.trailingAnchor.constraint(lessThanOrEqualTo: done.leadingAnchor, constant: -10),
+        ])
+        view.wantsLayer = true
+        view.layer?.backgroundColor = Self.windowColor.cgColor
+    }
+
+    // MARK: Pieces
+
+    static let warn = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? ResultsPalette.hex(0xffb340) : ResultsPalette.hex(0xa35200)
+    }
+    static let raised = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? ResultsPalette.hex(0x303032) : NSColor.white
+    }
+    static let windowColor = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? ResultsPalette.hex(0x1e1e20) : ResultsPalette.hex(0xececee)
+    }
+
+    /// A label; `width` > 0 wraps it at that width (AppKit labels need it to size their height).
+    private func text(_ string: String, size: CGFloat, weight: NSFont.Weight = .regular,
+                      color: NSColor = .labelColor, width: CGFloat = 0) -> NSTextField {
+        let field = width > 0 ? NSTextField(wrappingLabelWithString: string) : NSTextField(labelWithString: string)
+        if width > 0 { field.preferredMaxLayoutWidth = width }
+        field.font = NSFont.systemFont(ofSize: size, weight: weight)
+        field.textColor = color
+        field.isSelectable = false
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return field
+    }
+
+    private func heading(_ string: String) -> NSTextField {
+        text(string, size: 11, weight: .semibold, color: .secondaryLabelColor)
+    }
+
+    private func column(_ views: [NSView], spacing: CGFloat) -> NSStackView {
+        let stack = NSStackView(views: views)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = spacing
+        return stack
+    }
+
+    private func numbered(_ items: [String]) -> [NSView] {
+        items.enumerated().map { index, item in text("\(index + 1).  " + item, size: 12, width: 440) }
+    }
+
+    private func box(_ content: NSView, radius: CGFloat) -> NSView {
+        let box = NSBox()
+        box.boxType = .custom
+        box.cornerRadius = radius
+        box.borderColor = .separatorColor
+        box.borderWidth = 0.5
+        box.fillColor = Self.raised
+        box.contentViewMargins = .zero
+        box.titlePosition = .noTitle
+        box.contentView = content
+        box.translatesAutoresizingMaskIntoConstraints = false
+        return box
+    }
+
+    private func card(_ title: String, _ subtitle: String, _ items: [NSView]) -> NSView {
+        let stack = column([column([heading(title), text(subtitle, size: 11, color: .secondaryLabelColor, width: 440)],
+                                   spacing: 2)]
+                           + items, spacing: 6)
+        stack.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 12, right: 12)
+        return box(stack, radius: 9)
+    }
+
+    private func parameterGrid(_ a: SeriesAnalysis) -> NSView {
+        let rows = MethodsWording.parameterRows(a, zStepMicrons: model.current.zStepMicrons, l10n)
+        var cells: [[NSView]] = [[l10n["Parameter"], l10n["Value"], l10n["CSV name"]].map {
+            text($0, size: 11, weight: .semibold, color: .secondaryLabelColor)
+        }]
+        for row in rows {
+            let key = text(row.key, size: 11, color: .secondaryLabelColor)
+            key.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+            cells.append([text(row.label, size: 12), text(row.value, size: 12), key])
+        }
+        let grid = NSGridView(views: cells)
+        grid.rowSpacing = 5
+        grid.columnSpacing = 10
+        return grid
+    }
 
     private func subtitle(_ a: SeriesAnalysis) -> String {
         let date = a.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(locale))
@@ -76,31 +310,9 @@ struct MethodsSheet: View {
         return "Odak \(a.odakVersion)"
     }
 
-    private func footer(_ a: SeriesAnalysis) -> String {
-        "\(Self.version(a)) · auto-QC counter 3af7b6a · " + l10n.format("CellProfiler %@ pipeline", MethodsText.cellProfilerVersion)
-    }
-
-    @ViewBuilder
-    private var choiceBar: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if model.choices.count > 1 {
-                Picker(l10n["Describe"], selection: $model.choiceIndex) {
-                    ForEach(model.choices) { choice in
-                        Text(choiceLabel(choice)).tag(choice.id)
-                    }
-                }
-                .pickerStyle(.menu)
-                .fixedSize()
-                .font(.system(size: 12))
-            }
-            if model.presetsDiffer {
-                Label(l10n.format("These series were analysed with different presets: %@.",
-                                  model.presetNames.joined(separator: ", ")), systemImage: "exclamationmark.triangle")
-                    .font(.system(size: 11))
-                    .foregroundStyle(ResultsPalette.warn)
-            }
-        }
-        .padding(.top, 6)
+    private func footerText(_ a: SeriesAnalysis) -> String {
+        "\(Self.version(a)) · auto-QC counter 3af7b6a · "
+            + l10n.format("CellProfiler %@ pipeline", MethodsText.cellProfilerVersion)
     }
 
     private func choiceLabel(_ choice: MethodsModel.Choice) -> String {
@@ -109,174 +321,75 @@ struct MethodsSheet: View {
                            choice.subjects.count)
     }
 
-    // MARK: Left column
-
-    private func card<Content: View>(_ title: String, _ subtitle: String,
-                                     @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                    .accessibilityAddTraits(.isHeader)
-                Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary)
-            }
-            content()
+    /// The numbered references, each DOI a link (https://doi.org/…).
+    private func referenceText() -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11),
+                                                         .foregroundColor: NSColor.secondaryLabelColor]
+        for (index, reference) in MethodsText.references.enumerated() {
+            if index > 0 { out.append(NSAttributedString(string: "\n\n", attributes: attributes)) }
+            out.append(Self.citation(reference, number: index + 1, attributes: attributes))
         }
-        .padding(EdgeInsets(top: 10, leading: 12, bottom: 12, trailing: 12))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 9).fill(ResultsPalette.raised))
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(ResultsPalette.line, lineWidth: 0.5))
+        return out
     }
 
-    private func numbered(_ items: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            ForEach(Array(items.enumerated()), id: \.offset) { index, text in
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text("\(index + 1).").monospacedDigit().frame(width: 16, alignment: .trailing)
-                    Text(text).fixedSize(horizontal: false, vertical: true)
-                }
-                .font(.system(size: 12))
-            }
-        }
-    }
-
-    private func stepsCard(_ a: SeriesAnalysis) -> some View {
-        card(l10n["PUNCTA — AUTO-QC COUNTER"],
-             l10n["Port of autoQC_counter.ijm @ 3af7b6a (MIT), Singh, Ball & Ganley 2020"]) {
-            numbered(MethodsWording.steps(a, l10n))
-        }
-    }
-
-    private func cellsCard(_ a: SeriesAnalysis) -> some View {
-        card(l10n["CELLS — CELLPROFILER-STYLE"],
-             l10n.format("Matches CellProfiler %@ IdentifyPrimary/SecondaryObjects", MethodsText.cellProfilerVersion)) {
-            numbered(MethodsWording.cellLines(a, l10n))
-            Label(MethodsWording.editLine(a, l10n), systemImage: "pencil")
-                .font(.system(size: 12))
-                .foregroundStyle(a.edits.isEmpty ? Color.secondary : ResultsPalette.warn)
-        }
-    }
-
-    private func parameterTable(_ a: SeriesAnalysis) -> some View {
-        let rows = MethodsWording.parameterRows(a, zStepMicrons: model.current.zStepMicrons, l10n)
-        return VStack(alignment: .leading, spacing: 6) {
-            Text(l10n["PARAMETERS"]).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                .accessibilityAddTraits(.isHeader)
-            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 3) {
-                GridRow {
-                    Text(l10n["Parameter"])
-                    Text(l10n["Value"])
-                    Text(l10n["CSV name"])
-                }
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-                ForEach(rows, id: \.key) { row in
-                    Divider().gridCellUnsizedAxes(.horizontal)
-                    GridRow {
-                        Text(row.label).lineLimit(1)
-                        Text(row.value)
-                        Text(row.key).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                    }
-                    .font(.system(size: 12))
-                    .accessibilityElement(children: .combine)
-                }
-            }
-            Text(l10n["The same values head every exported CSV as “# key: value” lines."])
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .padding(.top, 2)
-        }
-        .padding(.horizontal, 2)
-    }
-
-    // MARK: Right column
-
-    private var paragraphSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(l10n["METHODS TEXT"]).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                    .accessibilityAddTraits(.isHeader)
-                Text(l10n["Generated from this analysis — paste into your paper and edit freely"])
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-            }
-            HStack(spacing: 8) {
-                Text(l10n["Text language"]).font(.system(size: 12)).foregroundStyle(.secondary)
-                Picker(l10n["Text language"], selection: $model.language) {
-                    Text(l10n["English"]).tag(MethodsModel.Language.en)
-                    Text(l10n["Turkish"]).tag(MethodsModel.Language.tr)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-            }
-            ScrollView {
-                Text(model.paragraph())
-                    .font(.system(size: 12.5, design: .serif))
-                    .lineSpacing(3)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
-            }
-            .frame(maxHeight: 330)
-            .background(RoundedRectangle(cornerRadius: 8).fill(ResultsPalette.raised))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(ResultsPalette.line, lineWidth: 1))
-            .accessibilityLabel(l10n["METHODS TEXT"])
-            Button {
-                ResultsCenter.copy(model.fullText())
-                copied = true
-            } label: {
-                Label(copied ? l10n["Copied"] : l10n["Copy Methods Text"], systemImage: "doc.on.doc")
-            }
-            .help(l10n["Copy the paragraph above with its references"])
-        }
-    }
-
-    private var referencesSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(l10n["REFERENCES"]).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                .accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(MethodsText.references.enumerated()), id: \.offset) { index, reference in
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text("\(index + 1).")
-                        Text(Self.citation(reference)).fixedSize(horizontal: false, vertical: true)
-                    }
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                }
-            }
-        }
-    }
-
-    /// The citation with its DOI as a link (https://doi.org/…), added when the citation does not name it.
-    static func citation(_ reference: Reference) -> AttributedString {
+    /// "n. citation", with "doi:…" linked (added when the citation does not name it).
+    static func citation(_ reference: Reference, number: Int,
+                         attributes: [NSAttributedString.Key: Any] = [:]) -> NSAttributedString {
+        var string = "\(number). " + reference.citation
         guard let doi = reference.doi, let url = URL(string: "https://doi.org/" + doi) else {
-            return AttributedString(reference.citation)
+            return NSAttributedString(string: string, attributes: attributes)
         }
         let marker = "doi:" + doi
-        var text = AttributedString(reference.citation.contains(marker) ? reference.citation
-                                                                         : reference.citation + ", " + marker)
-        if let range = text.range(of: marker) {
-            text[range].mergeAttributes(AttributeContainer([NSAttributedString.Key.link: url]))
-        }
+        if !string.contains(marker) { string += ", " + marker }
+        let text = NSMutableAttributedString(string: string, attributes: attributes)
+        let range = (string as NSString).range(of: marker)
+        if range.location != NSNotFound { text.addAttribute(.link, value: url, range: range) }
         return text
     }
+
+    // MARK: Actions
+
+    @objc private func choiceChanged(_ sender: NSPopUpButton) {
+        model.choiceIndex = max(0, sender.indexOfSelectedItem)
+    }
+
+    @objc private func languageChanged(_ sender: NSSegmentedControl) {
+        model.language = sender.selectedSegment == 1 ? .tr : .en
+    }
+
+    @objc private func copyText(_ sender: Any?) {
+        ResultsCenter.copy(model.fullText())
+        copyButton?.title = l10n["Copied"]
+    }
+
+    @objc private func done(_ sender: Any?) { onDone() }
+}
+
+/// A top-down document view for the left column's scroll view.
+private final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
 }
 
 /// Presents the methods sheet on a viewer window (AppKit sheet: the viewer's SwiftUI hierarchy stays untouched).
 @MainActor
 enum MethodsSheetPresenter {
+    /// The sheets on screen and their controllers (kept alive while shown).
+    private static var shown: [ObjectIdentifier: MethodsSheetController] = [:]
+
     static func present(_ model: MethodsModel, on parent: NSWindow, l10n: L10n) {
         guard parent.attachedSheet == nil else { return }
-        let box = SheetBox()
-        let host = NSHostingController(rootView: MethodsSheet(model: model) { [weak parent] in
-            if let parent, let sheet = box.window { parent.endSheet(sheet) }
-        }.localized(l10n))
-        let sheet = NSWindow(contentViewController: host)
-        box.window = sheet
+        let sheet = NSWindow(contentRect: NSRect(origin: .zero, size: MethodsSheet.size), styleMask: [.titled],
+                             backing: .buffered, defer: false)
+        let key = ObjectIdentifier(sheet)
+        let controller = MethodsSheetController(model: model, l10n: l10n) { [weak parent, weak sheet] in
+            if let parent, let sheet { parent.endSheet(sheet) }
+            shown[key] = nil
+        }
+        controller.locale = l10n.locale
+        controller.rebuild()
+        sheet.contentView = controller.view
+        shown[key] = controller
         parent.beginSheet(sheet)
-    }
-
-    private final class SheetBox {
-        weak var window: NSWindow?
     }
 }

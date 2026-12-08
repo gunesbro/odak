@@ -84,7 +84,7 @@ final class ResultsWindowTests: XCTestCase {
         XCTAssertNil(zero.sections[0].series[0].summary.ratio)
         // A series with no cells: a summary row and no cell rows.
         zero.setSources([F.source(F.analysis(series: 0, name: "empty", cells: []), condition: "X")])
-        XCTAssertEqual(zero.lines.map(\.id), [.condition("X"), .series(ResultsSeriesKey(document: DocumentID(raw: 1), series: 0))])
+        XCTAssertEqual(zero.lines.map(\.id), [ResultsLine.condition("X"), ResultsLine.series(ResultsSeriesKey(document: DocumentID(raw: 1), series: 0))])
         XCTAssertNil(zero.sections[0].meanYellowPerCell)
 
         // Lines: condition, series, its cells (zebra on every second), next series…
@@ -140,31 +140,31 @@ final class ResultsWindowTests: XCTestCase {
     func testCollapsingSelectionAndKeyboard() {
         let model = smallModel()
         let s0 = ResultsSeriesKey(document: DocumentID(raw: 1), series: 0)
-        model.setExpanded(.series(s0), false)
-        XCTAssertFalse(model.lines.contains { $0.id == .cell(s0, 1) })
+        model.setExpanded(ResultsLine.series(s0), false)
+        XCTAssertFalse(model.lines.contains { $0.id == ResultsLine.cell(s0, 1) })
         XCTAssertEqual(model.lines.count, 8)
-        model.toggleExpanded(.series(s0))
+        model.toggleExpanded(ResultsLine.series(s0))
         XCTAssertEqual(model.lines.count, 10)
-        model.setExpanded(.condition("Torin1"), false)
-        XCTAssertEqual(model.lines.last?.id, .condition("Torin1"))
+        model.setExpanded(ResultsLine.condition("Torin1"), false)
+        XCTAssertEqual(model.lines.last?.id, ResultsLine.condition("Torin1"))
 
-        model.click(.cell(s0, 2))
-        XCTAssertEqual(model.selection, [.cell(s0, 2)])
-        XCTAssertEqual(model.moveSelection(by: 1), .series(ResultsSeriesKey(document: DocumentID(raw: 1), series: 2)))
-        XCTAssertEqual(model.moveSelection(by: -2), .cell(s0, 1))
+        model.click(ResultsLine.cell(s0, 2))
+        XCTAssertEqual(model.selection, [ResultsLine.cell(s0, 2)])
+        XCTAssertEqual(model.moveSelection(by: 1), ResultsLine.series(ResultsSeriesKey(document: DocumentID(raw: 1), series: 2)))
+        XCTAssertEqual(model.moveSelection(by: -2), ResultsLine.cell(s0, 1))
         model.collapseOrParent()
-        XCTAssertEqual(model.cursor, .series(s0), "← on a cell goes to its series")
+        XCTAssertEqual(model.cursor, ResultsLine.series(s0), "← on a cell goes to its series")
         model.collapseOrParent()
-        XCTAssertFalse(model.isExpanded(.series(s0)))
-        model.click(.condition("Control"), shift: true)
-        XCTAssertEqual(model.selection, [.condition("Control"), .series(s0)])
-        model.click(.series(s0), command: true)
-        XCTAssertEqual(model.selection, [.condition("Control")])
+        XCTAssertFalse(model.isExpanded(ResultsLine.series(s0)))
+        model.click(ResultsLine.condition("Control"), shift: true)
+        XCTAssertEqual(model.selection, [ResultsLine.condition("Control"), ResultsLine.series(s0)])
+        model.click(ResultsLine.series(s0), command: true)
+        XCTAssertEqual(model.selection, [ResultsLine.condition("Control")])
         XCTAssertEqual(model.selectedSeries.map(\.item.analysis.series), [0, 2], "a condition stands for its series")
 
         // Selection survives a rebuild while its lines exist, and is pruned otherwise.
         model.setSources(Array(model.sources.prefix(1)))
-        XCTAssertEqual(model.selection, [.condition("Control")])
+        XCTAssertEqual(model.selection, [ResultsLine.condition("Control")])
         model.setSources([])
         XCTAssertTrue(model.selection.isEmpty)
         XCTAssertTrue(model.isEmpty)
@@ -175,11 +175,14 @@ final class ResultsWindowTests: XCTestCase {
         var revealed: [(ResultsSeriesKey, Int?)] = []
         model.onReveal = { revealed.append(($0, $1)) }
         let s1 = ResultsSeriesKey(document: DocumentID(raw: 1), series: 1)
-        model.reveal(.cell(s1, 2))
-        model.reveal(.series(s1))
-        model.reveal(.condition("Torin1"))
+        model.reveal(ResultsLine.cell(s1, 2))
+        model.reveal(ResultsLine.series(s1))
+        model.reveal(ResultsLine.condition("Torin1"))
         XCTAssertEqual(revealed.map(\.0), [s1, s1])
         XCTAssertEqual(revealed.map(\.1), [2, nil])
+        XCTAssertEqual(ResultsLine.parse(ResultsLine.cell(s1, 7)), .cell(s1, 7))
+        XCTAssertEqual(ResultsLine.parse(ResultsLine.condition("a\u{1}b")), .condition("a\u{1}b"))
+        XCTAssertNil(ResultsLine.parse("x"))
     }
 
     /// Reveal in Viewer: the window shows the series on its analysed slice (leaving a max projection) and the
@@ -292,14 +295,14 @@ final class ResultsWindowTests: XCTestCase {
         XCTAssertEqual(model.tsv(l10n: en), expected)
         XCTAssertTrue(model.tsv(l10n: tr).hasPrefix("Görüntü\tSeri\tKesit\tHücre\tAlan µm²\tSarı\tYalnız kırmızı"))
         // Collapsed groups are copied too (the copy is the table's data, not what is scrolled into view).
-        model.setExpanded(.condition("Torin1"), false)
+        model.setExpanded(ResultsLine.condition("Torin1"), false)
         XCTAssertEqual(model.tsv(l10n: en), expected)
         // Selected rows only; a series line copies its cells; no header for Copy Row.
         let s1 = ResultsSeriesKey(document: DocumentID(raw: 1), series: 1)
-        model.click(.cell(ResultsSeriesKey(document: DocumentID(raw: 1), series: 0), 2))
+        model.click(ResultsLine.cell(ResultsSeriesKey(document: DocumentID(raw: 1), series: 0), 2))
         XCTAssertEqual(model.tsv(l10n: en, onlySelected: true, header: false),
                        "exp.lif\trfp gfp lc3\t4\t2\t99\t1\t0\t0\t1\t\tControl\n")
-        model.click(.series(s1))
+        model.click(ResultsLine.series(s1))
         XCTAssertEqual(model.tsv(l10n: en, onlySelected: true).split(separator: "\n").count, 3)
         // Sorted as shown; tabs in names become spaces.
         model.sort = ResultsModel.Sort(column: .total, ascending: false)
@@ -455,7 +458,7 @@ final class ResultsWindowTests: XCTestCase {
         XCTAssertFalse(center.copyMethodsText(window: nil), "nothing analysed")
         center.model.setSources(F.boardSources())
         let key = ResultsSeriesKey(document: DocumentID(raw: 1), series: 0)
-        center.model.click(.series(key))
+        center.model.click(ResultsLine.series(key))
         XCTAssertTrue(center.copyMethodsText(window: nil))
         let copied = NSPasteboard.general.string(forType: .string)
         XCTAssertEqual(copied, MethodsText.fullText(for: center.model.sources[0].item.analysis))
@@ -534,7 +537,7 @@ final class ResultsWindowTests: XCTestCase {
         for column in [ResultsModel.Column.yellow, .image, .ratio, .area] {
             step("sort") { model.toggleSort(column) }
         }
-        step("collapse") { model.collapsedSeries = Set(model.sections.flatMap { $0.series.map(\.key) }) }
+        step("collapse") { model.collapsedSeries = Set(model.sections.flatMap { $0.series.map { ResultsLine.series($0.key) } }) }
         step("expand") { model.collapsedSeries = [] }
         for _ in 0..<50 { step("arrow") { model.moveSelection(by: 1) } }
         step("copy") { _ = model.tsv(l10n: en) }
