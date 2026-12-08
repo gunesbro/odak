@@ -128,6 +128,8 @@ public final class BatchAnalysisJob: ObservableObject, Identifiable {
     private(set) var peakInFlight = 0
     /// Test hook: awaited when a series starts, before its slice is chosen.
     var itemHook: (@MainActor (Int) async -> Void)?
+    /// Called once when the job ends (the job center republishes, so views listing running jobs update).
+    var onFinish: (@MainActor () -> Void)?
 
     public init(document: OpenDocument, spec: BatchAnalysisSpec, maxConcurrent: Int = 2,
                 id: String = BatchExportJob.makeID()) {
@@ -219,6 +221,8 @@ public final class BatchAnalysisJob: ObservableObject, Identifiable {
         if tasks.isEmpty, nothingLeft, finishedAt == nil, state != .idle {
             if state != .cancelled { state = .finished }
             finishedAt = Date()
+            onFinish?()
+            onFinish = nil
             let waiting = waiters
             waiters.removeAll()
             for waiter in waiting { waiter.resume() }

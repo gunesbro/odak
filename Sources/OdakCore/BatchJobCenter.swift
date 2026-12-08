@@ -204,6 +204,7 @@ public final class BatchJobCenter: ObservableObject {
             analysisJobs.remove(at: oldest)
         }
         currentAnalyses[job.documentID] = job
+        job.onFinish = { [weak self] in self?.objectWillChange.send() }
     }
 
     /// Done: the toolbar stops showing the batch analysis (it stays available to `get_job`).

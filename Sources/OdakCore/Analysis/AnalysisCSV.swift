@@ -4,7 +4,7 @@ import LIFAnalysis
 
 /// CSV export of analysis results: UTF-8, comma-separated, RFC 4180 quoting, "\n" line ends, decimal point always
 /// "." whatever the locale. A header block of `# key: value` lines (Odak version, methods and references,
-/// parameters, preset, date) comes first; then one header row and one row per cell. The first columns are the auto-QC
+/// parameters, preset, date, per-series warnings) comes first; then one header row and one row per cell. The first columns are the auto-QC
 /// counter macro's result columns, with its names and in its order (autoQC_counter.ijm @ 3af7b6a, lines 135–206):
 /// Image, CellROI, X_tl, Y_tl (bounding-box top-left in pixels, as `Roi.getBounds`), CellArea_µm2,
 /// nBlack, nRed, nYellow, spotSize_µm2 (sic: the macro appends "2" to the unit), peakNstd, rThresh, redMinimumSD,
@@ -65,6 +65,12 @@ public enum AnalysisCSV {
                 + "pixel size \(number(a.pixelSizeMicrons)) µm · cells \(cells) · manual edits: \(e.deleted) deleted, "
                 + "\(e.merged) merged, \(e.split) split, \(e.added) added, \(e.outlinesEdited) outlines corrected"
                 + " · analysed \(iso(a.date))")
+            // Quality warnings (saturated channel, slice out of focus, no puncta) travel with the numbers (owner
+            // ruling 2026-12-08: a batch's flagged series stay flagged in the exported results).
+            let warnings = a.warnings.filter { $0 != .noCells }
+            if !warnings.isEmpty {
+                add("warnings series \(a.series)", warnings.map(\.message).joined(separator: " "))
+            }
         }
         add("exported", iso(date))
         return lines

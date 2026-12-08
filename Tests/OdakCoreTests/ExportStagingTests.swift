@@ -119,7 +119,8 @@ final class ExportStagingTests: XCTestCase {
                 try Data([1]).write(to: base)
                 return [base]
             }
-            XCTAssertFalse(try names().contains { $0.hasPrefix(ExportStaging.prefix) }, "run \(i): \(try names())")
+            let afterSuccess = try names()
+            XCTAssertFalse(afterSuccess.contains { $0.hasPrefix(ExportStaging.prefix) }, "run \(i): \(afterSuccess)")
             do {
                 _ = try await ExportRunner.run(plan: plan, staging: registry) { base in
                     try Data([1]).write(to: base)
