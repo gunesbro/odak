@@ -162,15 +162,7 @@ struct ResultsTableView: View {
         .focusable()
         .focused($focused)
         .focusEffectDisabled()
-        .onMoveCommand { direction in
-            switch direction {
-            case .up: model.moveSelection(by: -1)
-            case .down: model.moveSelection(by: 1)
-            case .left: model.collapseOrParent()
-            case .right: if let cursor = model.cursor { model.setExpanded(cursor, true) }
-            @unknown default: break
-            }
-        }
+        .onMoveCommand { direction in move(direction) }
         .onKeyPress(.space) {
             guard let cursor = model.cursor else { return .ignored }
             model.toggleExpanded(cursor)
@@ -186,6 +178,21 @@ struct ResultsTableView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(l10n["Results"])
+    }
+
+    private func move(_ direction: MoveCommandDirection) {
+        switch direction {
+        case .up:
+            model.moveSelection(by: -1)
+        case .down:
+            model.moveSelection(by: 1)
+        case .left:
+            model.collapseOrParent()
+        case .right:
+            if let cursor = model.cursor { model.setExpanded(cursor, true) }
+        @unknown default:
+            break
+        }
     }
 
     @ViewBuilder

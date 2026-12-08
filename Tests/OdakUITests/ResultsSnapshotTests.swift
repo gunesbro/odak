@@ -9,30 +9,29 @@ import LIFRender
 /// Task D3 snapshots (CI artifact `ui-snapshots`): the results window over the board's three-condition experiment
 /// (Control, Bafilomycin, Torin1; analyses built in-test), English and Turkish, light and dark, in a titled window
 /// so its toolbar is in the picture; the methods sheet; and the README shot `readme/readme-results-light.png`.
-@MainActor
 final class ResultsSnapshotTests: XCTestCase {
     private static let variants: [(lang: String, dark: Bool)] = [("en", false), ("en", true), ("tr", false), ("tr", true)]
-    private var defaults: UserDefaults!
-    private var suite = ""
+    private let suite = "odak-results-snap-\(UUID().uuidString)"
+    private var defaults: UserDefaults { UserDefaults(suiteName: suite)! }
 
     override func setUp() {
         super.setUp()
-        suite = "odak-results-snap-\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suite)
         ActiveAppearance.begin()
     }
 
     override func tearDown() {
         ActiveAppearance.end()
-        defaults.removePersistentDomain(forName: suite)
+        UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
         super.tearDown()
     }
 
+    @MainActor
     private func spin(_ seconds: TimeInterval) {
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
     }
 
     /// The board's state: Bafilomycin's second series collapsed, the Torin1 series sorted as loaded, a row selected.
+    @MainActor
     private func boardCenter() -> ResultsCenter {
         let center = ResultsCenter(viewer: ViewerState(renderService: RenderService()), follows: false)
         center.model.setSources(ResultsFixture.boardSources())
@@ -43,6 +42,7 @@ final class ResultsSnapshotTests: XCTestCase {
     }
 
     /// Hosts `view` in a window (titled with its toolbar, or borderless) and captures it at `scale`.
+    @MainActor
     private func capture<V: View>(_ view: V, size: CGSize, dark: Bool, lang: String, titled: Bool,
                                   scale: CGFloat = 1) throws -> NSBitmapImageRep {
         let app = NSApplication.shared
@@ -89,6 +89,7 @@ final class ResultsSnapshotTests: XCTestCase {
         return rep
     }
 
+    @MainActor
     private func save(_ rep: NSBitmapImageRep, _ name: String, folder: URL = SnapshotTests.outputDirectory,
                       minBytes: Int = 10_000) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -98,6 +99,7 @@ final class ResultsSnapshotTests: XCTestCase {
         print("RESULTS-SNAPSHOT: wrote \(name) (\(rep.pixelsWide)×\(rep.pixelsHigh) px, \(png.count) bytes)")
     }
 
+    @MainActor
     private func variants<V: View>(_ name: String, size: CGSize, titled: Bool, _ view: () -> V) throws {
         var reps: [NSBitmapImageRep] = []
         for variant in Self.variants {
@@ -111,6 +113,7 @@ final class ResultsSnapshotTests: XCTestCase {
         XCTAssertTrue(SnapshotTests.bitmapsDiffer(reps[0], reps[1]), "\(name): light and dark are identical")
     }
 
+    @MainActor
     func testResultsWindow() throws {
         let center = boardCenter()
         try variants("results-window", size: CGSize(width: 1280, height: 820), titled: true) {
@@ -122,6 +125,7 @@ final class ResultsSnapshotTests: XCTestCase {
         }
     }
 
+    @MainActor
     func testResultsChartBars() throws {
         let center = boardCenter()
         center.model.chartStyle = .bars
@@ -131,6 +135,7 @@ final class ResultsSnapshotTests: XCTestCase {
         }
     }
 
+    @MainActor
     func testMethodsSheet() throws {
         let sources = ResultsFixture.boardSources()
         let subjects = sources.map(MethodsSubject.init)
@@ -148,6 +153,7 @@ final class ResultsSnapshotTests: XCTestCase {
         }
     }
 
+    @MainActor
     func testReadmeResults() throws {
         let center = boardCenter()
         let rep = try capture(ResultsWindow(center: center), size: CGSize(width: 1280, height: 820), dark: false,

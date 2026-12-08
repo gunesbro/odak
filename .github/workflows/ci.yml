@@ -53,6 +53,10 @@ jobs:
           cp .build/release/odak-mcp /tmp/odak-mcp-stripped && strip -x /tmp/odak-mcp-stripped && ls -l /tmp/odak-mcp-stripped
           # The bridge answers --help and exits 0 without touching stdout.
           .build/release/odak-mcp --help 2>/dev/null; test $? -eq 0
+      - name: TEMP D3 object sizes (to be removed)
+        run: |
+          find .build -path '*release*' -name '*.o' | grep -E 'OdakUI.build|OdakCore.build' | xargs size -m 2>/dev/null | grep -E '^Segment __TEXT:|\.o\)?:$|^.*\.o' | paste - - | awk '{print $NF, $0}' | sort -n | tail -60 || true
+          find .build -path '*release*' -name '*.o' | grep -E 'OdakUI.build' | while read f; do echo "$(stat -f %z "$f") $f"; done | sort -n | tail -40
       - name: SwiftPM resource bundle accessor (lookup order in this toolchain)
         run: |
           for f in $(find .build -path '*release*' -name resource_bundle_accessor.swift | grep -E 'OdakUI|LIFRender' | head -2); do

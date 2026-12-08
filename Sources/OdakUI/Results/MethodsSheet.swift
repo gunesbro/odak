@@ -255,7 +255,9 @@ struct MethodsSheet: View {
         let marker = "doi:" + doi
         var text = AttributedString(reference.citation.contains(marker) ? reference.citation
                                                                          : reference.citation + ", " + marker)
-        if let range = text.range(of: marker) { text[range].link = url }
+        if let range = text.range(of: marker) {
+            text[range].mergeAttributes(AttributeContainer([NSAttributedString.Key.link: url]))
+        }
         return text
     }
 }
