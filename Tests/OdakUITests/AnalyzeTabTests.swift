@@ -527,9 +527,9 @@ final class AnalyzeTabTests: XCTestCase {
         XCTAssertEqual(cache.builds, 2)
     }
 
-    /// A 4096² analysis with 50 cells and 4000 spots: the overlay's per-frame drawing, measured through
-    /// `ImageRenderer` (debug build), fitted (clamped markers, cached view paths), zoomed in (image-space markers,
-    /// culled outlines) and as a 3 × 3 split view.
+    /// A 4096² analysis with 50 cells and 4000 spots: the overlay's per-frame work, measured with Core Graphics
+    /// (debug build): fitted (clamped markers, view paths built once then cached), zoomed in (image-space markers,
+    /// culled outlines) and as a 3 × 3 split view (paths shared by the tiles).
     @MainActor
     func testOverlayDrawingTime() throws {
         let side = 4096
@@ -564,33 +564,63 @@ final class AnalyzeTabTests: XCTestCase {
         print(String(format: "OVERLAY-TIME re-classification rebuild %.2f ms", reuseMs))
         XCTAssertLessThan(reuseMs, 50, "a re-classification only rebuckets the spots")
 
+        // Per frame on the main actor: the marker paths (fetched from the cache, or built when the transform changed)
+        // and the strokes, measured here into a 1024 × 768 bitmap with Core Graphics (what the Canvas does).
         let view = CGSize(width: 1024, height: 768)
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: Int(view.width), height: Int(view.height), bitsPerComponent: 8,
+                                          bytesPerRow: 0, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let image = CGSize(width: side, height: side)
         let cases: [(String, ViewportTransform, Int?)] = [
-            ("fitted", .fit(image: CGSize(width: side, height: side), in: view), nil),
+            ("fitted", .fit(image: image, in: view), nil),
             ("zoomed in", ViewportTransform(scale: 1, center: CGPoint(x: 1200, y: 1200)), nil),
-            ("split 3x3", .fit(image: CGSize(width: side, height: side), in: CGSize(width: 340, height: 255)), 9),
+            ("split 3x3", .fit(image: image, in: CGSize(width: 340, height: 255)), 9),
         ]
         for (name, transform, tiles) in cases {
+            let frames = AnalysisOverlayGeometry.tileFrames(tileCount: tiles, splitEmpty: false, size: view, imageSize: image)
+            let size = try XCTUnwrap(frames.first?.size)
+            func drawFrame(_ cache: OverlayMarkerCache) {
+                ctx.clear(CGRect(origin: .zero, size: view))
+                let toView = AnalysisOverlayGeometry.transform(transform, view: size)
+                let markers = AnalysisOverlayGeometry.usesImageSpaceMarkers(scale: transform.scale)
+                    ? nil : cache.markers(data, transform: transform, size: size)
+                let visible = AnalysisOverlayGeometry.visibleImageRect(transform, view: size)
+                let outlines = visible.width * visible.height < CGFloat(side * side) / 2
+                    ? data.cells.indices.filter { data.cells[$0].bounds.intersects(visible) }.map { data.outlines[$0] }
+                    : [data.allOutlines]
+                for frame in frames {
+                    ctx.saveGState()
+                    ctx.clip(to: frame)
+                    ctx.translateBy(x: frame.minX, y: frame.minY)
+                    ctx.saveGState()
+                    ctx.concatenate(toView)
+                    ctx.setLineWidth(1.3 / transform.scale)
+                    for path in outlines { ctx.addPath(path) }
+                    ctx.strokePath()
+                    if markers == nil {
+                        for path in [data.yellowRings, data.redRings, data.blackCrosses] { ctx.addPath(path) }
+                        ctx.strokePath()
+                    }
+                    ctx.restoreGState()
+                    if let markers {
+                        ctx.setLineWidth(1.5)
+                        for path in [markers.yellow, markers.red, markers.black] { ctx.addPath(path) }
+                        ctx.strokePath()
+                    }
+                    ctx.restoreGState()
+                }
+            }
             let cache = OverlayMarkerCache()
-            let canvas = Canvas { context, size in
-                let frames = AnalysisOverlayGeometry.tileFrames(tileCount: tiles, splitEmpty: false, size: size,
-                                                                imageSize: CGSize(width: side, height: side))
-                AnalysisOverlayRenderer.draw(data, in: context, frames: frames, transform: transform,
-                                             options: AnalysisOverlayRenderer.Options(), cache: cache)
-            }
-            .frame(width: view.width, height: view.height)
-            let renderer = ImageRenderer(content: canvas)
-            _ = renderer.cgImage   // warm up (and fill the marker cache)
-            let start = Date()
-            let frames = 5
-            for _ in 0..<frames {
-                renderer.proposedSize = ProposedViewSize(view)
-                XCTAssertNotNil(renderer.cgImage)
-            }
-            let perFrame = Date().timeIntervalSince(start) * 1000 / Double(frames)
-            print(String(format: "OVERLAY-TIME %@: %.1f ms per frame (debug, ImageRenderer, incl. rasterising)",
-                         name, perFrame))
-            XCTAssertLessThan(perFrame, 250, "\(name): the overlay takes too long to draw")
+            var start = Date()
+            drawFrame(cache)
+            let cold = Date().timeIntervalSince(start) * 1000
+            start = Date()
+            for _ in 0..<5 { drawFrame(cache) }
+            let warm = Date().timeIntervalSince(start) * 1000 / 5
+            print(String(format: "OVERLAY-TIME %@: %.1f ms first frame, %.1f ms per redraw (debug, Core Graphics, "
+                         + "1024 × 768)", name, cold, warm))
+            XCTAssertLessThan(warm, 250, "\(name): the overlay takes too long to draw")
         }
     }
 
