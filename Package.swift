@@ -30,15 +30,15 @@ products += [
 ]
 targets += [
     .target(name: "LIFRender", dependencies: ["LIFKit"], resources: [.process("Shaders.metal")]),
-    .target(name: "OdakCore", dependencies: ["LIFKit", "LIFRender", "LIFMCP"]),
+    .target(name: "OdakCore", dependencies: ["LIFKit", "LIFRender", "LIFMCP", "LIFAnalysis"]),
     // SwiftUI views and view models; `Odak` keeps only `@main` and the app delegate so the UI is testable.
-    .target(name: "OdakUI", dependencies: ["OdakCore", "LIFKit", "LIFRender"], resources: [.process("Resources")]),
-    .executableTarget(name: "Odak", dependencies: ["OdakUI", "OdakCore", "LIFKit", "LIFRender", "LIFMCP"]),
+    .target(name: "OdakUI", dependencies: ["OdakCore", "LIFKit", "LIFRender", "LIFAnalysis"], resources: [.process("Resources")]),
+    .executableTarget(name: "Odak", dependencies: ["OdakUI", "OdakCore", "LIFKit", "LIFRender", "LIFMCP", "LIFAnalysis"]),
     // Performance probe for `.github/workflows/perf.yml`; not shipped in the app bundle.
-    .executableTarget(name: "odak-bench", dependencies: ["OdakCore", "LIFKit"]),
+    .executableTarget(name: "odak-bench", dependencies: ["OdakCore", "LIFKit", "LIFAnalysis"]),
     .testTarget(name: "LIFRenderTests", dependencies: ["LIFRender"]),
-    .testTarget(name: "OdakCoreTests", dependencies: ["OdakCore", "LIFMCP"]),
-    .testTarget(name: "OdakUITests", dependencies: ["OdakUI", "OdakCore", "LIFKit", "LIFRender", "LIFMCP"]),
+    .testTarget(name: "OdakCoreTests", dependencies: ["OdakCore", "LIFMCP", "LIFAnalysis"]),
+    .testTarget(name: "OdakUITests", dependencies: ["OdakUI", "OdakCore", "LIFKit", "LIFRender", "LIFMCP", "LIFAnalysis"]),
 ]
 #endif
 

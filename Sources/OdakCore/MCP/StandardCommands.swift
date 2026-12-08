@@ -113,5 +113,5 @@ extension ViewerMCPHost {
                 paletteDefaults: { ["mode": .string($0.viewMode == .split ? "composite" : "split")] }) { host, args in
             try await host.setViewMode(args)
         },
-    ] + batchCommands
+    ] + batchCommands + analysisCommands
 }

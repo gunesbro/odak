@@ -683,7 +683,7 @@ enum MainActorGapCheck {
 
 /// Ticks on the main actor every 5 ms and records every gap between ticks (the first one spans start-up).
 @MainActor
-private final class Heartbeat {
+final class Heartbeat {
     private(set) var gaps: [TimeInterval] = []
     private var last: TimeInterval = 0
     private var task: Task<Void, Never>?

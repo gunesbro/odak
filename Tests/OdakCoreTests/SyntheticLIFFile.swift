@@ -21,6 +21,10 @@ enum SyntheticLIFFile {
         /// When true only half of the series' memory block is written (its XML size stays), so LIFKit marks it
         /// truncated.
         var truncatedBlock = false
+        /// Square pixels of this size in µm (X and Y lengths set accordingly); nil keeps the 10 µm lengths.
+        var pixelSizeMicrons: Double? = nil
+        /// Sample values (c, z, x, y) instead of the pattern (masked to the bit depth).
+        var pixels: ((Int, Int, Int, Int) -> Int)? = nil
     }
 
     /// Sample value at (c, z, x, y), masked to the series' bit depth.
@@ -41,8 +45,10 @@ enum SyntheticLIFFile {
                 let lut = c < s.luts.count ? s.luts[c] : ""
                 return "<ChannelDescription ChannelTag=\"0\" Resolution=\"\(s.bits)\" LUTName=\"\(lut)\" BytesInc=\"\(c * planeBytes)\"/>"
             }.joined()
-            var dims = "<DimensionDescription DimID=\"1\" NumberOfElements=\"\(s.width)\" Length=\"1.0e-005\" BytesInc=\"\(bps)\"/>"
-            dims += "<DimensionDescription DimID=\"2\" NumberOfElements=\"\(s.height)\" Length=\"1.0e-005\" BytesInc=\"\(s.width * bps)\"/>"
+            let xLength = s.pixelSizeMicrons.map { "\($0 * Double(max(s.width - 1, 1)) * 1e-6)" } ?? "1.0e-005"
+            let yLength = s.pixelSizeMicrons.map { "\($0 * Double(max(s.height - 1, 1)) * 1e-6)" } ?? "1.0e-005"
+            var dims = "<DimensionDescription DimID=\"1\" NumberOfElements=\"\(s.width)\" Length=\"\(xLength)\" BytesInc=\"\(bps)\"/>"
+            dims += "<DimensionDescription DimID=\"2\" NumberOfElements=\"\(s.height)\" Length=\"\(yLength)\" BytesInc=\"\(s.width * bps)\"/>"
             if s.depth > 1 {
                 dims += "<DimensionDescription DimID=\"3\" NumberOfElements=\"\(s.depth)\" Length=\"\(s.zLength)\" BytesInc=\"\(planeBytes * s.channels)\"/>"
             }
@@ -57,7 +63,8 @@ enum SyntheticLIFFile {
                         for y in 0..<s.height {
                             var o = z * planeBytes * s.channels + c * planeBytes + y * s.width * bps
                             for x in 0..<s.width {
-                                let v = value(c: c, z: z, x: x, y: y, bits: s.bits)
+                                let v = (s.pixels?(c, z, x, y) ?? value(c: c, z: z, x: x, y: y, bits: s.bits))
+                                    & ((1 << s.bits) - 1)
                                 p[o] = UInt8(v & 0xff)
                                 if bps == 2 { p[o + 1] = UInt8(v >> 8) }
                                 o += bps

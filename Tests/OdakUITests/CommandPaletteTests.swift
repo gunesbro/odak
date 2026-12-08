@@ -77,7 +77,7 @@ final class CommandPaletteTests: XCTestCase {
         let shortcuts = all.compactMap(\.shortcut)
         XCTAssertEqual(Set(shortcuts).count, shortcuts.count, "no two commands share a shortcut")
         // MCP-backed menu items keep their tool names; UI-only commands never reach agents.
-        XCTAssertEqual(AppCommands.registry.mcpCommands.count, 22)
+        XCTAssertEqual(AppCommands.registry.mcpCommands.count, 25)
         XCTAssertNil(AppCommands.registry.mcpCommands.first { $0.id.contains(".") })
     }
 
