@@ -138,7 +138,7 @@ extension FixtureGenerator {
                 let ratioRed: [UInt16] = [1600, 1601, 1599]
                 pick(mid, 3) { x, y, i in add(x, y, c, ratioKinds[i], i, ratioRed[i], 800) }
                 // Red values below are placeholders until `applyPlateaus` knows redMinimum.
-                pick(outer, 4) { x, y, i in add(x, y, c, .black, i, 900, 150) }
+                pick(outer, 5) { x, y, i in add(x, y, c, .black, i, 900, 150) }
                 pick(outer, 1) { x, y, i in add(x, y, c, .redMinimumFloor, i, 900, 200) }
                 pick(outer, 1) { x, y, i in add(x, y, c, .redMinimumCeil, i, 900, 200) }
             }

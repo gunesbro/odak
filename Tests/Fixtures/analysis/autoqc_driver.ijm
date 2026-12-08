@@ -132,7 +132,26 @@ for (i = 0; i < titles.length; i++) {
 }
 if (analysedID == 0) fail("no analysed image with an overlay (open: " + String.join(titles) + ")");
 selectImage(analysedID);
-if (Overlay.size != 4 * nCells) fail("overlay has " + Overlay.size + " items, expected " + (4 * nCells));
+// Overlay layout: per cell its ROI, then its black, red and yellow point selections. For a cell without maxima the
+// macro skips `selectImage(inpID)` and adds those three (empty) selections to the DoG image instead, so that cell
+// contributes its ROI only; its Results row must then say 0/0/0.
+cellItem = newArray(nCells);
+pointItems = newArray(nCells);
+nItems = Overlay.size;
+r = -1;
+for (i = 0; i < nItems; i++) {
+	Overlay.activateSelection(i);
+	if (selectionType() == 10) {
+		if (r < 0) fail("overlay starts with a point selection");
+		pointItems[r]++;
+	} else {
+		r++;
+		if (r >= nCells) fail("overlay has more than " + nCells + " cell ROIs");
+		cellItem[r] = i;
+	}
+	run("Select None");
+}
+if (r != nCells - 1) fail("overlay has " + (r + 1) + " cell ROIs, expected " + nCells);
 // The macro renames the Results window (IJ.renameResults); with no window shown, as here, the table stays "Results".
 resultsTitle = "Results-autoQC-redCh" + redCh + "_grnCh" + grnCh + ".csv";
 if (!isOpen(resultsTitle)) resultsTitle = "Results";
@@ -148,15 +167,17 @@ cells = "cell,X_tl,Y_tl,CellArea,nBlack,nRed,nYellow,redMinimum,redMinimum_d2s9\
 total = 0;
 for (r = 0; r < nCells; r++) {
 	selectImage(analysedID);
-	Overlay.activateSelection(4 * r);
+	Overlay.activateSelection(cellItem[r]);
 	name = Roi.getName;
+	run("Select None");
 	if (name != Table.getString("CellROI", r, resultsTitle)) fail("overlay cell " + name + " != results row " + r);
 	cell = parseInt(replace(name, "cell-", ""));
 	counts = newArray(3);
-	for (c = 0; c < 3; c++) {
+	if (pointItems[r] != 3 && pointItems[r] != 0) fail("cell " + name + " has " + pointItems[r] + " point selections");
+	for (c = 0; c < pointItems[r]; c++) {
 		selectImage(analysedID);
-		Overlay.activateSelection(4 * r + 1 + c);
-		if (selectionType() != 10) fail("overlay item " + (4 * r + 1 + c) + " is not a point selection");
+		Overlay.activateSelection(cellItem[r] + 1 + c);
+		if (selectionType() != 10) fail("overlay item " + (cellItem[r] + 1 + c) + " is not a point selection");
 		getSelectionCoordinates(xs, ys);
 		run("Select None");
 		for (i = 0; i < xs.length; i++) {
