@@ -202,6 +202,46 @@ final class AnalysisServiceTests: XCTestCase {
         XCTAssertEqual(AnalysisPlanes.saturationPercent(image, bitDepth: 16), 0)
     }
 
+    /// Review Focus 2 at the service: pixel-interleaved planes read like planar ones, and 16-bit data scaled by a
+    /// power of two gives the same spots and classes as the 12-bit original.
+    func testInterleavedPlanesAndBitDepthsGiveTheSameClasses() async throws {
+        // An interleaved RGB 16-bit plane: three samples per pixel, the plane is the middle one.
+        var bytes: [UInt8] = []
+        for i in 0..<12 {
+            for c in 0..<3 {
+                let v = (i * 977 + c * 31) & 0xffff
+                bytes += [UInt8(v & 0xff), UInt8(v >> 8)]
+            }
+        }
+        let interleaved = LIFPlane(width: 4, height: 3, bytesPerSample: 2, bitDepth: 16, rowBytes: 24, pixelStride: 6,
+                                   data: Data(bytes.dropFirst(2)))
+        XCTAssertEqual(AnalysisPlanes.image(interleaved), Image2D<Float>(plane: interleaved))
+        XCTAssertEqual(AnalysisPlanes.image(interleaved).pixels[1], Float((977 + 31) & 0xffff))
+
+        let w = try fixture()
+        let url16 = dir.appendingPathComponent("lc3-16bit.lif")
+        let f = w.lc3
+        var series = SyntheticLIFFile.Series(name: AnalysisFixture.defaultName, width: f.width, height: f.height,
+                                             channels: 3, depth: 3, bits: 16, luts: ["DAPI", "GFP", "mRFP"])
+        series.pixelSizeMicrons = f.pixelSizeMicrons
+        series.pixels = { c, z, x, y in
+            let image = c == 0 ? f.nuclei : c == 1 ? f.green : f.red
+            let v = Int(image[x, y]) * 16
+            return z == w.sharpSlice ? v : v / 4
+        }
+        try SyntheticLIFFile.write([series], to: url16)
+        let service = AnalysisService()
+        let base = F.truthBase(w)
+        let file12 = try LIFFile(url: w.url), file16 = try LIFFile(url: url16)
+        let a12 = try await service.analyze(AnalysisJob(file: file12, series: 0, z: 1, preset: F.preset,
+                                                        cells: .existing(base)))
+        let a16 = try await service.analyze(AnalysisJob(file: file16, series: 0, z: 1, preset: F.preset,
+                                                        cells: .existing(base)))
+        XCTAssertEqual(a16.spots.map { [$0.x, $0.y, $0.cell] }, a12.spots.map { [$0.x, $0.y, $0.cell] })
+        XCTAssertEqual(a16.spots.map(\.cls), a12.spots.map(\.cls))
+        XCTAssertEqual(a16.spots.map(\.red), a12.spots.map { $0.red * 16 })
+    }
+
     // MARK: - End to end
 
     /// Counting in the fixture's own cells gives exactly what LIFAnalysis gives on the same pixels, and the

@@ -36,5 +36,8 @@ public enum HeavyWorkProbe {
             return out
         }
     }
+    #else
+    /// Release builds record nothing; this keeps test code compiling in release (speed-gate runs).
+    public static func drainMainThreadHits() -> [String] { [] }
     #endif
 }
