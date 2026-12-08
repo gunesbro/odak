@@ -184,6 +184,7 @@ public struct MainWindow: View {
                     ViewModePickerDisabled()
                 }
             }
+            BatchAnalysisProgressControl(window: model, center: model.jobs)
             AnalysisOverlayToggle(state: model.analysis.overlay)
             Group {
                 if let doc = model.document {

@@ -76,6 +76,8 @@ public final class WindowModel: ObservableObject {
     public let toasts = ToastCenter()
     /// The Analyze tab and the on-image analysis overlay.
     let analysis = AnalysisModel()
+    /// The Analyze tab in multi-select and the batch analysis popover (v1.1 Task D4).
+    let batchAnalysis = BatchAnalysisModel()
 
     static let pillDelay: Duration = .milliseconds(150)
     static let historyLimit = 50

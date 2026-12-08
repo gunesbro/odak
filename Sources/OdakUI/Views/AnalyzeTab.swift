@@ -22,11 +22,8 @@ struct AnalyzeTab: View {
                                   message: l10n["It was set aside and the built-in preset is used. Saving creates a new file."])
                 }
                 if model.isMultiSelect {
-                    Text(l10n["Select one series to analyse it."])
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.top, 24)
+                    BatchAnalyzePanel(window: model, analysis: analysis, batch: model.batchAnalysis, document: document,
+                                      center: model.jobs)
                 } else {
                     content
                 }

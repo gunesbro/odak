@@ -28,7 +28,8 @@ private struct ExportProgressButton: View {
     var body: some View {
         let label = Self.label(record, l10n: l10n)
         Button { window.showExportProgress.toggle() } label: {
-            ProgressRing(record: record)
+            ProgressRing(fraction: record.fraction, finished: record.isFinished,
+                         warning: record.counts.failed > 0 || record.state == .cancelled)
         }
         .help(label)
         .accessibilityLabel(label)
@@ -57,20 +58,22 @@ private struct ExportProgressButton: View {
     }
 }
 
-/// A 16 pt ring filling with the finished fraction; a check (or a warning sign after failures) when done.
+/// A 16 pt ring filling with the finished fraction; a check (or a warning sign after failures) when done. Shared by
+/// batch export and batch analysis.
 struct ProgressRing: View {
-    @ObservedObject var record: BatchJobRecord
+    let fraction: Double
+    let finished: Bool
+    let warning: Bool
 
     var body: some View {
         Group {
-            if record.isFinished {
-                let failed = record.counts.failed > 0 || record.state == .cancelled
-                Image(systemName: failed ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
-                    .foregroundStyle(failed ? Color.orange : Color.green)
+            if finished {
+                Image(systemName: warning ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                    .foregroundStyle(warning ? Color.orange : Color.green)
             } else {
                 ZStack {
                     Circle().stroke(Color.secondary.opacity(0.3), lineWidth: 2.5)
-                    Circle().trim(from: 0, to: CGFloat(max(0.04, record.fraction)))
+                    Circle().trim(from: 0, to: CGFloat(max(0.04, fraction)))
                         .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                 }
@@ -339,15 +342,17 @@ struct SelectionGrid: View {
 
     var body: some View {
         let selected = model.selection.sorted()
+        let analysing = model.inspectorTab == .analyze
         VStack(spacing: 18) {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.side, maximum: Self.side), spacing: 16)],
                           spacing: 16) {
-                    ForEach(selected, id: \.self) { index in tile(index) }
+                    ForEach(selected, id: \.self) { index in tile(index, analysing: analysing) }
                 }
                 .padding(24)
             }
-            Text(l10n["Tiles show each series with its own settings. Double-click a tile to open it."])
+            Text(analysing ? l10n["Each tile shows its series at the chosen slice. Double-click to open it."]
+                           : l10n["Tiles show each series with its own settings. Double-click a tile to open it."])
                 .font(.system(size: 11)).foregroundStyle(Color(white: 0.7))
                 .padding(.bottom, 16)
         }
@@ -356,7 +361,7 @@ struct SelectionGrid: View {
         .accessibilityLabel(l10n["Selected series"])
     }
 
-    private func tile(_ index: Int) -> some View {
+    private func tile(_ index: Int, analysing: Bool) -> some View {
         let series = document.file.series[index]
         let focused = index == document.selectedSeries
         return VStack(alignment: .leading, spacing: 7) {
@@ -375,14 +380,26 @@ struct SelectionGrid: View {
                             .padding(8)
                     }
                 }
-            Text(series.name).font(.system(size: 12, weight: .medium)).foregroundStyle(Color(white: 0.93))
-                .lineLimit(1).truncationMode(.middle)
-                .frame(width: Self.side, alignment: .leading)
+                .overlay(alignment: .bottomLeading) {
+                    if analysing { status(index, .chip) }
+                }
+            HStack(spacing: 6) {
+                Text(series.name).font(.system(size: 12, weight: .medium)).foregroundStyle(Color(white: 0.93))
+                    .lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                if analysing { status(index, .slice) }
+            }
+            .frame(width: Self.side, alignment: .leading)
         }
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { model.setSelection([index]) }
         .help(focused ? l10n["Focused — its settings are “current”"] : series.name)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+    }
+
+    private func status(_ index: Int, _ part: BatchAnalysisTileStatus.Part) -> some View {
+        BatchAnalysisTileStatus(index: index, part: part, document: document, center: model.jobs,
+                                batch: model.batchAnalysis)
     }
 }

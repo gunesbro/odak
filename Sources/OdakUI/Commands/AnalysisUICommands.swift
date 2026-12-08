@@ -22,6 +22,8 @@ extension AppCommands {
 
     @MainActor
     static func analysisIsAvailable(_ id: String, _ target: (any CommandWindow)?) -> Bool {
+        // In multi-select, Analyze Puncta… analyses the selected series in the background (D4).
+        if id == AnalysisCommandID.analyze { return target?.commandDocument != nil }
         guard singleSeries(target), let doc = target?.commandDocument else { return false }
         switch id {
         case AnalysisCommandID.toggleOverlay:
@@ -50,9 +52,18 @@ extension WindowModel {
     /// Analyze ▸ Analyze Puncta… (⌥⌘A): the Analyze tab, and a run when nothing blocks it (the tab says why
     /// otherwise).
     func analyzePuncta() {
-        guard document != nil, !isMultiSelect else { return }
+        guard document != nil else { return }
         inspectorTab = .analyze
         showInspector = true
+        if isMultiSelect {
+            // Multi-select: the batch of the selected series; while one is shown in the toolbar, its popover.
+            if let doc = document, jobs.currentAnalyses[doc.id] != nil {
+                batchAnalysis.showProgress.toggle()
+            } else {
+                batchAnalysis.start(self)
+            }
+            return
+        }
         analysis.analyze()
     }
 
@@ -95,7 +106,6 @@ private struct DocumentAnalyzeMenuItems: View {
         let state = menu.state
         Button(AppCommands.title(AnalysisCommandID.analyze, l10n)) { window.analyzePuncta() }
             .keyboardShortcut(AppCommands.shortcut(AnalysisCommandID.analyze))
-            .disabled(!state.single)
         Button(AppCommands.title(AnalysisCommandID.editCells, l10n)) { window.beginCellEditing() }
             .disabled(!state.editable)
         Divider()
