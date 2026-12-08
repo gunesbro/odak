@@ -1,6 +1,7 @@
 import XCTest
 import LIFKit
 import LIFMCP
+import LIFRender
 import LIFAnalysis
 @testable import OdakCore
 
@@ -159,7 +160,7 @@ final class AnalysisOutputTests: XCTestCase {
 
         """
         XCTAssertEqual(csv, expected)
-        XCTAssertEqual(Array(csv.utf8).prefix(2), Array("# ".utf8), "UTF-8, no BOM")
+        XCTAssertEqual(Array(csv.utf8.prefix(2)), Array("# ".utf8), "UTF-8, no BOM")
     }
 
     func testSpotCSVIsExact() {
