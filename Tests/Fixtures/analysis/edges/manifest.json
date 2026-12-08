@@ -1,0 +1,15 @@
+{
+  "format": "odak-analysis-fixture/1",
+  "name": "edges",
+  "description": "Engineered maxima at ROI edges, class-boundary values, black spots, a cell without maxima (0.5 µm/px).",
+  "width": 192,
+  "height": 192,
+  "pixelSizeMicrons": 0.5,
+  "planes": { "red": "red.u16", "green": "green.u16", "nuclei": "nuclei.u16" },
+  "cells": "cells.rle",
+  "punctaCells": "ground-truth",
+  "puncta": { "spotSizeMicrons": 0.5, "peakNstd": 2, "redMinimumSD": 1, "rThresh": 2.0000000000000004 },
+  "segmentation": { "nucleusDiameterMicrons": [8, 40], "nucleusDiameterPixels": [16, 80], "propagationLambda": 0.05, "discardBorderNuclei": true },
+  "imagej": { "file": "imagej.tif", "greenChannel": 1, "redChannel": 2, "nucleiChannel": 3 },
+  "cellprofiler": { "folder": "cellprofiler", "nuclei": "dapi.tif", "red": "rfp.tif", "green": "gfp.tif" }
+}

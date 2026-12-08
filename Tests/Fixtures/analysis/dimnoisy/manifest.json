@@ -7,6 +7,7 @@
   "pixelSizeMicrons": 1,
   "planes": { "red": "red.u16", "green": "green.u16", "nuclei": "nuclei.u16" },
   "cells": "cells.rle",
+  "punctaCells": "ground-truth",
   "puncta": { "spotSizeMicrons": 1, "peakNstd": 2.5, "redMinimumSD": 1.75, "rThresh": 2 },
   "segmentation": { "nucleusDiameterMicrons": [8, 40], "nucleusDiameterPixels": [8, 40], "propagationLambda": 0.05, "discardBorderNuclei": true },
   "imagej": { "file": "imagej.tif", "greenChannel": 1, "redChannel": 2, "nucleiChannel": 3 },
