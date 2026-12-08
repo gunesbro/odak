@@ -1,6 +1,6 @@
 import Foundation
 
-/// Minimal uncompressed little-endian 16-bit TIFF writer for the reference tools.
+/// Minimal uncompressed little-endian 8- or 16-bit TIFF writer for the reference tools.
 enum TIFFWriter {
     private struct Entry {
         let tag: UInt16
@@ -14,15 +14,18 @@ enum TIFFWriter {
     /// ImageJ opens it as a CompositeImage in Composite mode, and `unit=micron` with X/YResolution = 1e6 / (pixel size
     /// × 1e6) as a rational (ImageJ reads pixelWidth = 1 / (num / den)). The caller checks that this reproduces the
     /// pixel size exactly.
-    static func imageJHyperstack(planes: [[UInt16]], width: Int, height: Int, pixelSizeMicrons: Double) -> Data {
+    static func imageJHyperstack(planes: [[UInt16]], width: Int, height: Int, pixelSizeMicrons: Double,
+                                 bitsPerSample: Int = 16) -> Data {
         let description = "ImageJ=1.54f\nimages=\(planes.count)\nchannels=\(planes.count)\nmode=composite\nunit=micron\nloop=false\n"
         let resolution = resolutionRational(pixelSizeMicrons)
-        return write(planes: planes, width: width, height: height, description: description, resolution: resolution)
+        return write(planes: planes, width: width, height: height, bits: bitsPerSample, description: description,
+                     resolution: resolution)
     }
 
     /// A plain single-plane grayscale TIFF (CellProfiler reads it through Bio-Formats; no ImageJ metadata).
-    static func plain(_ plane: [UInt16], width: Int, height: Int) -> Data {
-        write(planes: [plane], width: width, height: height, description: nil, resolution: nil)
+    /// 8-bit samples are stored as bytes (Bio-Formats then reports uint8 and CellProfiler divides by 255).
+    static func plain(_ plane: [UInt16], width: Int, height: Int, bitsPerSample: Int = 16) -> Data {
+        write(planes: [plane], width: width, height: height, bits: bitsPerSample, description: nil, resolution: nil)
     }
 
     /// (numerator, denominator) as ImageJ's TiffEncoder writes them: (int)(1/pixelWidth × 1e6) / 1e6.
@@ -36,16 +39,18 @@ enum TIFFWriter {
         return 1.0 / (Double(r.0) / Double(r.1))
     }
 
-    private static func write(planes: [[UInt16]], width: Int, height: Int, description: String?,
+    private static func write(planes: [[UInt16]], width: Int, height: Int, bits: Int, description: String?,
                               resolution: (UInt32, UInt32)?) -> Data {
-        let planeBytes = width * height * 2
+        precondition(bits == 8 || bits == 16, "bits per sample")
+        let bytesPerSample = bits / 8
+        let planeBytes = width * height * bytesPerSample
         let descBytes: [UInt8] = description.map { Array($0.utf8) + [0] } ?? []
         func entries(_ index: Int, descOffset: Int, ratOffset: Int, dataOffset: Int) -> [Entry] {
             var e: [Entry] = [
                 Entry(tag: 254, type: 4, count: 1, value: 0),
                 Entry(tag: 256, type: 4, count: 1, value: UInt32(width)),
                 Entry(tag: 257, type: 4, count: 1, value: UInt32(height)),
-                Entry(tag: 258, type: 3, count: 1, value: 16),
+                Entry(tag: 258, type: 3, count: 1, value: UInt32(bits)),
                 Entry(tag: 259, type: 3, count: 1, value: 1),
                 Entry(tag: 262, type: 3, count: 1, value: 1),
             ]
@@ -108,7 +113,14 @@ enum TIFFWriter {
         for (p, plane) in planes.enumerated() {
             precondition(plane.count == width * height, "plane size")
             let base = dataOffset + p * planeBytes
-            for (i, v) in plane.enumerated() { put16(v, base + 2 * i) }
+            if bytesPerSample == 1 {
+                for (i, v) in plane.enumerated() {
+                    precondition(v <= 255, "8-bit sample above 255")
+                    out[base + i] = UInt8(v)
+                }
+            } else {
+                for (i, v) in plane.enumerated() { put16(v, base + 2 * i) }
+            }
         }
         return Data(out)
     }

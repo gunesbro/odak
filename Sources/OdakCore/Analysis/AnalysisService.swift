@@ -180,8 +180,16 @@ public actor AnalysisService {
         var analysis: SeriesAnalysis
         let red: Image2D<Float>
         let green: Image2D<Float>
+        /// CellProfiler's loading scale of the red and green channels (cytoplasm image).
+        let redScale: IntensityScale
+        let greenScale: IntensityScale
         let pixelSize: Double
         let parameters: PunctaParameters
+    }
+
+    /// CellProfiler's loading scale for a channel, from its sample size (`IntensityScale.bioFormats`).
+    static func intensityScale(_ info: LIFSeries, channel: Int) -> IntensityScale {
+        .bioFormats(bytesPerSample: info.channels[channel].bytesPerSample)
     }
 
     /// Square pixel size of a series. Leica stores X and Y lengths separately; values that agree to 0.1 % are the
@@ -263,7 +271,10 @@ public actor AnalysisService {
             height: info.height, pixelSizeMicrons: pixel, presetName: job.presetName, parameters: parameters,
             segmentation: job.segmentation, roles: job.roles, cellOrigin: cellOrigin, cells: [], spots: [],
             dogStandardDeviation: 0, prominence: 0, edits: edits, saturation: saturation, focus: focus)
-        return Prepared(analysis: analysis, red: red, green: green, pixelSize: pixel, parameters: parameters)
+        return Prepared(analysis: analysis, red: red, green: green,
+                        redScale: intensityScale(info, channel: redChannel),
+                        greenScale: intensityScale(info, channel: greenChannel), pixelSize: pixel,
+                        parameters: parameters)
     }
 
     /// The whole analysis of one series (blocking).
@@ -289,10 +300,12 @@ public actor AnalysisService {
                 // The nuclei result holds image-sized label arrays: it lives only in this scope.
                 let nucleiImage = try image(file, series: job.series, channel: n, z: job.z)
                 let nuclei = Segmentation.nuclei(nucleiImage, pixelSizeMicrons: prepared.pixelSize, job.segmentation,
+                                                 scale: intensityScale(file.series[job.series], channel: n),
                                                  isCancelled: isCancelled)
                 if nuclei.wasCancelled { throw CancellationError() }
                 progress(AnalysisProgress(stage: .growingCells, fraction: 0.35))
-                let cytoplasm = Segmentation.cytoplasmImage(red: prepared.red, green: prepared.green)
+                let cytoplasm = Segmentation.cytoplasmImage(red: prepared.red, redScale: prepared.redScale,
+                                                            green: prepared.green, greenScale: prepared.greenScale)
                 let grown = Segmentation.cells(nuclei: nuclei, cytoplasm: cytoplasm, job.segmentation,
                                                isCancelled: isCancelled)
                 if grown.wasCancelled { throw CancellationError() }
@@ -382,7 +395,9 @@ public actor AnalysisService {
             edits.split += 1
         case let .addByClick(x, y):
             let p = try readPlanes()
-            let cytoplasm = Segmentation.cytoplasmImage(red: p.red, green: p.green)
+            let cytoplasm = Segmentation.cytoplasmImage(red: p.red, redScale: intensityScale(info, channel: redChannel),
+                                                        green: p.green,
+                                                        greenScale: intensityScale(info, channel: greenChannel))
             let grown = Segmentation.cellFromClick(x: x, y: y, cytoplasm: cytoplasm, pixelSizeMicrons: pixel,
                                                    existing: masks, base.segmentation, isCancelled: isCancelled)
             if grown.wasCancelled { throw CancellationError() }

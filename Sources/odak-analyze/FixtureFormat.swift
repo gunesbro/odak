@@ -49,8 +49,14 @@ struct FixtureManifest: Codable, Equatable {
     var segmentation: Segmentation
     var imagej: ImageJ
     var cellprofiler: CellProfiler
+    /// Bits per sample of the planes: nil = 16 (raw little-endian UInt16, `*.u16`), 8 = one byte per sample
+    /// (`*.u8`). Written to the manifest only when 8, so the 16-bit manifests are unchanged.
+    var bitDepth: Int? = nil
 
     static let formatName = "odak-analysis-fixture/1"
+
+    /// 8 or 16.
+    var bitsPerSample: Int { bitDepth ?? 16 }
 
     var punctaParameters: PunctaParameters {
         PunctaParameters(spotSizeMicrons: puncta.spotSizeMicrons, peakNstd: puncta.peakNstd,
@@ -78,6 +84,7 @@ struct FixtureManifest: Codable, Equatable {
           "width": \(width),
           "height": \(height),
           "pixelSizeMicrons": \(num(pixelSizeMicrons)),
+        \(bitDepth.map { "  \"bitDepth\": \($0),\n" } ?? "")\
           "planes": { "red": \(str(planes.red)), "green": \(str(planes.green)), "nuclei": \(str(planes.nuclei)) },
           "cells": \(str(cells)),
           "punctaCells": \(str(punctaCells)),
@@ -125,21 +132,32 @@ enum FixtureIO {
         let m = try JSONDecoder().decode(FixtureManifest.self, from: Data(contentsOf: dir.appendingPathComponent("manifest.json")))
         guard m.format == FixtureManifest.formatName else { throw FixtureError.invalid("unknown fixture format \(m.format)") }
         guard m.width > 0, m.height > 0, m.pixelSizeMicrons > 0 else { throw FixtureError.invalid("bad size in \(m.name)") }
+        guard m.bitsPerSample == 8 || m.bitsPerSample == 16 else { throw FixtureError.invalid("bitDepth \(m.bitsPerSample)") }
         return m
     }
 
-    /// Raw little-endian UInt16 samples, `width * height` of them, as Float (Odak analyses raw values).
-    static func readPlane(_ url: URL, width: Int, height: Int) throws -> Image2D<Float> {
+    /// Raw samples, `width * height` of them (little-endian UInt16, or one byte each when `bitDepth` is 8), as Float
+    /// (Odak analyses raw values).
+    static func readPlane(_ url: URL, width: Int, height: Int, bitDepth: Int = 16) throws -> Image2D<Float> {
         let data = try Data(contentsOf: url)
-        guard data.count == width * height * 2 else {
-            throw FixtureError.invalid("\(url.lastPathComponent): \(data.count) bytes, expected \(width * height * 2)")
+        let bytesPerSample = bitDepth == 8 ? 1 : 2
+        guard data.count == width * height * bytesPerSample else {
+            throw FixtureError.invalid("\(url.lastPathComponent): \(data.count) bytes, expected \(width * height * bytesPerSample)")
         }
         let raw = [UInt8](data)
         var pixels = [Float](repeating: 0, count: width * height)
         for i in 0..<pixels.count {
-            pixels[i] = Float(UInt16(raw[2 * i]) | UInt16(raw[2 * i + 1]) << 8)
+            pixels[i] = bytesPerSample == 1 ? Float(raw[i]) : Float(UInt16(raw[2 * i]) | UInt16(raw[2 * i + 1]) << 8)
         }
         return Image2D(width: width, height: height, pixels: pixels)
+    }
+
+    /// The samples as a raw plane: one byte each for 8-bit fixtures (every sample must be ≤ 255), else little-endian
+    /// UInt16.
+    static func planeData(_ samples: [UInt16], bitDepth: Int) -> Data {
+        guard bitDepth == 8 else { return planeData(samples) }
+        precondition(samples.allSatisfy { $0 <= 255 }, "8-bit plane with a sample above 255")
+        return Data(samples.map { UInt8($0) })
     }
 
     static func planeData(_ samples: [UInt16]) -> Data {

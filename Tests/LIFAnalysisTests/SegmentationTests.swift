@@ -8,8 +8,8 @@ final class SegmentationTests: XCTestCase {
     private func segment(_ scene: SyntheticCells, _ p: SegmentationParameters = SegmentationParameters())
         -> (nuclei: NucleiSegmentation, cells: [CellMask]) {
         let nuclei = Segmentation.nuclei(scene.dapi, pixelSizeMicrons: scene.pixelSizeMicrons, p,
-                                         isCancelled: { false })
-        let cytoplasm = Segmentation.cytoplasmImage(red: scene.red, green: scene.green)
+                                         scale: .rawDouble, isCancelled: { false })
+        let cytoplasm = Segmentation.cytoplasmImage(red: scene.red, redScale: .rawDouble, green: scene.green, greenScale: .rawDouble)
         let cells = Segmentation.cells(nuclei: nuclei, cytoplasm: cytoplasm, p)
         XCTAssertFalse(nuclei.wasCancelled)
         XCTAssertFalse(cells.wasCancelled)
@@ -77,7 +77,7 @@ final class SegmentationTests: XCTestCase {
         for (k, iou) in bestIoUs(truth: scene.cells, predicted: cells).enumerated() {
             XCTAssertGreaterThanOrEqual(iou, 0.9, "cell \(k + 1)")
         }
-        let cytoplasm = Segmentation.cytoplasmImage(red: scene.red, green: scene.green)
+        let cytoplasm = Segmentation.cytoplasmImage(red: scene.red, redScale: .rawDouble, green: scene.green, greenScale: .rawDouble)
         let foreground = Segmentation.foregroundMask(SegImage(cytoplasm))
         var owner = [Int](repeating: 0, count: scene.width * scene.height)
         for (cell, nucleus) in zip(cells, nuclei.nuclei) {
@@ -120,20 +120,20 @@ final class SegmentationTests: XCTestCase {
 
     func testNoNucleiGivesNoCells() {
         let blank = Image2D<Float>(width: 64, height: 48, repeating: 7)
-        let blankResult = Segmentation.nuclei(blank, pixelSizeMicrons: 0.5, parameters, isCancelled: { false })
+        let blankResult = Segmentation.nuclei(blank, pixelSizeMicrons: 0.5, parameters, scale: .rawDouble, isCancelled: { false })
         XCTAssertEqual(blankResult.nuclei, [])
         XCTAssertFalse(blankResult.wasCancelled)
         let scene = SyntheticCells.standard()
-        let cytoplasm = Segmentation.cytoplasmImage(red: scene.red, green: scene.green)
+        let cytoplasm = Segmentation.cytoplasmImage(red: scene.red, redScale: .rawDouble, green: scene.green, greenScale: .rawDouble)
         XCTAssertEqual(Segmentation.cells(seededBy: [], cytoplasm: cytoplasm, parameters), CellSegmentation(cells: []))
         let none = Segmentation.nuclei(Image2D(width: 256, height: 256, repeating: 0), pixelSizeMicrons: 0.5,
-                                       parameters, isCancelled: { false })
+                                       parameters, scale: .rawDouble, isCancelled: { false })
         XCTAssertEqual(Segmentation.cells(nuclei: none, cytoplasm: cytoplasm, parameters), CellSegmentation(cells: []))
         let empty = Image2D<Float>(width: 0, height: 0, pixels: [])
-        let emptyResult = Segmentation.nuclei(empty, pixelSizeMicrons: 0.5, parameters, isCancelled: { false })
+        let emptyResult = Segmentation.nuclei(empty, pixelSizeMicrons: 0.5, parameters, scale: .rawDouble, isCancelled: { false })
         XCTAssertEqual(emptyResult.nuclei, [])
         XCTAssertFalse(emptyResult.wasCancelled)
-        XCTAssertEqual(Segmentation.cytoplasmImage(red: empty, green: empty).pixels, [])
+        XCTAssertEqual(Segmentation.cytoplasmImage(red: empty, redScale: .rawDouble, green: empty, greenScale: .rawDouble).pixels, [])
     }
 
     func testReviewFocusBorderOnlyAndZeroCellsAreValid() {
@@ -152,15 +152,15 @@ final class SegmentationTests: XCTestCase {
         XCTAssertFalse(kept.cells.first?.outline.isEmpty ?? true)
         // A zero red channel still gives a finite cytoplasm image.
         let zero = Image2D<Float>(width: 128, height: 128, repeating: 0)
-        let cytoplasm = Segmentation.cytoplasmImage(red: zero, green: scene.green)
+        let cytoplasm = Segmentation.cytoplasmImage(red: zero, redScale: .rawDouble, green: scene.green, greenScale: .rawDouble)
         XCTAssertTrue(cytoplasm.pixels.allSatisfy(\.isFinite))
-        XCTAssertTrue(Segmentation.cytoplasmImage(red: zero, green: zero).pixels.allSatisfy { $0 == 0 })
+        XCTAssertTrue(Segmentation.cytoplasmImage(red: zero, redScale: .rawDouble, green: zero, greenScale: .rawDouble).pixels.allSatisfy { $0 == 0 })
     }
 
     func testCellsFromEditedNucleusMasksKeepIds() {
         let scene = SyntheticCells.standard()
         let (nuclei, reference) = segment(scene)
-        let cytoplasm = Segmentation.cytoplasmImage(red: scene.red, green: scene.green)
+        let cytoplasm = Segmentation.cytoplasmImage(red: scene.red, redScale: .rawDouble, green: scene.green, greenScale: .rawDouble)
         let fromMasks = Segmentation.cells(seededBy: nuclei.nuclei, cytoplasm: cytoplasm, parameters).cells
         XCTAssertEqual(fromMasks, reference)   // nothing was discarded, so both seedings agree
         // Re-numbered nuclei keep their ids.
@@ -177,10 +177,10 @@ final class SegmentationTests: XCTestCase {
         XCTAssertEqual(a.nuclei, b.nuclei)
         XCTAssertEqual(a.cells, b.cells)
         // Cancellation is reported, never confused with "no nuclei" / "no cells".
-        let cancelled = Segmentation.nuclei(scene.dapi, pixelSizeMicrons: 0.5, parameters, isCancelled: { true })
+        let cancelled = Segmentation.nuclei(scene.dapi, pixelSizeMicrons: 0.5, parameters, scale: .rawDouble, isCancelled: { true })
         XCTAssertTrue(cancelled.wasCancelled)
         XCTAssertEqual(cancelled.nuclei, [])
-        let cytoplasm = Segmentation.cytoplasmImage(red: scene.red, green: scene.green)
+        let cytoplasm = Segmentation.cytoplasmImage(red: scene.red, redScale: .rawDouble, green: scene.green, greenScale: .rawDouble)
         let cells = Segmentation.cells(nuclei: a.nuclei, cytoplasm: cytoplasm, parameters, isCancelled: { true })
         XCTAssertTrue(cells.wasCancelled)
         XCTAssertTrue(Segmentation.cells(nuclei: cancelled, cytoplasm: cytoplasm, parameters).wasCancelled)
@@ -189,7 +189,7 @@ final class SegmentationTests: XCTestCase {
         XCTAssertTrue(Segmentation.cellFromClick(x: 180, y: 90, cytoplasm: cytoplasm, pixelSizeMicrons: 0.5,
                                                  existing: [], parameters, isCancelled: { true }).wasCancelled)
         var calls = 0
-        let late = Segmentation.nuclei(scene.dapi, pixelSizeMicrons: 0.5, parameters, isCancelled: {
+        let late = Segmentation.nuclei(scene.dapi, pixelSizeMicrons: 0.5, parameters, scale: .rawDouble, isCancelled: {
             calls += 1
             return calls > 3
         })
@@ -207,7 +207,7 @@ final class SegmentationTests: XCTestCase {
 
     func testCellFromClick() {
         let scene = SyntheticCells.standard()
-        let cytoplasm = Segmentation.cytoplasmImage(red: scene.red, green: scene.green)
+        let cytoplasm = Segmentation.cytoplasmImage(red: scene.red, redScale: .rawDouble, green: scene.green, greenScale: .rawDouble)
         func click(_ x: Int, _ y: Int, _ existing: [CellMask], _ p: SegmentationParameters? = nil) -> CellSegmentation {
             Segmentation.cellFromClick(x: x, y: y, cytoplasm: cytoplasm, pixelSizeMicrons: 0.5, existing: existing,
                                        p ?? parameters)
