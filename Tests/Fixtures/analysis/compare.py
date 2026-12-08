@@ -12,8 +12,9 @@ For each fixture <name> (a folder of --fixtures with a manifest.json):
     object is >= 0.9; >= 95 % of max(#reference, #Odak) objects must match. Pixel agreement is reported.
 Regression lock (on top of the spec gates): for the committed fixtures Odak currently matches the references
 exactly, so the workflow also fails when that changes even if the spec gate still passes — spot sets and classes
-identical, no tie differences, redMinimum and CellArea equal as printed (Decimal equality of the macro's %.17g text
-and Odak's, string equality of the macro's d2s(x, 9) and Odak's %.9f), label images equal pixel for pixel including
+identical, no tie differences, redMinimum and CellArea equal as printed (Decimal equality of the macro's %.17g text —
+Java prints the shortest round-trip digits padded with zeros — and Odak's double in shortest round-trip form; string
+equality of the macro's d2s(x, 9) and Odak's %.9f), label images equal pixel for pixel including
 numbering. A lock failure is reported as "LOCK FAIL (spec gate PASS|FAIL)".
 Writes the reference outputs into --expected/<name>/ (fiji-spots.csv, fiji-cells.csv, cp-nuclei.rle,
 cp-cells.rle) and prints them between "----- BEGIN <path> -----" / "----- END <path> -----" markers.
@@ -148,9 +149,12 @@ def compare_spots(name, manifest, odak_dir, fiji_dir, report):
         if float(oc["CellArea"]) != float(fc["CellArea"]):
             count_mismatch += 1
             details.append("cell %d CellArea: Odak %s Fiji %s" % (cell, oc["CellArea"], fc["CellArea"]))
+        # Java's %.17g prints the shortest round-trip digits padded with zeros (JDK >= 19), Odak's (C) %.17g the
+        # exact 17 digits: compare the macro's text with Odak's double formatted the Java way (Python's repr is the
+        # same shortest round-trip digits).
         D = decimal.Decimal
         for k in ("redMinimum", "CellArea"):
-            if D(oc[k]) != D(fc[k]):
+            if D(fc[k]) != D(repr(float(oc[k]))):
                 printed_diffs.append("cell %d %s: Odak %s, Fiji %s" % (cell, k, oc[k], fc[k]))
         if oc["redMinimum_d2s9"] != fc["redMinimum_d2s9"]:
             printed_diffs.append("cell %d redMinimum d2s(9): Odak %s, Fiji %s" % (cell, oc["redMinimum_d2s9"], fc["redMinimum_d2s9"]))

@@ -17,8 +17,8 @@ language's number formatting.
 
 ## auto-QC counter (`autoQC_counter.ijm`)
 
-MIT License. Copyright (c) 2020 Graeme Ball, Dundee Imaging Facility, University of Dundee
-(g.ball@dundee.ac.uk; licence stated in the macro's header). <https://github.com/graemeball/autoQC_counter>,
+MIT License, as stated in the macro's header, which reads "g.ball@dundee.ac.uk, Dundee Imaging Facility (2020)" and
+"license: MIT License" (the repository ships no LICENSE file, so the MIT text below is the standard one). <https://github.com/graemeball/autoQC_counter>,
 pinned at commit `3af7b6a25b8173e0ce12d33d9db3c87af6df0626`.
 Singh F., Ball G., Ganley I. (2020) *Semi-automated quantitation of macroautophagy with the auto-QC counter*,
 protocols.io, doi:10.17504/protocols.io.bnzamf2e.
