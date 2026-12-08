@@ -1,0 +1,263 @@
+name: Validate analysis
+
+# Runs the real reference tools on the synthetic fixtures in Tests/Fixtures/analysis and compares Odak with them:
+# the auto-QC counter macro in ImageJ 1.54f (puncta) and CellProfiler 4.2.8 (nuclei + cells). The reference outputs
+# are printed between markers in the compare job's log and committed as Tests/Fixtures/analysis/expected/, which the
+# regular CI (ReferenceValidationTests) compares against. See Tests/Fixtures/analysis/README.md.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'Sources/LIFAnalysis/**'
+      - 'Sources/odak-analyze/**'
+      - 'Tests/Fixtures/analysis/**'
+      - '.github/workflows/validate-analysis.yml'
+  # Monthly, so that drift in the pinned environment (EOL container image, PyPI sdists, Maven Central) is noticed
+  # before someone needs the workflow.
+  schedule:
+    - cron: '23 4 7 * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-analysis-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # ImageJ 1.54f (the core ImageJ the macro needs; Fiji 1.54f bundles the same ij.jar).
+  IJ_URL: https://repo1.maven.org/maven2/net/imagej/ij/1.54f/ij-1.54f.jar
+  IJ_SHA256: e5ee9b846e3c2f819d945e6d3fca5641ca690b1ef28591415ae0dc7c6d82fcd9   # Maven Central sha1 42e9829a…f53b2 also checked
+  # autoQC_counter.ijm @ 3af7b6a (MIT, Graeme Ball).
+  MACRO_URL: https://raw.githubusercontent.com/graemeball/autoQC_counter/3af7b6a25b8173e0ce12d33d9db3c87af6df0626/autoQC_counter.ijm
+  MACRO_SHA256: 6dfcc2353e795237af7aed436d351932f1c910b65a579c854f3eb126dfe7a90a
+
+jobs:
+  odak:
+    name: Odak (odak-analyze)
+    runs-on: ubuntu-latest
+    container: swift:5.10
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift build -c release --product odak-analyze
+      - name: Generate the fixtures (deterministic) and analyse them
+        run: |
+          set -eu
+          B=$(swift build -c release --show-bin-path)
+          "$B/odak-analyze" generate gen
+          for d in gen/*/; do
+            n=$(basename "$d")
+            "$B/odak-analyze" analyze "gen/$n" "odak-out/$n"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fixtures
+          path: gen
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: odak
+          path: odak-out
+          if-no-files-found: error
+
+  fiji:
+    name: auto-QC counter (ImageJ 1.54f)
+    # The end-to-end fixture ("punctaCells": "segmentation") gets CellProfiler's cells from this run.
+    needs: [odak, cellprofiler]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: fixtures
+          path: gen
+      - uses: actions/download-artifact@v4
+        with:
+          name: cellprofiler
+          path: cp-out
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Download ImageJ 1.54f and the macro (checksums verified)
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/ij" "$RUNNER_TEMP/macro"
+          curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors "$IJ_URL" -o "$RUNNER_TEMP/ij/ij.jar"
+          curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors "$IJ_URL.sha1" -o "$RUNNER_TEMP/ij/ij.jar.sha1"
+          echo "ij.jar sha256: $(sha256sum "$RUNNER_TEMP/ij/ij.jar" | cut -d' ' -f1)"
+          echo "ij.jar sha1:   $(sha1sum "$RUNNER_TEMP/ij/ij.jar" | cut -d' ' -f1) (Maven Central says $(cat "$RUNNER_TEMP/ij/ij.jar.sha1"))"
+          test "$(sha1sum "$RUNNER_TEMP/ij/ij.jar" | cut -d' ' -f1)" = "$(cut -c1-40 "$RUNNER_TEMP/ij/ij.jar.sha1")"
+          echo "$IJ_SHA256  $RUNNER_TEMP/ij/ij.jar" | sha256sum -c -
+          curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors "$MACRO_URL" -o "$RUNNER_TEMP/macro/autoQC_counter.ijm"
+          echo "$MACRO_SHA256  $RUNNER_TEMP/macro/autoQC_counter.ijm" | sha256sum -c -
+          Tests/Fixtures/analysis/patch_autoqc.sh "$RUNNER_TEMP/macro/autoQC_counter.ijm" "$RUNNER_TEMP/macro/autoQC_counter_noninteractive.ijm"
+      - name: Run the macro on every fixture (headless ImageJ under Xvfb)
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v xvfb-run >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q xvfb; }
+          java -version
+          failed=""
+          for d in gen/*/; do
+            n=$(basename "$d")
+            mkdir -p "fiji-out/$n"
+            src="gen/$n"
+            if [ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["punctaCells"])' "gen/$n/manifest.json")" = segmentation ]; then
+              # End to end: the same fixture with CellProfiler's cells (this run) as the ROIs.
+              src="fiji-in/$n"
+              rm -rf "$src"; mkdir -p fiji-in; cp -r "gen/$n" "$src"
+              cp "cp-out/$n/cp-cells.rle" "$src/cells.rle"
+              echo "== $n: ROIs from CellProfiler's cells ($(grep -vc '^#' "$src/cells.rle") runs)"
+            fi
+            args=$(python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); p=m["puncta"]; i=m["imagej"]
+          print("%d,%d,%r,%r,%r,%r" % (i["greenChannel"], i["redChannel"], p["spotSizeMicrons"], p["peakNstd"], p["redMinimumSD"], p["rThresh"]))' "gen/$n/manifest.json")
+            px=$(python3 -c 'import json,sys; print(repr(json.load(open(sys.argv[1]))["pixelSizeMicrons"]))' "gen/$n/manifest.json")
+            echo "== $n (pixel size $px; macro arguments $args)"
+            # A macro error would open a dialog and wait: the time limit (QUIT for a stack dump, KILL 20 s later)
+            # turns that into a failure.
+            status=0
+            timeout -k 20 -s QUIT 300 xvfb-run -a java -Xmx2g -Duser.language=en -Duser.country=US -jar "$RUNNER_TEMP/ij/ij.jar" \
+              -batch "$PWD/Tests/Fixtures/analysis/autoqc_driver.ijm" \
+              "$PWD/$src|$PWD/fiji-out/$n|$RUNNER_TEMP/macro/autoQC_counter_noninteractive.ijm|$px|$args" 2>&1 \
+              | tee "fiji-out/$n/log.txt" || status=$?
+            if [ "$status" -ne 0 ] || grep -q '^error' "fiji-out/$n/log.txt" \
+               || ! test -s "fiji-out/$n/fiji-spots.csv" || ! test -s "fiji-out/$n/fiji-cells.csv"; then
+              echo "error: ImageJ failed on $n (exit $status)"; failed="$failed $n"
+            fi
+          done
+          [ -z "$failed" ] || { echo "error: ImageJ failed on:$failed"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fiji
+          path: fiji-out
+          if-no-files-found: warn
+
+  cellprofiler:
+    name: CellProfiler 4.2.8
+    needs: odak
+    runs-on: ubuntu-latest
+    # CellProfiler 4.2.8 supports Python 3.8/3.9, which the ubuntu-latest image no longer offers.
+    container: python:3.9-bullseye@sha256:3dcaf39bbe2d6d8031a4a7ce68a20f2d494419aca18ec064f9e82e146e97a0ed
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: fixtures
+          path: gen
+      # python-javabridge 4.0.3 builds against a JDK 8/11 (JAVA_HOME is set by setup-java).
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
+      - name: Install CellProfiler 4.2.8 with pip (without wxPython, which headless runs do not import)
+        run: |
+          set -eux
+          echo "JAVA_HOME=$JAVA_HOME"
+          # Every package at the version of the reference run (pip freeze of run 47954788874).
+          export PIP_CONSTRAINT="$PWD/Tests/Fixtures/analysis/cellprofiler-constraints.txt"
+          python -m pip install --upgrade "pip<24.1" "setuptools<70" wheel
+          python -m pip install "numpy==1.23.5" "cython<3"
+          python -m pip install --no-build-isolation "python-javabridge==4.0.3"
+          python -m pip install "python-bioformats==4.0.7" "prokaryote==2.4.4"
+          python -m pip install "centrosome==1.2.3" "cellprofiler-core==4.2.8" "scikit-image==0.18.3" "scipy==1.9.0" \
+            "h5py~=3.6.0" "pyzmq~=22.3" "docutils==0.15.2" boto3 "matplotlib<3.8" psutil
+          python -m pip install --no-deps "cellprofiler==4.2.8"
+          python -m pip install imageio "inflect<7" Jinja2 joblib mahotas "scikit-learn<1" six "tifffile<2022.4.22" \
+            "sentry-sdk==0.18.0" requests Pillow
+          python -m pip freeze
+          python -c "import cellprofiler, cellprofiler_core; print('cellprofiler', cellprofiler.__version__)"
+      - name: Run the pipeline on every fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          for d in gen/*/; do
+            n=$(basename "$d")
+            mkdir -p "cp-out/$n"
+            # The pipeline's nucleus diameter range is in whole pixels: 8-40 um / pixel size, rounded half away from
+            # zero, computed here independently of Odak and checked against the manifest.
+            range=$(python3 - "gen/$n/manifest.json" <<'EOF'
+          import json, math, sys
+          m = json.load(open(sys.argv[1]))
+          px = m["pixelSizeMicrons"]
+          lo, hi = (max(1, int(math.floor(v / px + 0.5))) for v in m["segmentation"]["nucleusDiameterMicrons"])
+          assert [lo, max(lo, hi)] == m["segmentation"]["nucleusDiameterPixels"], (lo, hi, m["segmentation"])
+          print("%d,%d" % (lo, max(lo, hi)))
+          EOF
+          )
+            sed "s/^\(    Typical diameter of objects, in pixel units (Min,Max):\)16,80\$/\1$range/" \
+              Tests/Fixtures/analysis/cells.cppipe > "cp-out/$n/cells.cppipe"
+            grep -q "^    Typical diameter of objects, in pixel units (Min,Max):$range\$" "cp-out/$n/cells.cppipe"
+            echo "== $n (nucleus diameter $range px)"
+            cellprofiler -c -r -p "cp-out/$n/cells.cppipe" -i "gen/$n/cellprofiler" -o "cp-out/$n" 2>&1 | tee "cp-out/$n/log.txt"
+            ls -l "cp-out/$n"
+            test -s "cp-out/$n/cp-nuclei.tiff" && test -s "cp-out/$n/cp-cells.tiff" || { echo "error: no CellProfiler output for $n"; exit 1; }
+            # Cell labels as run-length text, the ROIs of the end-to-end fixture in the ImageJ job.
+            python3 -B -c 'import sys; sys.path.insert(0, "Tests/Fixtures/analysis"); import compare
+          open(sys.argv[2], "w").write(compare.to_rle(compare.read_tiff_labels(sys.argv[1])))' "cp-out/$n/cp-cells.tiff" "cp-out/$n/cp-cells.rle"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cellprofiler
+          path: cp-out
+          if-no-files-found: warn
+
+  compare:
+    name: Compare Odak with the references
+    needs: [odak, fiji, cellprofiler]
+    if: always() && needs.odak.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --quiet "numpy==2.2.6" "tifffile==2025.5.10"
+      - name: Gates (auto-QC equivalence, CellProfiler IoU) and the reference outputs for expected/
+        run: |
+          python Tests/Fixtures/analysis/compare.py --fixtures artifacts/fixtures --odak artifacts/odak \
+            --fiji artifacts/fiji --cellprofiler artifacts/cellprofiler \
+            --report report.md --expected reference-expected
+      - name: Report
+        if: always()
+        run: test -f report.md && cat report.md >> "$GITHUB_STEP_SUMMARY" || true
+      - name: The committed fixtures are what odak-analyze generates
+        if: always()
+        run: |
+          set -eu
+          status=0
+          for d in artifacts/fixtures/*/; do
+            n=$(basename "$d")
+            # cellprofiler/*.tif are generated but not committed (the same samples as the raw planes).
+            if ! diff -r -x cellprofiler "artifacts/fixtures/$n" "Tests/Fixtures/analysis/$n"; then status=1; fi
+          done
+          if [ $status -ne 0 ]; then
+            echo "The committed fixtures differ from the generated ones; generated set (tar.gz, base64):"
+            echo "----- BEGIN fixtures.tar.gz.b64 -----"
+            tar -C artifacts/fixtures --exclude=cellprofiler -czf - . | base64 -w 120
+            echo "----- END fixtures.tar.gz.b64 -----"
+          fi
+          exit $status
+      - name: The committed expected/ outputs are the references' outputs
+        if: always()
+        run: |
+          if [ -d Tests/Fixtures/analysis/expected ]; then diff -r -x README.md reference-expected Tests/Fixtures/analysis/expected; \
+          else echo "no committed expected/ yet"; exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: validation-report
+          path: |
+            report.md
+            reference-expected
+          if-no-files-found: warn

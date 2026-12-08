@@ -1,0 +1,15 @@
+{
+  "format": "odak-analysis-fixture/1",
+  "name": "sp8",
+  "description": "Realistic SP8 pixel size 0.142045… µm, macro defaults (spotSize 0.1 µm).",
+  "width": 320,
+  "height": 320,
+  "pixelSizeMicrons": 0.14204545454545456,
+  "planes": { "red": "red.u16", "green": "green.u16", "nuclei": "nuclei.u16" },
+  "cells": "cells.rle",
+  "punctaCells": "ground-truth",
+  "puncta": { "spotSizeMicrons": 0.1, "peakNstd": 2, "redMinimumSD": 1, "rThresh": 2 },
+  "segmentation": { "nucleusDiameterMicrons": [8, 40], "nucleusDiameterPixels": [56, 282], "propagationLambda": 0.05, "discardBorderNuclei": true },
+  "imagej": { "file": "imagej.tif", "greenChannel": 1, "redChannel": 2, "nucleiChannel": 3 },
+  "cellprofiler": { "folder": "cellprofiler", "nuclei": "dapi.tif", "red": "rfp.tif", "green": "gfp.tif" }
+}
