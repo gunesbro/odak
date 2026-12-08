@@ -184,6 +184,7 @@ public struct MainWindow: View {
                     ViewModePickerDisabled()
                 }
             }
+            AnalysisOverlayToggle(state: model.analysis.overlay)
             Group {
                 if let doc = model.document {
                     ClippingToggle(document: doc)
@@ -508,7 +509,7 @@ struct ViewportView: View {
         VStack(spacing: 0) {
             if split { SplitTopBand(model: model, document: document, tileCount: canvas.tiles.count) }
             canvasView
-            if split { SplitBottomBand(document: document, probe: probe) }
+            if split { SplitBottomBand(document: document, probe: probe, analysisHover: model.analysis.hover) }
         }
         .background(Color.black)
     }
@@ -521,18 +522,30 @@ struct ViewportView: View {
                            onFocusChange: { model.canvasFocusChanged(firstResponder: $0, windowIsKey: $1,
                                                                      hasAttachedSheet: $2) },
                            onPointer: { model.pointerMoved(toImagePixel: $0) },
+                           onPointerTile: { model.analysis.pointerTile = $0 },
                            onKey: { Self.handle($0, model: model) },
                            onTileDoubleClick: { index in
                                if tiles.indices.contains(index) { model.openTile(tiles[index].tile) }
                            })
+            .overlay {
+                AnalysisOverlayCanvas(state: model.analysis.overlay, hover: model.analysis.hover,
+                                      viewport: model.viewport, tileCount: split && !tiles.isEmpty ? tiles.count : nil,
+                                      splitEmpty: splitEmpty, imageSize: imageSize(tiles))
+            }
             .overlay(alignment: .topTrailing) {
                 if !split { ZoomCapsule(viewport: model.viewport).padding(12) }
             }
             .overlay(alignment: .topLeading) {
-                if !split {
-                    CanvasStatusChips(document: document, clipping: model.clipping) { model.exitSolo() }
-                        .padding(12)
+                // The split view shows the clipping and solo chips in its band; the analysis chips stay on the image.
+                VStack(alignment: .leading, spacing: 8) {
+                    if !split {
+                        CanvasStatusChips(document: document, clipping: model.clipping) { model.exitSolo() }
+                    }
+                    AnalysisCanvasChips(state: model.analysis.overlay, model: model.analysis, document: document) {
+                        model.setZ($0)
+                    }
                 }
+                .padding(12)
             }
             .overlay {
                 if split, let first = tiles.first {
@@ -552,11 +565,18 @@ struct ViewportView: View {
             }
             .overlay(alignment: .bottomLeading) {
                 if !split, let readout = probe.readout {
-                    PixelReadoutView(readout: readout).padding(12).allowsHitTesting(false)
+                    PixelReadoutView(readout: readout, analysisHover: model.analysis.hover).padding(12)
+                        .allowsHitTesting(false)
                 }
             }
             .overlay {
                 if splitEmpty { SplitEmptyMessage() }
+            }
+            .overlay {
+                AnalysisTooltip(state: model.analysis.overlay, hover: model.analysis.hover,
+                                pointer: model.analysis.hover.pointer, viewport: model.viewport,
+                                tileCount: split && !tiles.isEmpty ? tiles.count : nil, splitEmpty: splitEmpty,
+                                imageSize: imageSize(tiles))
             }
             .overlay(alignment: .top) {
                 Group {
@@ -574,6 +594,13 @@ struct ViewportView: View {
             .background(Color.black)
     }
 
+    /// The image's size in pixels (the first tile's in the split view).
+    private func imageSize(_ tiles: [TileImage]) -> CGSize {
+        if let first = tiles.first { return CGSize(width: first.image.width, height: first.image.height) }
+        if let image = canvas.image { return CGSize(width: image.width, height: image.height) }
+        return .zero
+    }
+
     static func handle(_ key: CanvasKey, model: WindowModel) {
         switch key {
         case .previousSlice: model.stepZ(by: -1)
@@ -582,6 +609,7 @@ struct ViewportView: View {
         case .zoomIn: model.viewport.zoomIn()
         case .toggleClipping: model.toggleClipping()
         case .exitSolo: model.exitSolo()
+        case .toggleAnalysisOverlay: model.toggleAnalysisOverlay()
         }
     }
 }

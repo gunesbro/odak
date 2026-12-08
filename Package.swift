@@ -65,6 +65,14 @@ for target in targets where sizeOptimised && ["OdakCore", "OdakUI", "Odak"].cont
     target.swiftSettings = (target.swiftSettings ?? []) + [.unsafeFlags(["-Osize"], .when(configuration: .release))]
 }
 
+// The app exports no symbols in release (nothing loads it as a library or looks symbols up with dlsym): every public
+// declaration of the linked modules then stops being a dead-strip root and `strip -x` can drop its name (binary size,
+// v1.1 Task D1 fix round). Debug builds and the test targets are unchanged.
+for target in targets where target.name == "Odak" {
+    target.linkerSettings = (target.linkerSettings ?? [])
+        + [.unsafeFlags(["-Xlinker", "-no_exported_symbols"], .when(configuration: .release))]
+}
+
 let package = Package(
     name: "Odak",
     defaultLocalization: "en",

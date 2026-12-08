@@ -205,6 +205,8 @@ struct PixelReadoutView: View {
     let readout: PixelReadout
     /// The split view lists only these channels, each named ("Ch1 142"); nil: every channel, swatches only.
     var channels: [Int]? = nil
+    /// The analysed cell under the pointer ("| cell 7"), when an analysis overlay is shown.
+    var analysisHover: AnalysisHover? = nil
     @Environment(\.l10n) private var l10n
 
     var body: some View {
@@ -230,6 +232,7 @@ struct PixelReadoutView: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(l10n.format("Channel %lld: %lld", index + 1, value))
             }
+            if let analysisHover { AnalysisReadoutCell(hover: analysisHover) }
         }
         .font(.system(size: 11).monospaced())
         .padding(.horizontal, 10)

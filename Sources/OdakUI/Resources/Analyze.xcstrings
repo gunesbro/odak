@@ -1,0 +1,1458 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "%@ %%": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%%%@"
+          }
+        }
+      }
+    },
+    "%@ copy": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ kopyası"
+          }
+        }
+      }
+    },
+    "%@ saturated %@ — see warning": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ %@ doymuş — uyarıya bakın"
+          }
+        }
+      }
+    },
+    "%@ µm²": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ µm²"
+          }
+        }
+      }
+    },
+    "%@ · slice %lld": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · kesit %lld"
+          }
+        }
+      }
+    },
+    "%@: %@ saturated — counts may be underestimated": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@: %@ doymuş — sayılar olduğundan düşük olabilir"
+          }
+        }
+      }
+    },
+    "%lld cells marked": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld hücre işaretlendi"
+          }
+        }
+      }
+    },
+    "1 cell marked": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 hücre işaretlendi"
+          }
+        }
+      }
+    },
+    "A max projection merges puncta from different depths, so it is never counted.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Maks. projeksiyon farklı derinliklerdeki noktaları birleştirir; bu yüzden hiç sayılmaz."
+          }
+        }
+      }
+    },
+    "A preset with this name already exists.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu adda bir hazır ayar zaten var."
+          }
+        }
+      }
+    },
+    "A role names a channel this series doesn’t have.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bir rol, bu seride olmayan bir kanalı gösteriyor."
+          }
+        }
+      }
+    },
+    "A spot dimmer than the cell’s mean mRFP plus this many standard deviations is rejected and shown as black. Lower values keep more dim spots.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücrenin ortalama mRFP’si artı bu kadar standart sapmadan (SS) sönük bir nokta reddedilir ve siyah gösterilir. Düşük değerler daha çok sönük noktayı tutar."
+          }
+        }
+      }
+    },
+    "A spot is red-only (autolysosome) when its mRFP is more than this many times its GFP, otherwise yellow (autophagosome). It depends on the acquisition settings, so set it once per preset.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bir noktanın mRFP’si GFP’sinin bu kadar katından fazlaysa nokta yalnız kırmızıdır (otolizozom), değilse sarıdır (otofagozom). Çekim ayarlarına bağlıdır; her hazır ayar için bir kez belirleyin."
+          }
+        }
+      }
+    },
+    "About dim-spot cutoff (redMinimumSD): spots dimmer than the cell’s mean mRFP + this many SDs are rejected (black).": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sönük nokta eşiği (redMinimumSD): hücrenin ortalama mRFP’si + bu kadar SS’den sönük noktalar reddedilir (siyah)."
+          }
+        }
+      }
+    },
+    "About red/green threshold (rThresh): a spot is red-only when mRFP > GFP × this value. Depends on acquisition settings; set it once per preset.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kırmızı/yeşil eşiği (rThresh): mRFP > GFP × bu değer ise nokta yalnız kırmızıdır. Çekim ayarlarına bağlıdır; her hazır ayar için bir kez belirleyin."
+          }
+        }
+      }
+    },
+    "About spot sensitivity (peakNstd): how far a spot must stand out, in SDs of the filtered mRFP image. Lower finds more, dimmer spots.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nokta duyarlılığı (peakNstd): bir noktanın, süzülmüş mRFP görüntüsünün SS’si cinsinden ne kadar öne çıkması gerektiği. Düşük değer daha çok, daha sönük nokta bulur."
+          }
+        }
+      }
+    },
+    "About spot size (spotSize): typical punctum size. Smoothing σ = spot size; background σ = 5 × spot size.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nokta boyutu (spotSize): tipik nokta boyutu. Yumuşatma σ = nokta boyutu; arka plan σ = 5 × nokta boyutu."
+          }
+        }
+      }
+    },
+    "Adjust…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ayarla…"
+          }
+        }
+      }
+    },
+    "Analysed · %lld cells": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analiz edildi · %lld hücre"
+          }
+        }
+      }
+    },
+    "Analysed · 1 cell": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analiz edildi · 1 hücre"
+          }
+        }
+      }
+    },
+    "Analysing slice %lld…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kesit %lld analiz ediliyor…"
+          }
+        }
+      }
+    },
+    "Analysis": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analiz"
+          }
+        }
+      }
+    },
+    "Analysis is on slice %lld": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analiz kesit %lld üzerinde"
+          }
+        }
+      }
+    },
+    "Analysis overlay legend and visibility": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analiz katmanı açıklaması ve görünürlük"
+          }
+        }
+      }
+    },
+    "Analysis overlay: %lld cells, %lld yellow, %lld red-only, %lld black": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analiz katmanı: %lld hücre, %lld sarı, %lld yalnız kırmızı, %lld siyah"
+          }
+        }
+      }
+    },
+    "Analysis runs on a single slice — switch to Slice": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analiz tek bir kesitte çalışır — Kesit’e geçin"
+          }
+        }
+      }
+    },
+    "Analysis uses one Z slice of raw pixels; display settings never change counts": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analiz ham piksellerin tek bir Z kesitini kullanır; görüntü ayarları sayıları asla değiştirmez"
+          }
+        }
+      }
+    },
+    "Analyze": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analiz"
+          }
+        }
+      }
+    },
+    "Analyze (button)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analyze"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analiz Et"
+          }
+        }
+      }
+    },
+    "Analyze Anyway": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yine de Analiz Et"
+          }
+        }
+      }
+    },
+    "Black": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Siyah"
+          }
+        }
+      }
+    },
+    "Black: rejected, dimmer than the cell’s red minimum": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Siyah: reddedildi, hücrenin kırmızı alt sınırından sönük"
+          }
+        }
+      }
+    },
+    "CHANNEL ROLES": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "KANAL ROLLERİ"
+          }
+        }
+      }
+    },
+    "Cell %lld": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre %lld"
+          }
+        }
+      }
+    },
+    "Cell %lld: %lld yellow, %lld red-only, %lld black": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre %lld: %lld sarı, %lld yalnız kırmızı, %lld siyah"
+          }
+        }
+      }
+    },
+    "Cells": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücreler"
+          }
+        }
+      }
+    },
+    "Cells %lld · Yellow %lld · Red-only %lld · Black %lld": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre %lld · Sarı %lld · Yalnız kırmızı %lld · Siyah %lld"
+          }
+        }
+      }
+    },
+    "Cells (count)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cells"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre"
+          }
+        }
+      }
+    },
+    "Cells edited by hand: %lld changes": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elle düzeltilen hücreler: %lld değişiklik"
+          }
+        }
+      }
+    },
+    "Cells edited by hand: 1 change": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elle düzeltilen hücreler: 1 değişiklik"
+          }
+        }
+      }
+    },
+    "Channel compared with mRFP to tell yellow from red-only": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sarıyı yalnız kırmızıdan ayırmak için mRFP ile karşılaştırılan kanal"
+          }
+        }
+      }
+    },
+    "Channel used to find nuclei, which seed the cells": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çekirdekleri bulmak için kullanılan kanal; hücreler çekirdekten büyütülür"
+          }
+        }
+      }
+    },
+    "Channel where puncta are detected (DoG on mRFP)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noktaların arandığı kanal (mRFP üzerinde DoG)"
+          }
+        }
+      }
+    },
+    "Check the channel roles": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kanal rollerini denetleyin"
+          }
+        }
+      }
+    },
+    "Check the channel roles and the spot sensitivity.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kanal rollerini ve nokta duyarlılığını denetleyin."
+          }
+        }
+      }
+    },
+    "Choose the GFP channel": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GFP kanalını seçin"
+          }
+        }
+      }
+    },
+    "Choose the mRFP channel": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mRFP kanalını seçin"
+          }
+        }
+      }
+    },
+    "Click inside each cell to outline it, or draw around it.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Her hücrenin içine tıklayarak sınırını çıkarın ya da çevresini çizin."
+          }
+        }
+      }
+    },
+    "Click or draw": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tıkla veya çiz"
+          }
+        }
+      }
+    },
+    "Click to Outline": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tıklayarak Çıkar"
+          }
+        }
+      }
+    },
+    "Click to Outline (C)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tıklayarak Çıkar (C)"
+          }
+        }
+      }
+    },
+    "Correct cell outlines; counts update immediately": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre sınırlarını düzeltin; sayılar hemen güncellenir"
+          }
+        }
+      }
+    },
+    "Counting needs an mRFP and a GFP channel to tell yellow from red-only puncta.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sarı ve yalnız kırmızı noktaları ayırmak için bir mRFP ve bir GFP kanalı gerekir."
+          }
+        }
+      }
+    },
+    "Current slice · %lld / %lld": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geçerli kesit · %lld / %lld"
+          }
+        }
+      }
+    },
+    "Default 0.1 µm · auto-QC counter (spotSize)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Varsayılan 0,1 µm · auto-QC counter (spotSize)"
+          }
+        }
+      }
+    },
+    "Default 1 SD · auto-QC counter (redMinimumSD)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Varsayılan 1 SS · auto-QC counter (redMinimumSD)"
+          }
+        }
+      }
+    },
+    "Default 2 SD · auto-QC counter (peakNstd)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Varsayılan 2 SS · auto-QC counter (peakNstd)"
+          }
+        }
+      }
+    },
+    "Default 2 × · auto-QC counter (rThresh)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Varsayılan 2 × · auto-QC counter (rThresh)"
+          }
+        }
+      }
+    },
+    "Dim-spot cutoff": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sönük nokta eşiği"
+          }
+        }
+      }
+    },
+    "Dim-spot cutoff must be a number from −1000 to 1000 SD.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sönük nokta eşiği −1000 ile 1000 SS arasında bir sayı olmalı."
+          }
+        }
+      }
+    },
+    "Draw": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çiz"
+          }
+        }
+      }
+    },
+    "Draw (D)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çiz (D)"
+          }
+        }
+      }
+    },
+    "Duplicate": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çoğalt"
+          }
+        }
+      }
+    },
+    "Duplicate Preset": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hazır Ayarı Çoğalt"
+          }
+        }
+      }
+    },
+    "Duplicate…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çoğalt…"
+          }
+        }
+      }
+    },
+    "Enter a name for the preset.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hazır ayar için bir ad girin."
+          }
+        }
+      }
+    },
+    "Experiment preset: parameters and channel roles, saved for images taken with the same settings": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deney hazır ayarı: aynı ayarlarla çekilen görüntüler için kaydedilen parametreler ve kanal rolleri"
+          }
+        }
+      }
+    },
+    "Finding cells automatically needs a nuclear channel. Mark the cells by hand instead.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücreleri otomatik bulmak için bir çekirdek kanalı gerekir. Hücreleri elle işaretleyin."
+          }
+        }
+      }
+    },
+    "From nuclei (automatic)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çekirdekten (otomatik)"
+          }
+        }
+      }
+    },
+    "GFP (green)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GFP (yeşil)"
+          }
+        }
+      }
+    },
+    "Go": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Git"
+          }
+        }
+      }
+    },
+    "Go to Slice %lld": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kesit %lld’e Git"
+          }
+        }
+      }
+    },
+    "Guessed from names and colours": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ad ve renklerden tahmin edildi"
+          }
+        }
+      }
+    },
+    "How cells are found: grown from nuclei (CellProfiler-style), or marked by you": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücrelerin nasıl bulunacağı: çekirdekten büyütülür (CellProfiler tarzı) veya siz işaretlersiniz"
+          }
+        }
+      }
+    },
+    "How far a spot must stand out from its surroundings, in standard deviations (SD) of the filtered mRFP image. Lower values find more, dimmer spots; higher values find fewer, brighter ones.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bir noktanın çevresinden ne kadar öne çıkması gerektiği; süzülmüş mRFP görüntüsünün standart sapması (SS) cinsinden. Düşük değer daha çok ve daha sönük nokta bulur; yüksek değer daha az ve daha parlak."
+          }
+        }
+      }
+    },
+    "It was set aside and the built-in preset is used. Saving creates a new file.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dosya bir kenara alındı ve yerleşik hazır ayar kullanılıyor. Kaydetmek yeni bir dosya oluşturur."
+          }
+        }
+      }
+    },
+    "Keep this slice's result and hide the warning": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu kesitin sonucunu tut ve uyarıyı gizle"
+          }
+        }
+      }
+    },
+    "LAST RUN": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SON ÇALIŞTIRMA"
+          }
+        }
+      }
+    },
+    "Live preview": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Canlı önizleme"
+          }
+        }
+      }
+    },
+    "Mark cells by hand, or check the nuclear channel.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücreleri elle işaretleyin ya da çekirdek kanalını denetleyin."
+          }
+        }
+      }
+    },
+    "Methods": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yöntem"
+          }
+        }
+      }
+    },
+    "Methods: how these numbers were made": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yöntem: bu sayılar nasıl elde edildi"
+          }
+        }
+      }
+    },
+    "Methods…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yöntem…"
+          }
+        }
+      }
+    },
+    "No cells marked yet": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Henüz işaretli hücre yok"
+          }
+        }
+      }
+    },
+    "No cells were found": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre bulunamadı"
+          }
+        }
+      }
+    },
+    "No nuclear channel": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çekirdek kanalı yok"
+          }
+        }
+      }
+    },
+    "No puncta found on slice %lld": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kesit %lld’de nokta bulunamadı"
+          }
+        }
+      }
+    },
+    "None": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yok"
+          }
+        }
+      }
+    },
+    "Nuclei": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çekirdek"
+          }
+        }
+      }
+    },
+    "Odak can’t find cells on its own in this series. Click inside each cell to outline it, or draw around it.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odak bu seride hücreleri kendisi bulamıyor. Her hücrenin içine tıklayarak sınırını çıkarın ya da çevresini çizin."
+          }
+        }
+      }
+    },
+    "Open a .lif file first.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Önce bir .lif dosyası açın."
+          }
+        }
+      }
+    },
+    "Open the red/green threshold helper": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kırmızı/yeşil eşiği yardımcısını aç"
+          }
+        }
+      }
+    },
+    "Out of date": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Güncel değil"
+          }
+        }
+      }
+    },
+    "PARAMETERS": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PARAMETRELER"
+          }
+        }
+      }
+    },
+    "PRESET": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HAZIR AYAR"
+          }
+        }
+      }
+    },
+    "Preset": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hazır ayar"
+          }
+        }
+      }
+    },
+    "Puncta analysis needs square pixels; this series’ pixels are not square.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nokta analizi kare pikseller gerektirir; bu serinin pikselleri kare değil."
+          }
+        }
+      }
+    },
+    "Recounts as you edit": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Düzenledikçe yeniden sayar"
+          }
+        }
+      }
+    },
+    "Recounts the analysed slice a moment after a parameter changes": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bir parametre değiştikten kısa süre sonra analiz edilen kesiti yeniden sayar"
+          }
+        }
+      }
+    },
+    "Red-only": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yalnız kırmızı"
+          }
+        }
+      }
+    },
+    "Red-only: mRFP+ GFP− puncta (autolysosomes)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yalnız kırmızı: mRFP+ GFP− noktalar (otolizozom)"
+          }
+        }
+      }
+    },
+    "Red/green threshold": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kırmızı/yeşil eşiği"
+          }
+        }
+      }
+    },
+    "Red/green threshold must be a number above 0.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kırmızı/yeşil eşiği 0’dan büyük bir sayı olmalı."
+          }
+        }
+      }
+    },
+    "SD": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SS"
+          }
+        }
+      }
+    },
+    "Saturated puncta merge and their red/green ratio flattens. Re-acquire with lower gain if you can; results keep this warning.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doymuş noktalar birleşir ve kırmızı/yeşil oranları düzleşir. Mümkünse daha düşük kazançla yeniden çekin; sonuçlar bu uyarıyı taşır."
+          }
+        }
+      }
+    },
+    "Saturated · %@ %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doymuş · %@ %@"
+          }
+        }
+      }
+    },
+    "Save": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kaydet"
+          }
+        }
+      }
+    },
+    "Save these parameters and roles in the preset": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu parametreleri ve rolleri hazır ayara kaydet"
+          }
+        }
+      }
+    },
+    "Save these parameters as a new preset": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu parametreleri yeni bir hazır ayar olarak kaydet"
+          }
+        }
+      }
+    },
+    "Select one series to analyse it.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analiz etmek için tek bir seri seçin."
+          }
+        }
+      }
+    },
+    "Show Saturated Pixels": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doymuş Pikselleri Göster"
+          }
+        }
+      }
+    },
+    "Show black (rejected) spots": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Siyah (reddedilen) noktaları göster"
+          }
+        }
+      }
+    },
+    "Show cell outlines and numbers": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre sınırlarını ve numaralarını göster"
+          }
+        }
+      }
+    },
+    "Show red-only puncta": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yalnız kırmızı noktaları göster"
+          }
+        }
+      }
+    },
+    "Show yellow puncta": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sarı noktaları göster"
+          }
+        }
+      }
+    },
+    "Shows the sharpest slice and analyses it": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En net kesiti gösterir ve analiz eder"
+          }
+        }
+      }
+    },
+    "Slice %lld": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kesit %lld"
+          }
+        }
+      }
+    },
+    "Slice %lld / %lld · %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kesit %lld / %lld · %@"
+          }
+        }
+      }
+    },
+    "Slice %lld looks out of focus": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kesit %lld odak dışı görünüyor"
+          }
+        }
+      }
+    },
+    "Spot sensitivity": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nokta duyarlılığı"
+          }
+        }
+      }
+    },
+    "Spot sensitivity must be a number above 0 and at most 1000 SD.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nokta duyarlılığı 0’dan büyük ve en çok 1000 SS olmalı."
+          }
+        }
+      }
+    },
+    "Spot size": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nokta boyutu"
+          }
+        }
+      }
+    },
+    "Spot size must be a number above 0 and at most 100 µm.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nokta boyutu 0’dan büyük ve en çok 100 µm olmalı."
+          }
+        }
+      }
+    },
+    "Stop this analysis": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu analizi durdur"
+          }
+        }
+      }
+    },
+    "Switch to Slice": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kesit’e Geç"
+          }
+        }
+      }
+    },
+    "The analysis failed": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analiz başarısız oldu"
+          }
+        }
+      }
+    },
+    "The analysis failed: %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analiz başarısız oldu: %@"
+          }
+        }
+      }
+    },
+    "The analysis was made on a slice this file no longer has. Analyze again.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analiz bu dosyada artık olmayan bir kesitte yapılmış. Yeniden analiz edin."
+          }
+        }
+      }
+    },
+    "The copy starts with these parameters; confirm its red/green threshold again.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopya bu parametrelerle başlar; kırmızı/yeşil eşiğini yeniden onaylayın."
+          }
+        }
+      }
+    },
+    "The nuclear, mRFP and GFP channels must be different.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çekirdek, mRFP ve GFP kanalları farklı olmalı."
+          }
+        }
+      }
+    },
+    "The parameters or roles changed since this run. Analyze again to update it.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu çalıştırmadan sonra parametreler veya roller değişti. Güncellemek için yeniden analiz edin."
+          }
+        }
+      }
+    },
+    "The presets file couldn’t be read": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hazır ayar dosyası okunamadı"
+          }
+        }
+      }
+    },
+    "The typical size of a punctum in µm. The mRFP image is smoothed at this size and its background estimated at five times it; the difference shows spots of about this size.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bir noktanın µm cinsinden tipik boyutu. mRFP görüntüsü bu boyutta yumuşatılır, arka planı bunun beş katında kestirilir; fark, yaklaşık bu boyuttaki noktaları gösterir."
+          }
+        }
+      }
+    },
+    "There are no cells to count in. Mark cells by hand, or find them from the nuclei.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sayılacak hücre yok. Hücreleri elle işaretleyin ya da çekirdeklerden bulun."
+          }
+        }
+      }
+    },
+    "This series can’t be read, so it can’t be analysed.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu seri okunamıyor, bu yüzden analiz edilemez."
+          }
+        }
+      }
+    },
+    "This series has no usable pixel size, so spot sizes in µm can’t be used.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu serinin kullanılabilir bir piksel boyutu yok; µm cinsinden nokta boyutları kullanılamaz."
+          }
+        }
+      }
+    },
+    "This slice looks out of focus": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu kesit odak dışı görünüyor"
+          }
+        }
+      }
+    },
+    "This slice looks out of focus (mRFP focus score %@ of the stack’s best). Slice %lld is sharpest.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu kesit odak dışı görünüyor (mRFP odak puanı yığının en iyisinin %@’i). En net kesit %lld."
+          }
+        }
+      }
+    },
+    "Total": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toplam"
+          }
+        }
+      }
+    },
+    "Two roles use the same channel": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "İki rol aynı kanalı kullanıyor"
+          }
+        }
+      }
+    },
+    "Yellow / red": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sarı / kırmızı"
+          }
+        }
+      }
+    },
+    "Yellow: mRFP+ GFP+ puncta (autophagosomes)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sarı: mRFP+ GFP+ noktalar (otofagozom)"
+          }
+        }
+      }
+    },
+    "cell": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "hücre"
+          }
+        }
+      }
+    },
+    "mRFP (red)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mRFP (kırmızı)"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

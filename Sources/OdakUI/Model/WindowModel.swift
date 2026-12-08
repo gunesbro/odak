@@ -7,9 +7,9 @@ import LIFRender
 import OdakCore
 import os
 
-/// Inspector tabs; Task 9b fills them.
+/// Inspector tabs; Task 9b fills them (Analyze: v1.1 Task D1).
 public enum InspectorTab: String, CaseIterable, Sendable {
-    case channels, info, export
+    case channels, info, export, analyze
 }
 
 /// Why a file could not be opened (the view words it with `UserFacingError.message`).
@@ -74,6 +74,8 @@ public final class WindowModel: ObservableObject {
     public let exporter: ExportController
     /// Non-modal messages over the canvas ("Exported 3 files").
     public let toasts = ToastCenter()
+    /// The Analyze tab and the on-image analysis overlay.
+    let analysis = AnalysisModel()
 
     static let pillDelay: Duration = .milliseconds(150)
     static let historyLimit = 50
@@ -143,6 +145,7 @@ public final class WindowModel: ObservableObject {
         toasts.dismiss()
         canvas.reset()
         clipping.update(nil)
+        analysis.detach()
         selection = []
         backStack = []
         forwardStack = []
@@ -167,6 +170,7 @@ public final class WindowModel: ObservableObject {
         bridge.register(self, document: doc.id)
         thumbnails = ThumbnailStore(file: doc.file)
         selection = [doc.selectedSeries]
+        analysis.attach(doc, window: self)
         observation = doc.objectWillChange.sink { [weak self] _ in
             // objectWillChange fires before the change lands: react on the next main-actor turn.
             Task { @MainActor [weak self] in self?.documentChanged() }
@@ -651,6 +655,7 @@ public final class WindowModel: ObservableObject {
 
     /// The pointer moved over image pixel (x, y), or left the image (nil).
     func pointerMoved(toImagePixel point: CGPoint?) {
+        analysis.pointerMoved(point, tile: analysis.pointerTile)
         guard let point else {
             probe.probe(nil, x: nil, y: nil)
             return
