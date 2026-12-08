@@ -449,7 +449,7 @@ final class AnalyzeTabTests: XCTestCase {
     }
 
     @MainActor
-    func testOverlayTransformMatchesTheCanvasAndMarkersAreBatched() {
+    func testOverlayTransformMatchesTheCanvasAndMarkersAreBatched() throws {
         let view = CGSize(width: 400, height: 300)
         let image = CGSize(width: 100, height: 80)
         for t in [ViewportTransform.fit(image: image, in: view), ViewportTransform(scale: 3.7, center: CGPoint(x: 20, y: 61)),
