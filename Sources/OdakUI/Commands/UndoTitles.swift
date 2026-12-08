@@ -19,6 +19,12 @@ public enum UndoTitles {
         case .reset?: return l10n["Undo Reset"]
         case .paste?: return l10n["Undo Paste Settings"]
         case .displaySettings?: return l10n["Undo Display Settings Change"]
+        case .deleteCell?: return l10n["Undo Delete Cell"]
+        case .mergeCells?: return l10n["Undo Merge Cells"]
+        case .splitCell?: return l10n["Undo Split Cell"]
+        case .addCell?: return l10n["Undo Add Cell"]
+        case .editCellOutline?: return l10n["Undo Edit Cell Outline"]
+        case .changeThreshold?: return l10n["Undo Change Threshold"]
         }
     }
 
@@ -35,6 +41,12 @@ public enum UndoTitles {
         case .reset?: return l10n["Redo Reset"]
         case .paste?: return l10n["Redo Paste Settings"]
         case .displaySettings?: return l10n["Redo Display Settings Change"]
+        case .deleteCell?: return l10n["Redo Delete Cell"]
+        case .mergeCells?: return l10n["Redo Merge Cells"]
+        case .splitCell?: return l10n["Redo Split Cell"]
+        case .addCell?: return l10n["Redo Add Cell"]
+        case .editCellOutline?: return l10n["Redo Edit Cell Outline"]
+        case .changeThreshold?: return l10n["Redo Change Threshold"]
         }
     }
 }

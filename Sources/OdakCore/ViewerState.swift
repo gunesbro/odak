@@ -3,6 +3,7 @@ import Combine
 import CoreGraphics
 import LIFKit
 import LIFRender
+import LIFMCP
 
 public enum ProjectionMode: String, Codable, Sendable, CaseIterable {
     case none, max
@@ -66,6 +67,20 @@ struct SettingsSnapshot: Equatable {
     let series: Int
     let settings: [ChannelSettings]
     let isolation: ChannelIsolation?
+}
+
+/// What one undo step restores: display settings, or the analysis of a series (cell edits, threshold changes;
+/// compact value data, no images).
+enum UndoSnapshot: Equatable {
+    case settings(SettingsSnapshot)
+    case analysis(series: Int, state: SeriesAnalysis?)
+
+    var series: Int {
+        switch self {
+        case .settings(let s): return s.series
+        case .analysis(let series, _): return series
+        }
+    }
 }
 
 /// The selection part of a document's state, mutated only through `OpenDocument.mutateView(_:)`.
@@ -165,6 +180,28 @@ public final class OpenDocument: ObservableObject, Identifiable {
     @Published public private(set) var redoAction: UndoAction? = nil
     /// Bumped by every view or settings change. A `RenderResult` carries the revision it was rendered at.
     public private(set) var revision: UInt64 = 0
+    /// Puncta analyses per series index (from the sidecar or this session). Raw-pixel results: display changes
+    /// never touch them. Changed only through the analysis methods (`DocumentAnalysis.swift`).
+    @Published public internal(set) var analyses: [Int: SeriesAnalysis] = [:]
+    /// Condition labels the user set, per series index (other series use `ConditionLabel.defaultLabel`).
+    @Published public internal(set) var conditionLabels: [Int: String] = [:]
+    /// Series whose analysis is running.
+    @Published public internal(set) var analysesRunning: Set<Int> = []
+    /// Bumped by every analysis change (run, edit, threshold, undo/redo of those, condition label). The analysis
+    /// overlay and results follow it; it never triggers a re-render.
+    public internal(set) var analysisRevision: UInt64 = 0
+    /// Unknown top-level keys of the sidecar (written by a newer Odak), written back unchanged.
+    var sidecarExtra: [String: JSONValue] = [:]
+    /// Per series: the tail of the queue of cell edits (they apply one after another).
+    var analysisEditTail: [Int: Task<Void, Never>] = [:]
+    /// Per series: the red/green threshold and dim-spot cutoff asked for while a run was in flight; the run's
+    /// result is classified with them before it is shown (latest wins).
+    var pendingClassification: [Int: PunctaParameters] = [:]
+    /// Per series: the token of the newest `analyze` call (an older call's result is dropped).
+    var analysisCallTokens: [Int: UInt64] = [:]
+    var nextAnalysisToken: UInt64 = 0
+    /// Where this document's analyses run (tests inject their own).
+    public var analysisService = AnalysisService.shared
     /// Description of the last genuine `requestRender` failure; nil after a successful render. A request that
     /// is superseded or cancelled is not a failure and leaves this unchanged.
     @Published public private(set) var lastRenderError: String? = nil
@@ -177,8 +214,8 @@ public final class OpenDocument: ObservableObject, Identifiable {
     private let sidecarLocked: Bool
     /// Series the sidecar had settings for when the document opened.
     private let sidecarSeries: Set<Int>
-    /// Undo history of display settings (per document, bounded to 200 steps).
-    private var undoStack = UndoStack<SettingsSnapshot>()
+    /// Undo history of display settings and analysis edits (per document, bounded to 200 steps).
+    var undoStack = UndoStack<UndoSnapshot>()
     /// The in-flight `requestRender` task (latest wins).
     private var renderTask: Task<RenderResult, Error>?
     private var lastDeliveredRevision: UInt64?
@@ -199,6 +236,9 @@ public final class OpenDocument: ObservableObject, Identifiable {
         self.autoApplied = Set(sidecar?.autoApplied ?? [])
         self.sidecarLocked = sidecar?.unsupportedVersion != nil
         self.sidecarSeries = Set(sidecar?.series.keys.map { $0 } ?? [])
+        self.analyses = (sidecar?.analyses ?? [:]).filter { file.series.indices.contains($0.key) }
+        self.conditionLabels = (sidecar?.conditions ?? [:]).filter { file.series.indices.contains($0.key) }
+        self.sidecarExtra = sidecar?.extra ?? [:]
         let first = file.series.indices.first { file.unreadable[file.series[$0].id] == nil } ?? 0
         self.selectedSeries = first
         self.z = file.series.isEmpty ? 0 : file.series[first].depth / 2
@@ -256,7 +296,7 @@ public final class OpenDocument: ObservableObject, Identifiable {
             return
         }
         if recordUndo {
-            undoStack.record(SettingsSnapshot(series: index, settings: before, isolation: isolation[index]),
+            undoStack.record(.settings(SettingsSnapshot(series: index, settings: before, isolation: isolation[index])),
                              action: action ?? UndoAction.inferred(from: before, to: settings), coalescing: coalescing)
             publishUndoState()
         }
@@ -494,12 +534,12 @@ public final class OpenDocument: ObservableObject, Identifiable {
         undoStack.endBatch()
     }
 
-    /// Reverts the last display-settings step (of any series of this document; its series is shown again) and
-    /// returns what it was, or nil when there is nothing to undo.
+    /// Reverts the last step (display settings or an analysis edit, of any series of this document; its series is
+    /// shown again) and returns what it was, or nil when there is nothing to undo.
     @discardableResult
     public func undo() -> UndoAction? {
         guard let top = undoStack.undoEntries.last else { return nil }
-        guard let entry = undoStack.undo(current: currentSnapshot(series: top.state.series)) else { return nil }
+        guard let entry = undoStack.undo(current: currentSnapshot(like: top.state)) else { return nil }
         restore(entry.state)
         publishUndoState()
         return entry.action
@@ -509,32 +549,44 @@ public final class OpenDocument: ObservableObject, Identifiable {
     @discardableResult
     public func redo() -> UndoAction? {
         guard let top = undoStack.redoEntries.last else { return nil }
-        guard let entry = undoStack.redo(current: currentSnapshot(series: top.state.series)) else { return nil }
+        guard let entry = undoStack.redo(current: currentSnapshot(like: top.state)) else { return nil }
         restore(entry.state)
         publishUndoState()
         return entry.action
     }
 
-    private func currentSnapshot(series: Int) -> SettingsSnapshot {
-        let settings = channelSettings[series]
-            ?? (file.series.indices.contains(series) ? Self.defaultSettings(for: file.series[series]) : [])
-        return SettingsSnapshot(series: series, settings: settings, isolation: isolation[series])
+    /// The current state of the same kind and series as `snapshot`.
+    private func currentSnapshot(like snapshot: UndoSnapshot) -> UndoSnapshot {
+        let series = snapshot.series
+        switch snapshot {
+        case .settings:
+            let settings = channelSettings[series]
+                ?? (file.series.indices.contains(series) ? Self.defaultSettings(for: file.series[series]) : [])
+            return .settings(SettingsSnapshot(series: series, settings: settings, isolation: isolation[series]))
+        case .analysis:
+            return .analysis(series: series, state: analyses[series])
+        }
     }
 
-    private func restore(_ snapshot: SettingsSnapshot) {
+    private func restore(_ snapshot: UndoSnapshot) {
         let index = snapshot.series
         guard file.series.indices.contains(index) else { return }
         if index != selectedSeries, file.unreadable[file.series[index].id] == nil {
             let depth = file.series[index].depth
             mutateView { $0 = ViewSelection(series: index, z: depth / 2, t: 0, projection: .none) }
         }
-        channelSettings[index] = Self.conform(snapshot.settings, to: file.series[index])
-        if isolation[index] != snapshot.isolation { isolation[index] = snapshot.isolation }
-        revision &+= 1
+        switch snapshot {
+        case .settings(let s):
+            channelSettings[index] = Self.conform(s.settings, to: file.series[index])
+            if isolation[index] != s.isolation { isolation[index] = s.isolation }
+            revision &+= 1
+        case .analysis(_, let state):
+            setAnalysis(state, series: index)
+        }
         scheduleSidecarSave()
     }
 
-    private func publishUndoState() {
+    func publishUndoState() {
         if undoAction != undoStack.undoAction { undoAction = undoStack.undoAction }
         if redoAction != undoStack.redoAction { redoAction = undoStack.redoAction }
     }
@@ -708,11 +760,12 @@ public final class OpenDocument: ObservableObject, Identifiable {
         sidecarWriter.flushNow()
     }
 
-    private func scheduleSidecarSave() {
+    func scheduleSidecarSave() {
         guard !sidecarLocked, sidecarEnabled else { return }
         let data: Data
         do {
-            data = try Sidecar.encode(channelSettings, autoApplied: Array(autoApplied))
+            data = try Sidecar.encode(channelSettings, autoApplied: Array(autoApplied), analyses: analyses,
+                                      conditions: conditionLabels, extra: sidecarExtra)
         } catch {
             lastSidecarError = String(describing: error)
             return
@@ -846,6 +899,7 @@ public final class ViewerState: ObservableObject {
         guard let index = documents.firstIndex(where: { $0.id == id }) else { return }
         let document = documents.remove(at: index)
         document.isClosed = true
+        document.cancelAnalyses()
         if frontmost == id { frontmost = documents.last?.id }
         for handler in closeHandlers { handler(document) }
         // Synchronous, before the first suspension: a pending save is on disk even if the app quits while

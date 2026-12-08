@@ -15,6 +15,13 @@ public enum UndoAction: String, Codable, Sendable, CaseIterable {
     case paste = "Paste Settings"
     /// Several kinds of change at once.
     case displaySettings = "Display Settings Change"
+    // Puncta analysis (cell edits and the red/green threshold).
+    case deleteCell = "Delete Cell"
+    case mergeCells = "Merge Cells"
+    case splitCell = "Split Cell"
+    case addCell = "Add Cell"
+    case editCellOutline = "Edit Cell Outline"
+    case changeThreshold = "Change Threshold"
 
     /// The kind of change from `before` to `after` (one setting kind, or `displaySettings` for several).
     public static func inferred(from before: [ChannelSettings], to after: [ChannelSettings]) -> UndoAction {
@@ -104,6 +111,12 @@ public struct UndoStack<State: Equatable> {
     public mutating func removeAll() {
         undoEntries.removeAll()
         redoEntries.removeAll()
+    }
+
+    /// Drops the undo and redo steps whose state matches (steps that no longer apply).
+    public mutating func removeAll(where shouldRemove: (State) -> Bool) {
+        undoEntries.removeAll { shouldRemove($0.state) }
+        redoEntries.removeAll { shouldRemove($0.state) }
     }
 
     /// Undo or redo in the middle of a batch ends it: the next change starts a new step.

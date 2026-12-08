@@ -107,7 +107,8 @@ public enum ToolCatalog {
         name: "get_state",
         description: "Read the view state of a document: series, Z plane (0-based), depth, projection, pixel size, "
             + "zoom, clipping overlay, solo channel, view mode (composite or split, with the split view's grayscale, "
-            + "merge and tiles), whether undo/redo is available, and per channel: visible, "
+            + "merge and tiles), whether undo/redo is available, a short summary of the series' puncta analysis when "
+            + "there is one (analysis: slice, cells, yellow, red, black, yellow_red_ratio), and per channel: visible, "
             + "color, min, max, gamma and bit depth. zoom is the window's scale (screen points per image pixel; "
             + "1 = actual size), or null when no window shows the document.",
         inputSchema: object(["document": document]))
@@ -252,8 +253,9 @@ public enum ToolCatalog {
     public static let undo = ToolSpec(
         name: "undo",
         description: "Undo the last display-settings change of a document (channel visibility, colour, min/max, "
-            + "gamma, solo, palette, auto contrast), made in the app or by an agent, as Edit > Undo does. Raw data "
-            + "is never changed. Returns what was undone and the new view state.",
+            + "gamma, solo, palette, auto contrast) or analysis change (cell edit, red/green threshold), made in the "
+            + "app or by an agent, as Edit > Undo does. Raw data is never changed. Returns what was undone and the new "
+            + "view state.",
         inputSchema: object(["document": document]))
 
     public static let redo = ToolSpec(
@@ -280,7 +282,7 @@ public enum ToolCatalog {
     public static let all: [ToolSpec] = [
         listDocuments, openFile, listSeries, selectSeries, getState, setChannel, autoContrast, setZ, setProjection,
         getHistogram, getSnapshot, exportImage, getMetadata, soloChannel, setOverlay, applyPalette, undo, redo,
-        setViewMode, exportBatch, getJob, cancelJob,
+        setViewMode, exportBatch, getJob, cancelJob, analyzePuncta, getAnalysis, listPresets,
     ]
 
     /// Argument names of a spec (its schema's `properties`).

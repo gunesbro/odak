@@ -1,6 +1,7 @@
 import Foundation
 import LIFKit
 import LIFRender
+import LIFMCP
 
 /// Per-file display settings stored next to the .lif as `<name>.lif.odak.json`.
 ///
@@ -18,6 +19,14 @@ import LIFRender
 /// and the document then neither applies nor overwrites it). `autoApplied` lists the series whose
 /// auto-contrast on open was applied (so it is applied once); files without it (earlier versions) decode
 /// as empty.
+///
+/// Odak 1.1 adds two optional keys and keeps `version` 1, so Odak 1.0 still reads the file (it ignores keys it
+/// does not know): `"analysis": { "<series index>": <SeriesAnalysis> }` (puncta analysis: cells as bounding box
+/// + run-length mask, spots, parameters, slice, edits) and `"conditions": { "<series index>": "<label>" }`
+/// (condition labels set by the user). A malformed analysis entry, one of a newer format or one whose image size
+/// does not match its series is ignored on its own. Top-level keys this build does not know are kept and written
+/// back unchanged. (Odak 1.0 drops `analysis` and `conditions` when it rewrites the file: its settings change.)
+/// Files without an analysis are pretty-printed as before; with one they are written compactly.
 /// The .lif itself is never written.
 enum Sidecar {
     static let currentVersion = 1
@@ -28,6 +37,10 @@ enum Sidecar {
         var autoApplied: [Int]
         /// Set when the file declares a newer schema than this build understands.
         var unsupportedVersion: Int? = nil
+        var analyses: [Int: SeriesAnalysis] = [:]
+        var conditions: [Int: String] = [:]
+        /// Top-level keys this build does not know, kept to be written back.
+        var extra: [String: JSONValue] = [:]
     }
 
     static func url(for lif: URL) -> URL {
@@ -63,15 +76,41 @@ enum Sidecar {
                 return OpenDocument.normalized(dto.settings(fallback: fallback), bitDepth: channel?.bitDepth ?? 16)
             }
         }
-        return Contents(series: result, autoApplied: file.autoApplied ?? [])
+        var analyses: [Int: SeriesAnalysis] = [:]
+        for (key, entry) in file.analysis ?? [:] {
+            guard let index = Int(key), index >= 0, var analysis = entry.value else { continue }
+            if !series.isEmpty {
+                guard series.indices.contains(index), series[index].width == analysis.width,
+                      series[index].height == analysis.height else { continue }
+            }
+            analysis.series = index
+            analyses[index] = analysis
+        }
+        var conditions: [Int: String] = [:]
+        for (key, entry) in file.conditions ?? [:] {
+            guard let index = Int(key), index >= 0, let label = entry.value?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !label.isEmpty else { continue }
+            conditions[index] = label
+        }
+        return Contents(series: result, autoApplied: file.autoApplied ?? [], analyses: analyses,
+                        conditions: conditions, extra: file.extra)
     }
 
-    static func encode(_ settings: [Int: [ChannelSettings]], autoApplied: [Int] = []) throws -> Data {
+    static func encode(_ settings: [Int: [ChannelSettings]], autoApplied: [Int] = [],
+                       analyses: [Int: SeriesAnalysis] = [:], conditions: [Int: String] = [:],
+                       extra: [String: JSONValue] = [:]) throws -> Data {
         var series: [String: [ChannelSettingsDTO]] = [:]
         for (index, channels) in settings { series[String(index)] = channels.map(ChannelSettingsDTO.init) }
-        let file = FileDTO(version: currentVersion, series: series, autoApplied: autoApplied.sorted())
+        var file = FileDTO(version: currentVersion, series: series, autoApplied: autoApplied.sorted())
+        if !analyses.isEmpty {
+            file.analysis = Dictionary(uniqueKeysWithValues: analyses.map { (String($0.key), Lossy($0.value)) })
+        }
+        if !conditions.isEmpty {
+            file.conditions = Dictionary(uniqueKeysWithValues: conditions.map { (String($0.key), Lossy($0.value)) })
+        }
+        file.extra = extra
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.outputFormatting = analyses.isEmpty ? [.prettyPrinted, .sortedKeys] : [.sortedKeys]
         return try encoder.encode(file)
     }
 
@@ -108,8 +147,20 @@ enum Sidecar {
         var version: Int?
         var series: [String: Lossy<[Lossy<ChannelSettingsDTO>]>]?
         var autoApplied: [Int]?
+        var analysis: [String: Lossy<SeriesAnalysis>]?
+        var conditions: [String: Lossy<String>]?
+        /// Unknown top-level keys (kept and written back).
+        var extra: [String: JSONValue] = [:]
 
-        enum CodingKeys: String, CodingKey { case version, series, autoApplied }
+        enum CodingKeys: String, CodingKey, CaseIterable { case version, series, autoApplied, analysis, conditions }
+
+        /// Any key, for the unknown ones.
+        struct AnyKey: CodingKey {
+            var stringValue: String
+            var intValue: Int? { nil }
+            init(stringValue: String) { self.stringValue = stringValue }
+            init?(intValue: Int) { nil }
+        }
 
         init(version: Int, series: [String: [ChannelSettingsDTO]], autoApplied: [Int]) {
             self.version = version
@@ -122,6 +173,27 @@ enum Sidecar {
             version = try? c.decodeIfPresent(Int.self, forKey: .version)
             series = try? c.decodeIfPresent([String: Lossy<[Lossy<ChannelSettingsDTO>]>].self, forKey: .series)
             autoApplied = try? c.decodeIfPresent([Int].self, forKey: .autoApplied)
+            analysis = try? c.decodeIfPresent([String: Lossy<SeriesAnalysis>].self, forKey: .analysis)
+            conditions = try? c.decodeIfPresent([String: Lossy<String>].self, forKey: .conditions)
+            let known = Set(CodingKeys.allCases.map(\.rawValue))
+            if let all = try? decoder.container(keyedBy: AnyKey.self) {
+                for key in all.allKeys where !known.contains(key.stringValue) {
+                    if let value = try? all.decode(JSONValue.self, forKey: key) { extra[key.stringValue] = value }
+                }
+            }
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: AnyKey.self)
+            for (key, value) in extra where CodingKeys(rawValue: key) == nil {
+                try c.encode(value, forKey: AnyKey(stringValue: key))
+            }
+            func key(_ k: CodingKeys) -> AnyKey { AnyKey(stringValue: k.rawValue) }
+            try c.encodeIfPresent(version, forKey: key(.version))
+            try c.encodeIfPresent(series, forKey: key(.series))
+            try c.encodeIfPresent(autoApplied, forKey: key(.autoApplied))
+            try c.encodeIfPresent(analysis, forKey: key(.analysis))
+            try c.encodeIfPresent(conditions, forKey: key(.conditions))
         }
     }
 

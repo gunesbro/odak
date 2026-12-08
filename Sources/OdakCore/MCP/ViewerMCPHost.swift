@@ -70,6 +70,8 @@ public final class ViewerMCPHost: LIFMCPHost {
     public let viewer: ViewerState
     public let bridge: (any ViewerUIBridge)?
     public let exportSettings: (any ExportSettingsProviding)?
+    /// The experiment presets `analyze_puncta` and `list_presets` use.
+    public let analysisPresets: AnalysisPresetStore
     public let tools: [ToolSpec]
     private let registry: [String: Command]
 
@@ -77,10 +79,11 @@ public final class ViewerMCPHost: LIFMCPHost {
     /// registry's one).
     public init(viewer: ViewerState, bridge: (any ViewerUIBridge)? = nil,
                 exportSettings: (any ExportSettingsProviding)? = nil, registry: CommandRegistry = .shared,
-                extraTools: [ViewerTool] = []) {
+                extraTools: [ViewerTool] = [], analysisPresets: AnalysisPresetStore = .shared) {
         self.viewer = viewer
         self.bridge = bridge
         self.exportSettings = exportSettings
+        self.analysisPresets = analysisPresets
         var ordered: [Command] = []
         for command in registry.mcpCommands + extraTools.map(\.command) {
             if let i = ordered.firstIndex(where: { $0.id == command.id }) {
@@ -603,8 +606,8 @@ public final class ViewerMCPHost: LIFMCPHost {
             let doc = try resolve(id)
             surface(doc)
             guard let action = doc.undo() else {
-                throw ToolFailure("There is nothing to undo in document \(doc.id): no display settings have changed "
-                    + "since it was opened (or everything is already undone).")
+                throw ToolFailure("There is nothing to undo in document \(doc.id): no display settings or analysis "
+                    + "has changed since it was opened (or everything is already undone).")
             }
             return ("Undid \(action.rawValue).", self.state(doc))
         }
@@ -713,7 +716,7 @@ public final class ViewerMCPHost: LIFMCPHost {
                 "max_value": .int(OpenDocument.maxValue(bitDepth: bitDepth)),
             ]
         }
-        return [
+        let base: JSONValue = [
             "document": .int(doc.id.raw),
             "file": .string(doc.file.url.path),
             "series": .int(s.series),
@@ -738,6 +741,9 @@ public final class ViewerMCPHost: LIFMCPHost {
             "can_redo": .bool(doc.canRedo),
             "channels": .array(channels),
         ]
+        guard let analysis = analysisStateJSON(doc), var object = base.objectValue else { return base }
+        object["analysis"] = analysis
+        return .object(object)
     }
 
     static func seriesJSON(_ file: LIFFile, index: Int) -> JSONValue {
