@@ -409,7 +409,9 @@ public final class ResultsModel: ObservableObject {
 
     /// A stable sort by a comparison that may tie (nil).
     static func stable<T>(_ items: [T], _ before: (T, T) -> Bool?) -> [T] {
-        items.enumerated().sorted { a, b in before(a.element, b.element) ?? (a.offset < b.offset) }.map(\.element)
+        // Sorting indices (an `[Int]` sort the app already has) instead of the elements keeps one sort in the binary.
+        let order = Array(items.indices).sorted { i, j in before(items[i], items[j]) ?? (i < j) }
+        return order.map { items[$0] }
     }
 
     /// Clicking a column header: ascending first, then descending, then ascending again.
