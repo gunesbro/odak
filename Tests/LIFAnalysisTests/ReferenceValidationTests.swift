@@ -8,8 +8,8 @@ import XCTest
 /// equal counts and redMinimum; cells — IoU ≥ 0.9 for ≥ 95 % of objects (nuclei and cells separately).
 /// The fixture format is documented in Tests/Fixtures/analysis/README.md.
 final class ReferenceValidationTests: XCTestCase {
-    static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        .appendingPathComponent("Fixtures/analysis")
+    static var root: URL { URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Fixtures/analysis") }
     static let fixtures = ["dense", "dimnoisy", "sparse", "touching"]
 
     struct Manifest: Decodable {
