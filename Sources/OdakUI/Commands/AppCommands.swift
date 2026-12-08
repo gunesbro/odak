@@ -72,7 +72,7 @@ public enum AppCommands {
     /// The shared registry with the UI commands registered (once, on first use).
     public static let registry: CommandRegistry = {
         let registry = CommandRegistry.shared
-        registry.register(uiCommands)
+        registry.register(uiCommands + analysisCommands)
         return registry
     }()
 

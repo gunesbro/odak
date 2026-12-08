@@ -6,7 +6,7 @@ import LIFRender
 /// Keys the canvas handles itself while it has keyboard focus (the View menu offers the same commands and
 /// shows these single-key shortcuts only while the canvas is focused, owner decision 1).
 enum CanvasKey: Equatable {
-    case previousSlice, nextSlice, toggleProjection, zoomIn, toggleClipping, exitSolo
+    case previousSlice, nextSlice, toggleProjection, zoomIn, toggleClipping, exitSolo, toggleAnalysisOverlay
 
     /// Plain keys the canvas handles while it is first responder (the menu's single-key shortcuts' fallback).
     static func plainKey(keyCode: UInt16, characters: String?, flags: NSEvent.ModifierFlags) -> CanvasKey? {
@@ -20,6 +20,7 @@ enum CanvasKey: Equatable {
             switch characters?.lowercased() {
             case "m": return .toggleProjection
             case "s": return .toggleClipping
+            case "a": return .toggleAnalysisOverlay
             default: return nil
             }
         }
@@ -52,6 +53,8 @@ struct ImageCanvas: NSViewRepresentable {
     var accessibilityLabel: String
     var onFocusChange: CanvasFocusHandler = { _, _, _ in }
     var onPointer: (CGPoint?) -> Void = { _ in }
+    /// The split tile under the pointer (nil: the composite, or no tile); reported just before `onPointer`.
+    var onPointerTile: (Int?) -> Void = { _ in }
     var onKey: (CanvasKey) -> Void = { _ in }
     /// A double-click on split tile `index`.
     var onTileDoubleClick: (Int) -> Void = { _ in }
@@ -64,6 +67,7 @@ struct ImageCanvas: NSViewRepresentable {
         view.viewport = viewport
         view.onFocusChange = onFocusChange
         view.onPointer = onPointer
+        view.onPointerTile = onPointerTile
         view.onKey = onKey
         view.onTileDoubleClick = onTileDoubleClick
         view.setAccessibilityLabel(accessibilityLabel)
@@ -81,6 +85,7 @@ final class CanvasNSView: NSView {
     var viewport: ViewportModel?
     var onFocusChange: CanvasFocusHandler = { _, _, _ in }
     var onPointer: (CGPoint?) -> Void = { _ in }
+    var onPointerTile: (Int?) -> Void = { _ in }
     var onKey: (CanvasKey) -> Void = { _ in }
     var onTileDoubleClick: (Int) -> Void = { _ in }
 
@@ -363,6 +368,7 @@ final class CanvasNSView: NSView {
         let q = transform.imagePoint(fromView: local(p, tile: index), view: tileSize(index))
         let inside = q.x >= 0 && q.y >= 0 && q.x < CGFloat(image.width) && q.y < CGFloat(image.height)
         if inside, isSplit { showMarkers(at: q, except: index) } else { hideMarkers() }
+        onPointerTile(isSplit ? index : nil)
         onPointer(inside ? q : nil)
     }
 

@@ -297,6 +297,9 @@ public final class AnalysisModel: ObservableObject {
         }
     }
 
+    /// The split tile under the pointer (set by the canvas just before each pointer move).
+    var pointerTile: Int?
+
     /// The pointer moved over image point `q` (nil: it left the image) in split tile `tile`.
     func pointerMoved(_ q: CGPoint?, tile: Int? = nil) {
         guard let q, overlay.isShown, let data = overlay.data else {
@@ -482,7 +485,7 @@ public final class AnalysisModel: ObservableObject {
     /// A run of the series on screen is in flight (this tab's, an agent's or live preview's).
     public var isRunning: Bool {
         guard let doc = document else { return false }
-        return doc.analysesRunning.contains(doc.selectedSeries)
+        return doc.analysesRunning.contains(doc.selectedSeries) || runFraction != nil
     }
 
     /// True when the last run of the series no longer matches what Analyze would do now (other parameters or roles,
@@ -553,6 +556,8 @@ public final class AnalysisModel: ObservableObject {
         inFlight = parameters
         let preset = self.preset
         Task { @MainActor [weak self] in
+            // Cancelled (or superseded) before it started.
+            guard let current = self, current.runToken == token else { return }
             do {
                 _ = try await doc.analyze(series: series, z: z, preset: preset, parameters: parameters, roles: roles,
                                           cells: cells, progress: { progress in

@@ -60,10 +60,19 @@ final class LogicTests: XCTestCase {
     func testEveryUIStringHasATurkishTranslation() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../Sources/OdakUI").standardizedFileURL
-        let catalogURL = sources.appendingPathComponent("Resources/Localizable.xcstrings")
-        let catalog = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: catalogURL)) as? [String: Any])
-        XCTAssertEqual(catalog["sourceLanguage"] as? String, "en")
-        let strings = try XCTUnwrap(catalog["strings"] as? [String: Any])
+        // Every String Catalog of the module (Localizable first; Analyze.xcstrings, … add their keys).
+        var strings: [String: Any] = [:]
+        let resources = sources.appendingPathComponent("Resources")
+        let catalogs = try FileManager.default.contentsOfDirectory(at: resources, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "xcstrings" }
+            .sorted { ($0.lastPathComponent == "Localizable.xcstrings" ? "" : $0.lastPathComponent)
+                < ($1.lastPathComponent == "Localizable.xcstrings" ? "" : $1.lastPathComponent) }
+        for catalogURL in catalogs {
+            let catalog = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: catalogURL)) as? [String: Any])
+            XCTAssertEqual(catalog["sourceLanguage"] as? String, "en")
+            let entries = try XCTUnwrap(catalog["strings"] as? [String: Any])
+            strings.merge(entries) { first, _ in first }
+        }
         let pattern = try NSRegularExpression(pattern: #"l10n(?:\.format)?[\(\[]"((?:[^"\\]|\\.)*)""#)
         var keys = Set<String>()
         let files = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)!

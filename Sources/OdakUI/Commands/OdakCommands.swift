@@ -87,6 +87,11 @@ public struct OdakCommands: Commands {
                 .keyboardShortcut(AppCommands.shortcut(CommandID.forward))
                 .disabled(!(window?.canGoForward ?? false))
         }
+
+        // Analyze (v1.1)
+        CommandMenu(l10n["Analyze"]) {
+            AnalyzeMenuItems(l10n: l10n, window: window, canvasHasFocus: canvasFocus?.isActive ?? false)
+        }
     }
 }
 

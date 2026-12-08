@@ -15,10 +15,10 @@ import OdakCore
 /// image instead.
 final class SnapshotTests: XCTestCase {
     private static let variants: [(lang: String, dark: Bool)] = [("en", false), ("en", true), ("tr", false), ("tr", true)]
-    private var dir: URL!
+    var dir: URL!
     /// `@AppStorage` for the views under test: a throwaway suite, never `UserDefaults.standard`.
     private var defaultsSuite = ""
-    private var defaults: UserDefaults!
+    var defaults: UserDefaults!
 
     override func setUp() {
         super.setUp()
@@ -81,7 +81,7 @@ final class SnapshotTests: XCTestCase {
     }
 
     @MainActor
-    private func closeModel(_ model: WindowModel) {
+    func closeModel(_ model: WindowModel) {
         let done = expectation(description: "close")
         Task { @MainActor in
             await model.close()
@@ -120,7 +120,7 @@ final class SnapshotTests: XCTestCase {
     /// English and Turkish bitmaps must differ: that proves the language reaches the view.
     @MainActor
     @discardableResult
-    private func snapshot<V: View>(_ name: String, size: CGSize, settle: TimeInterval = 0.4,
+    func snapshot<V: View>(_ name: String, size: CGSize, settle: TimeInterval = 0.4,
                                    @ViewBuilder _ view: () -> V) throws -> [NSBitmapImageRep] {
         _ = NSApplication.shared
         let out = Self.outputDirectory
