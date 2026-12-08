@@ -17,7 +17,7 @@ public struct ResultsSeriesKey: Hashable, Sendable {
 }
 
 /// One analysed series as the results window lists it: the core's `AnalysedSeries` plus where it comes from.
-public struct ResultsSource: Equatable, Sendable {
+public struct ResultsSource: Sendable {
     public var document: DocumentID
     /// The .lif (default export names and folders); nil in tests.
     public var fileURL: URL?
@@ -65,7 +65,7 @@ public final class ResultsModel: ObservableObject {
     public enum ChartStyle: String, CaseIterable, Sendable { case dots, bars }
 
     /// One series under its condition: its summary row and its cell rows (sorted as shown).
-    public struct SeriesGroup: Identifiable, Equatable, Sendable {
+    public struct SeriesGroup: Identifiable, Sendable {
         public var id: ResultsSeriesKey { key }
         public let key: ResultsSeriesKey
         public let source: ResultsSource
@@ -74,7 +74,7 @@ public final class ResultsModel: ObservableObject {
     }
 
     /// One condition: its series (sorted as shown) and totals (Σ yellow ÷ Σ red for the ratio).
-    public struct ConditionSection: Identifiable, Equatable, Sendable {
+    public struct ConditionSection: Identifiable, Sendable {
         public var id: String { condition }
         public let condition: String
         public var series: [SeriesGroup]
@@ -93,8 +93,8 @@ public final class ResultsModel: ObservableObject {
     public typealias LineID = String
 
     /// A shown line of the table, pointing into `sections`.
-    public struct Line: Identifiable, Equatable, Sendable {
-        public enum Kind: Equatable, Sendable {
+    public struct Line: Identifiable, Sendable {
+        public enum Kind: Sendable {
             case condition(section: Int)
             case series(section: Int, group: Int)
             case cell(section: Int, group: Int, row: Int)
@@ -107,7 +107,7 @@ public final class ResultsModel: ObservableObject {
     }
 
     /// The chart's points of one category (a condition or a series).
-    public struct ChartCategory: Identifiable, Equatable, Sendable {
+    public struct ChartCategory: Identifiable, Sendable {
         public var id: String { key }
         public let key: String
         public let name: String
@@ -126,10 +126,6 @@ public final class ResultsModel: ObservableObject {
             guard values.count > 1 else { return (mean, nil) }
             let ss = values.reduce(0.0) { $0 + (Double($1) - mean) * (Double($1) - mean) }
             return (mean, (ss / (n - 1)).squareRoot())
-        }
-
-        public static func == (a: ChartCategory, b: ChartCategory) -> Bool {
-            a.key == b.key && a.name == b.name && a.yellow == b.yellow && a.red == b.red
         }
     }
 

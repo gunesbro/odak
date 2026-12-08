@@ -93,6 +93,8 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
     private var syncing = false
     private var observation: AnyCancellable?
     private var pending = false
+    /// The collapsed sets last applied to the outline (expansion is redone only when they change).
+    private var appliedCollapse: (series: Set<String>, conditions: Set<String>)?
 
     init(model: ResultsModel) {
         self.model = model
@@ -190,6 +192,7 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
         syncing = true
         outline.reloadData()
         syncing = false
+        appliedCollapse = nil
         applyState()
     }
 
@@ -197,12 +200,21 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
     private func applyState() {
         syncing = true
         defer { syncing = false }
-        outline.expandItem(nil, expandChildren: true)
-        for root in roots {
-            for series in root.children where model.collapsedSeries.contains(series.id) { outline.collapseItem(series) }
-            if model.sections.indices.contains(root.section),
-               model.collapsedConditions.contains(model.sections[root.section].condition) {
-                outline.collapseItem(root)
+        let collapse = (series: model.collapsedSeries, conditions: model.collapsedConditions)
+        if appliedCollapse?.series != collapse.series || appliedCollapse?.conditions != collapse.conditions {
+            appliedCollapse = collapse
+            for root in roots {
+                let rootOpen = !(model.sections.indices.contains(root.section)
+                                 && collapse.conditions.contains(model.sections[root.section].condition))
+                // A series' state is set while its condition is open, then the condition is closed if it should be.
+                if !outline.isItemExpanded(root) { outline.expandItem(root) }
+                for series in root.children {
+                    let open = !collapse.series.contains(series.id)
+                    if open != outline.isItemExpanded(series) {
+                        if open { outline.expandItem(series) } else { outline.collapseItem(series) }
+                    }
+                }
+                if !rootOpen { outline.collapseItem(root) }
             }
         }
         var rows = IndexSet()

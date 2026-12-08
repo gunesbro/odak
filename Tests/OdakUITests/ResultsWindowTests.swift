@@ -524,13 +524,16 @@ final class ResultsWindowTests: XCTestCase {
         defer { timer.invalidate() }
 
         var worst: [String: TimeInterval] = [:]
+        var stalls: [String: TimeInterval] = [:]
         func step(_ name: String, _ action: () -> Void) {
             let start = ProcessInfo.processInfo.systemUptime
             action()
             window.contentView?.layoutSubtreeIfNeeded()
             window.displayIfNeeded()
             worst[name] = max(worst[name] ?? 0, ProcessInfo.processInfo.systemUptime - start)
-            spin(0.05)
+            let before = beat.gaps.count
+            spin(0.05)   // the window catches up (table, chart) on the following turns
+            stalls[name] = max(stalls[name] ?? 0, beat.gaps.dropFirst(before).max() ?? 0)
         }
         step("load") { model.setSources(sources) }
         XCTAssertEqual(model.cellCount, 5000)
@@ -544,7 +547,8 @@ final class ResultsWindowTests: XCTestCase {
         spin(0.2)
         let gaps = beat.gaps
         let maxGap = gaps.max() ?? 0
-        print("RESULTS-HEARTBEAT 5000 rows: worst step \(worst.mapValues { Int($0 * 1000) }) ms, max gap \(Int(maxGap * 1000)) ms")
+        print("RESULTS-HEARTBEAT 5000 rows: worst step \(worst.mapValues { Int($0 * 1000) }) ms, "
+              + "longest gap after it \(stalls.mapValues { Int($0 * 1000) }) ms, max gap \(Int(maxGap * 1000)) ms")
         XCTAssertLessThan(worst["sort"] ?? 1, 0.75)
         XCTAssertLessThan(worst["arrow"] ?? 1, 0.25)
         XCTAssertLessThan(maxGap, 1.0)

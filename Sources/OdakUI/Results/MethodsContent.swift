@@ -5,7 +5,7 @@ import LIFAnalysis
 import OdakCore
 
 /// One analysed series the methods sheet describes.
-public struct MethodsSubject: Equatable, Sendable {
+public struct MethodsSubject: Sendable {
     public var file: String
     public var analysis: SeriesAnalysis
     /// Z step, µm (the parameter table's "z 3.00 µm"); nil when unknown.
@@ -29,7 +29,7 @@ public struct MethodsSubject: Equatable, Sendable {
 /// entry in a picker; a note says when the series were analysed with different presets.
 @MainActor
 public final class MethodsModel: ObservableObject {
-    public struct Choice: Identifiable, Equatable, Sendable {
+    public struct Choice: Identifiable, Sendable {
         public let id: Int
         public let subjects: [MethodsSubject]
         /// The first subject's analysis with the manual edits of all subjects summed.
@@ -199,7 +199,7 @@ enum MethodsWording {
         return l10n.format("Changed by hand: %@", parts.joined(separator: ", "))
     }
 
-    struct ParameterRow: Equatable {
+    struct ParameterRow {
         let label: String
         let value: String
         let key: String

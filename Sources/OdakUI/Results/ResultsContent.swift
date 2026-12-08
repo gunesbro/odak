@@ -86,6 +86,10 @@ final class ResultsContentController: NSObject {
     private var observations: [AnyCancellable] = []
     private var pending = false
     private var built = false
+    /// What the chart and summary last showed (redrawn only when the table's data or the chart's options change,
+    /// not for a selection or a collapsed group).
+    private var shownChart: (revision: Int, grouping: ResultsModel.ChartGrouping, style: ResultsModel.ChartStyle,
+                             language: String)?
 
     init(center: ResultsCenter) {
         self.center = center
@@ -283,9 +287,15 @@ final class ResultsContentController: NSObject {
         sidebar.isHidden = isEmpty
         grouping.selectedSegment = model.chartGrouping == .series ? 1 : 0
         style.selectedSegment = model.chartStyle == .bars ? 1 : 0
-        chart.rootView = AnyView(ResultsChart(categories: model.chartCategories, style: model.chartStyle)
-            .environment(\.l10n, l10n).environment(\.locale, locale))
-        rebuildSummary()
+        let state = (revision: model.revision, grouping: model.chartGrouping, style: model.chartStyle,
+                     language: l10n.languageCode)
+        if shownChart?.revision != state.revision || shownChart?.grouping != state.grouping
+            || shownChart?.style != state.style || shownChart?.language != state.language {
+            shownChart = state
+            chart.rootView = AnyView(ResultsChart(categories: model.chartCategories, style: model.chartStyle)
+                .environment(\.l10n, l10n).environment(\.locale, locale))
+            rebuildSummary()
+        }
         status.stringValue = center.notice ?? statusText()
     }
 
