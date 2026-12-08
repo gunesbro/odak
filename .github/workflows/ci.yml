@@ -73,8 +73,8 @@ jobs:
             echo "$1: stripped $(stat -f %z "$RUNNER_TEMP/$1.bin") B; exported symbols (count, name bytes): $(nm -gU .build/release/Odak | awk '{n++; s+=length($3)} END{print n, s}')"
           }
           measure head
-          git fetch --depth=1 origin 2dfc3ed
-          git worktree add "$RUNNER_TEMP/base" 2dfc3ed
+          git fetch --depth=1 origin 2dfc3ed0c3cc06e4308baaba4ea8f0ecc603f47e
+          git worktree add "$RUNNER_TEMP/base" FETCH_HEAD
           (cd "$RUNNER_TEMP/base" && measure base)
           python3 "$RUNNER_TEMP/mapsum.py" "$RUNNER_TEMP/base.map" "$RUNNER_TEMP/head.map"
       - name: Check release binary and resource bundles

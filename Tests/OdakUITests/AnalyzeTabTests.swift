@@ -501,6 +501,7 @@ final class AnalyzeTabTests: XCTestCase {
         XCTAssertEqual(AnalysisOverlayGeometry.labelPill(12, center: .zero).width, 23)
     }
 
+    @MainActor
     func testTileFramesAndMarkerCache() throws {
         let size = CGSize(width: 800, height: 600), image = CGSize(width: 100, height: 80)
         XCTAssertEqual(AnalysisOverlayGeometry.tileFrames(tileCount: nil, splitEmpty: false, size: size, imageSize: image),
