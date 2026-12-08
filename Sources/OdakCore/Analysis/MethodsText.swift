@@ -85,21 +85,22 @@ public enum MethodsText {
             + "Ganley, 2020; doi:10.17504/protocols.io.bnzamf2e; \(macroSource)). "
         text += "On a single confocal slice (slice \(a.z + 1) of \(a.depth); pixel size "
             + "\(microns(a.pixelSizeMicrons, decimals: 3))), all channels were median-filtered (radius 1 px). "
+        let sigma1 = microns(p.spotSizeMicrons)
+        let sigma2 = microns(p.spotSizeMicrons * PunctaParameters.dogMultiplier)
         text += "Puncta were detected on the mRFP channel as local maxima of a difference-of-Gaussians image "
-            + "(σ₁ = \(microns(p.spotSizeMicrons)), σ₂ = \(microns(p.spotSizeMicrons * PunctaParameters.dogMultiplier))) with a "
-            + "prominence of at least \(number(p.peakNstd)) SD of that image. "
+        text += "(σ₁ = \(sigma1), σ₂ = \(sigma2)) with a prominence of at least \(number(p.peakNstd)) SD of that image. "
         text += "Within each cell, puncta with mRFP below the cell mean + \(number(p.redMinimumSD)) SD were rejected; "
             + "the rest were classed as red-only (autolysosomes) when mRFP > \(decimal(p.rThresh, 1)) × GFP and "
             + "otherwise as yellow (autophagosomes). "
         switch a.cellOrigin {
         case .nuclei:
-            text += "Nuclei (\(roleName(a.roles.nuclei, fallback: "nuclear stain"))) were segmented by Otsu "
-                + "thresholding (Otsu, 1979; accepted diameters \(number(s.nucleusDiameterMicrons.lowerBound))–"
-                + "\(number(s.nucleusDiameterMicrons.upperBound)) µm"
-                + (s.discardBorderNuclei ? ", nuclei touching the image border discarded" : "")
-                + ") and cells by propagation from nuclei over the mRFP + GFP image (λ = "
-                + "\(number(s.propagationLambda)); Jones et al., 2005), as in CellProfiler \(cellProfilerVersion) "
-                + "(Carpenter et al., 2006). "
+            let nucleus = roleName(a.roles.nuclei, fallback: "nuclear stain")
+            let low = number(s.nucleusDiameterMicrons.lowerBound), high = number(s.nucleusDiameterMicrons.upperBound)
+            let border = s.discardBorderNuclei ? ", nuclei touching the image border discarded" : ""
+            let lambda = number(s.propagationLambda)
+            text += "Nuclei (\(nucleus)) were segmented by Otsu thresholding (Otsu, 1979; accepted diameters "
+            text += "\(low)–\(high) µm\(border)) and cells by propagation from nuclei over the mRFP + GFP image "
+            text += "(λ = \(lambda); Jones et al., 2005), as in CellProfiler \(cellProfilerVersion) (Carpenter et al., 2006). "
             text += editSentence(a.edits)
         case .manual:
             text += manualSentence(a)
