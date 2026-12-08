@@ -7,14 +7,14 @@ compares Odak with the committed reference outputs in `expected/`.
 
 ## Fixtures
 
-| name | size | pixel | cells | what it exercises |
-|---|---|---|---|---|
-| `sparse` | 192×192 | 0.5 µm | 4 | separated cells, few bright puncta |
-| `dense` | 192×192 | 0.5 µm | 9 | touching cells on a grid, many close puncta |
-| `touching` | 192×192 | 0.5 µm | 7 | touching nuclei (declumping), nuclei crossing the left and bottom borders |
-| `dimnoisy` | 192×192 | 1 µm | 16 | dim, noisy; nucleus diameter 8–40 px (full-resolution maxima path) |
+| name | size | pixel | cells | auto-QC parameters (spotSize µm, peakNstd, redMinimumSD, rThresh) | what it exercises |
+|---|---|---|---|---|---|
+| `sparse` | 192×192 | 0.5 µm | 4 | 0.5, 2, 1, 2 | separated cells, few bright puncta |
+| `dense` | 192×192 | 0.5 µm | 9 | 0.45, 1.5, 1.5, 1.8 | touching cells on a grid, many close puncta, non-default parameters (σ₁ 0.9 px, σ₂ 4.5 px) |
+| `touching` | 192×192 | 0.5 µm | 7 | 0.5, 2, 1, 2 | touching nuclei (declumping), nuclei crossing the left and bottom borders |
+| `dimnoisy` | 192×192 | 1 µm | 16 | 1, 2.5, 1.75, 2 | dim, noisy; nucleus diameter 8–40 px (full-resolution maxima path) |
 
-Puncta cycle through red-only, yellow, R/G ≈ rThresh, and dim (black or undetected). All four are made by
+Puncta cycle through red-only, yellow, R/G ≈ 2, and dim (placed in the outer cytoplasm: black or undetected). All four are made by
 `odak-analyze generate <dir>` (`Sources/odak-analyze/FixtureGenerator.swift`; only +, −, ×, ÷, sqrt, then rounded
 to UInt16, so the bytes are the same on every platform); the workflow checks that the committed files are exactly
 what it generates.

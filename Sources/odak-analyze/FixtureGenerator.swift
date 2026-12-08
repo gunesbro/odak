@@ -42,7 +42,9 @@ enum FixtureGenerator {
         var punctumScale: Double
         /// Approximately Gaussian noise (sum of four uniforms), SD-like amplitude in raw units.
         var noise: Double
-        var spotSizeMicrons: Double
+        /// auto-QC parameters for this fixture (two fixtures use non-default values, which also exercises the
+        /// macro's number → text conversion of σ and the prominence).
+        var puncta: PunctaParameters
     }
 
     static let specs: [Spec] = [
@@ -53,7 +55,7 @@ enum FixtureGenerator {
                      CellSpec(cx: 48, cy: 142, a: 14, b: 11, direction: (1, -0.4), cellScale: 1.9),
                      CellSpec(cx: 140, cy: 140, a: 12, b: 11, direction: (1, 1), cellScale: 2.1)],
              punctaPerCell: 5, minSpotDistance: 9, intensity: 12, punctumAmplitude: 2200, punctumScale: 1.6,
-             noise: 6, spotSizeMicrons: 0.5),
+             noise: 6, puncta: PunctaParameters(spotSizeMicrons: 0.5)),
         Spec(name: "dense", description: "Nine cells on a jittered grid, many close puncta (0.5 µm/px).",
              seed: 23, width: 192, height: 192, pixelSizeMicrons: 0.5,
              cells: [CellSpec(cx: 34, cy: 33, a: 12, b: 9, direction: (1, 0.2), cellScale: 2.1),
@@ -66,7 +68,8 @@ enum FixtureGenerator {
                      CellSpec(cx: 97, cy: 158, a: 12, b: 9, direction: (0.1, 1), cellScale: 2.1),
                      CellSpec(cx: 158, cy: 160, a: 11, b: 10, direction: (1, 0.7), cellScale: 2.2)],
              punctaPerCell: 14, minSpotDistance: 5, intensity: 12, punctumAmplitude: 1800, punctumScale: 1.4,
-             noise: 8, spotSizeMicrons: 0.5),
+             noise: 8,
+             puncta: PunctaParameters(spotSizeMicrons: 0.45, peakNstd: 1.5, redMinimumSD: 1.5, rThresh: 1.8)),
         Spec(name: "touching", description: "Touching nuclei and cells, nuclei crossing the left and bottom borders (0.5 µm/px).",
              seed: 37, width: 192, height: 192, pixelSizeMicrons: 0.5,
              cells: [CellSpec(cx: 62, cy: 62, a: 14, b: 10, direction: (1, 0), cellScale: 2.0),
@@ -77,7 +80,7 @@ enum FixtureGenerator {
                      CellSpec(cx: 135, cy: 150, a: 13, b: 11, direction: (12, 7), cellScale: 2.0),
                      CellSpec(cx: 160, cy: 186, a: 12, b: 10, direction: (8, 9), cellScale: 1.9)],
              punctaPerCell: 7, minSpotDistance: 7, intensity: 12, punctumAmplitude: 2000, punctumScale: 1.5,
-             noise: 7, spotSizeMicrons: 0.5),
+             noise: 7, puncta: PunctaParameters(spotSizeMicrons: 0.5)),
         Spec(name: "dimnoisy", description: "Dim, noisy, small cells at 1 µm/px (full-resolution maxima path for nuclei).",
              seed: 53, width: 192, height: 192, pixelSizeMicrons: 1.0,
              cells: (0..<16).map { k in
@@ -88,7 +91,8 @@ enum FixtureGenerator {
                                  cellScale: 2.0 + Double(k % 4) * 0.1)
              },
              punctaPerCell: 4, minSpotDistance: 5, intensity: 4, punctumAmplitude: 700, punctumScale: 1.3,
-             noise: 9, spotSizeMicrons: 1.0),
+             noise: 9,
+             puncta: PunctaParameters(spotSizeMicrons: 1.0, peakNstd: 2.5, redMinimumSD: 1.75, rThresh: 2)),
     ]
 
     struct Output {
@@ -105,6 +109,7 @@ enum FixtureGenerator {
         var red = [Double](repeating: 0, count: n)
         var green = [Double](repeating: 0, count: n)
         var cellOwner = [Int32](repeating: 0, count: n)
+        var cellRadius = [Double](repeating: 0, count: n)   // normalised radius in the owning cell (1 = edge)
         let frames: [(c: Double, s: Double)] = spec.cells.map { c in
             let len = (c.direction.0 * c.direction.0 + c.direction.1 * c.direction.1).squareRoot()
             return len > 0 ? (c.direction.0 / len, c.direction.1 / len) : (1, 0)
@@ -144,6 +149,7 @@ enum FixtureGenerator {
                 var cyto = 0.0
                 if owner >= 0 {
                     if rMin <= 1 { cellOwner[i] = Int32(owner + 1) }
+                    cellRadius[i] = rMin
                     let c = spec.cells[owner]
                     let radius = min(c.a, c.b) * c.cellScale
                     let edge = smooth((rMin - 1) * radius, 6)
@@ -190,12 +196,14 @@ enum FixtureGenerator {
                 attempts += 1
                 let i = pixels[Int(rng.uniform() * Double(pixels.count))]
                 let x = i % width, y = i / width
+                let kind = kinds[(count + Int(cell)) % kinds.count]
+                // Dim puncta go to the dimmer outer cytoplasm, where they can fall below redMinimum (black).
+                if kind == .dim && cellRadius[i] < 0.6 { continue }
                 let far = placed.allSatisfy { p in
                     let dx = Double(p.x - x), dy = Double(p.y - y)
                     return (dx * dx + dy * dy).squareRoot() >= spec.minSpotDistance
                 }
                 guard far else { continue }
-                let kind = kinds[(count + Int(cell)) % kinds.count]
                 let a = spec.punctumAmplitude * (0.75 + 0.5 * rng.uniform())
                 var ra = a, ga = 0.0
                 switch kind {
@@ -228,7 +236,7 @@ enum FixtureGenerator {
         }
         let redOut = finish(red), greenOut = finish(green), dapiOut = finish(dapi)
 
-        let p = PunctaParameters()
+        let p = spec.puncta
         var seg = SegmentationParameters()
         seg.discardBorderNuclei = true
         let pixels = seg.nucleusDiameterPixels(pixelSizeMicrons: spec.pixelSizeMicrons)
@@ -236,7 +244,7 @@ enum FixtureGenerator {
             format: FixtureManifest.formatName, name: spec.name, description: spec.description,
             width: width, height: height, pixelSizeMicrons: spec.pixelSizeMicrons,
             planes: .init(red: "red.u16", green: "green.u16", nuclei: "nuclei.u16"), cells: "cells.rle",
-            puncta: .init(spotSizeMicrons: spec.spotSizeMicrons, peakNstd: p.peakNstd, redMinimumSD: p.redMinimumSD,
+            puncta: .init(spotSizeMicrons: p.spotSizeMicrons, peakNstd: p.peakNstd, redMinimumSD: p.redMinimumSD,
                           rThresh: p.rThresh),
             segmentation: .init(nucleusDiameterMicrons: [seg.nucleusDiameterMicrons.lowerBound,
                                                          seg.nucleusDiameterMicrons.upperBound],
