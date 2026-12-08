@@ -89,36 +89,54 @@ final class ResultsSnapshotTests: XCTestCase {
         return rep
     }
 
-    /// `cacheDisplay` of the window's frame view does not draw the AppKit views SwiftUI hosts for `ResultsContent`
-    /// (they are laid out and on screen, see `assertContentDrawn`'s log): they are cached on their own and drawn
-    /// over the capture at their place, as the README tests do for the canvas.
+    /// What `composeAppKitContent` draws next (set by `resultsView`), and what it drew last (for the checks).
+    private var composing: (center: ResultsCenter, lang: String)?
+    private var composed: (window: NSWindow, rep: NSBitmapImageRep, controller: ResultsContentController)?
+
+    /// In this off-screen CI window the AppKit views that SwiftUI hosts for `ResultsContent` are laid out (rows,
+    /// frames: see the log) but never get a display pass, so `cacheDisplay` of the window draws none of them. The
+    /// same content (a `ResultsContentController` over the same model) is therefore hosted directly in its own
+    /// window of the same size, cached there, and drawn over the capture at its place, as the README tests do for
+    /// the canvas.
     @MainActor
     private func composeAppKitContent(of window: NSWindow, into rep: NSBitmapImageRep, scale: CGFloat) {
-        guard let content = window.contentView, !(content is ResultsFillView),
-              let root = content.firstSubview(of: ResultsFillView.self),
-              let own = root.bitmapImageRepForCachingDisplay(in: root.bounds),
+        guard let source = composing, let content = window.contentView, !(content is ResultsFillView),
+              let host = content.firstSubview(of: ResultsFillView.self),
               let context = NSGraphicsContext(bitmapImageRep: rep) else { return }
-        root.cacheDisplay(in: root.bounds, to: own)
-        var chain: [String] = []
-        var v: NSView? = window.contentView?.firstSubview(of: ResultsOutlineView.self)
-        while let view = v, view !== content.superview {
-            chain.append("\(type(of: view)) \(view.frame.integral) hidden \(view.isHidden) alpha \(view.alphaValue) "
-                         + "layer \(view.layer.map { "\($0.bounds.integral) contents \($0.contents != nil) hidden \($0.isHidden) opacity \($0.opacity)" } ?? "none")")
-            v = view.superview
-        }
-        print("RESULTS-SNAPSHOT chain:\n  " + chain.joined(separator: "\n  "))
-        let frame = root.convert(root.bounds, to: nil)
+        let frame = host.convert(host.bounds, to: nil)
+        let controller = ResultsContentController(center: source.center)
+        let l10n = L10n(code: source.lang)
+        controller.update(l10n: l10n, locale: l10n.locale)
+        let own = SnapshotWindow(contentRect: CGRect(origin: CGPoint(x: 40, y: 40), size: frame.size),
+                                 styleMask: [.borderless], backing: .buffered, defer: false)
+        own.isReleasedWhenClosed = false
+        own.appearance = window.appearance
+        controller.view.appearance = window.appearance
+        controller.view.frame = CGRect(origin: .zero, size: frame.size)
+        own.contentView = controller.view
+        ActiveAppearance.tag(own)
+        own.orderFrontRegardless()
+        spin(0.4)
+        controller.table.sync()
+        controller.refresh()
+        own.contentView?.layoutSubtreeIfNeeded()
+        own.displayIfNeeded()
+        guard let bitmap = controller.view.bitmapImageRepForCachingDisplay(in: controller.view.bounds) else { return }
+        controller.view.cacheDisplay(in: controller.view.bounds, to: bitmap)
+        composed = (own, bitmap, controller)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = context
         context.cgContext.scaleBy(x: scale, y: scale)
-        own.draw(in: frame)
+        bitmap.draw(in: frame)
         NSGraphicsContext.restoreGraphicsState()
-        print("RESULTS-SNAPSHOT composed the AppKit content at \(frame.integral)")
+        own.orderOut(nil)
+        print("RESULTS-SNAPSHOT composed the AppKit content at \(frame.integral): \(controller.layoutReport)")
     }
 
     /// The SwiftUI results window in a hosting view (its toolbar bridged into a titled window).
     @MainActor
     private func resultsView(_ center: ResultsCenter, lang: String) -> NSView {
+        composing = (center, lang)
         let hosting = NSHostingView(rootView: ResultsWindow(center: center)
             .localized(L10n(code: lang))
             .defaultAppStorage(defaults)
@@ -149,19 +167,22 @@ final class ResultsSnapshotTests: XCTestCase {
     /// S1: the table drew rows and the chart drew dots (fails on a blank content area).
     @MainActor
     private func assertContentDrawn(_ window: NSWindow, _ rep: NSBitmapImageRep, _ name: String) {
-        guard let outline = window.contentView?.firstSubview(of: ResultsOutlineView.self),
-              let chart = window.contentView?.firstSubview(of: ResultsChartView.self) else {
-            XCTFail("\(name): no table or chart in the window")
+        guard let composed else {
+            XCTFail("\(name): the AppKit content was not captured")
             return
         }
-        let tableRect = outline.enclosingScrollView.map { $0.convert($0.bounds, to: nil) } ?? .zero
-        let chartRect = chart.convert(chart.bounds, to: nil)
-        print("RESULTS-SNAPSHOT \(name): rows \(outline.numberOfRows), table \(tableRect.integral), "
-              + "chart \(chartRect.integral) \(chart.categories.count) categories, window \(window.frame.size)")
+        let own = composed.window, bitmap = composed.rep, controller = composed.controller
+        let outline = controller.table.outline
+        let tableRect = controller.table.scroll.convert(controller.table.scroll.bounds, to: nil)
+        let chartRect = controller.chart.convert(controller.chart.bounds, to: nil)
         XCTAssertGreaterThan(outline.numberOfRows, 10, "\(name): rows in the table")
         XCTAssertGreaterThan(tableRect.height, 200, "\(name): the table has room")
-        XCTAssertGreaterThan(Self.distinctColours(rep, tableRect, window: window), 6, "\(name): table rows drawn")
-        XCTAssertGreaterThan(Self.distinctColours(rep, chartRect, window: window), 6, "\(name): chart drawn")
+        XCTAssertGreaterThan(Self.distinctColours(bitmap, tableRect, window: own), 6, "\(name): table rows drawn")
+        XCTAssertGreaterThan(Self.distinctColours(bitmap, chartRect, window: own), 6, "\(name): chart drawn")
+        // And the composed picture has them at the same place.
+        let offset = window.contentView?.firstSubview(of: ResultsFillView.self).map { $0.convert($0.bounds, to: nil) } ?? .zero
+        XCTAssertGreaterThan(Self.distinctColours(rep, tableRect.offsetBy(dx: offset.minX, dy: offset.minY),
+                                                  window: window), 6, "\(name): table in the picture")
     }
 
     @MainActor
