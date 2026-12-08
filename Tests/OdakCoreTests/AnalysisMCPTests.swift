@@ -115,18 +115,19 @@ final class AnalysisMCPTests: XCTestCase {
         XCTAssertEqual(result["cell_source"], "nuclei")
         XCTAssertEqual(result["condition"], "rfp gfp lc3")
         XCTAssertEqual(result["roles"], ["nuclei": 0, "red": 2, "green": 1])
-        XCTAssertEqual(result["parameters"]?["spot_size_um"], 0.5)
-        XCTAssertEqual(result["parameters"]?["r_thresh"], 2.0)
+        // Numbers come back through JSON text: compare them as numbers ("2" and "2.0" are the same value).
+        XCTAssertEqual(result["parameters"]?["spot_size_um"]?.doubleValue, 0.5)
+        XCTAssertEqual(result["parameters"]?["r_thresh"]?.doubleValue, 2)
         XCTAssertEqual(result["summary"]?["cells"], 4)
         XCTAssertEqual(result["summary"]?["yellow"], 12)
         XCTAssertEqual(result["summary"]?["red"], 12)
-        XCTAssertEqual(result["summary"]?["yellow_red_ratio"], 1.0)
+        XCTAssertEqual(result["summary"]?["yellow_red_ratio"]?.doubleValue, 1)
         let rows = try XCTUnwrap(result["cells"]?.arrayValue)
         XCTAssertEqual(rows.count, 4)
         for row in rows {
             XCTAssertEqual(row["yellow"], 3)
             XCTAssertEqual(row["red"], 3)
-            XCTAssertEqual(row["yellow_red_ratio"], 1.0)
+            XCTAssertEqual(row["yellow_red_ratio"]?.doubleValue, 1)
         }
         XCTAssertNil(result["spots"], "spots only on request")
         XCTAssertEqual(doc.analysis(for: 0)?.cells.count, 4, "the same analysis the app shows")
@@ -167,11 +168,14 @@ final class AnalysisMCPTests: XCTestCase {
         let presets = try XCTUnwrap(list["presets"]?.arrayValue)
         XCTAssertEqual(presets.map { $0["name"] }, ["Tandem LC3 (SP8 40x)", "Test LC3"])
         let builtIn = presets[0]
-        XCTAssertEqual(builtIn["parameters"], ["spot_size_um": 0.1, "peak_nstd": 2.0, "red_minimum_sd": 1.0,
-                                               "r_thresh": 2.0])
+        let parameters = builtIn["parameters"]
+        XCTAssertEqual(parameters?["spot_size_um"]?.doubleValue, 0.1)
+        XCTAssertEqual(parameters?["peak_nstd"]?.doubleValue, 2)
+        XCTAssertEqual(parameters?["red_minimum_sd"]?.doubleValue, 1)
+        XCTAssertEqual(parameters?["r_thresh"]?.doubleValue, 2)
         XCTAssertEqual(builtIn["r_thresh_confirmed"], false)
         XCTAssertEqual(builtIn["roles"], .null)
-        XCTAssertEqual(builtIn["segmentation"]?["propagation_lambda"], 0.05)
+        XCTAssertEqual(builtIn["segmentation"]?["propagation_lambda"]?.doubleValue, 0.05)
     }
 
     @MainActor

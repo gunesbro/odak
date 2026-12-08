@@ -115,6 +115,7 @@ final class AnalysisServiceTests: XCTestCase {
         reread.remove(named: AnalysisPreset.defaultName)
         reread.remove(named: "Bafilomycin 63x")
         XCTAssertEqual(reread.presets, [AnalysisPreset.tandemLC3])
+        reread.flush()
 
         // Lossy file: bad entries dropped, bad fields defaulted, the built-in one always first.
         let messy = #"""
