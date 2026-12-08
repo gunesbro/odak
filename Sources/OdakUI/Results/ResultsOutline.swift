@@ -215,7 +215,8 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
                     if !outline.isItemExpanded(root) { outline.expandItem(root) }
                     applySeriesState(of: root)
                 } else if outline.isItemExpanded(root) {
-                    outline.collapseItem(root)
+                    // Its series too: AppKit would otherwise reopen them as they were when the condition opens again.
+                    outline.collapseItem(root, collapseChildren: true)
                 }
             }
             outline.endUpdates()
