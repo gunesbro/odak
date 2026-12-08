@@ -481,22 +481,25 @@ final class AnalyzeTabTests: XCTestCase {
         XCTAssertEqual(AnalysisOverlayGeometry.markerRadius(scale: 1), 7)
         XCTAssertEqual(AnalysisOverlayGeometry.markerRadius(scale: 40), 9)
 
-        // 10 000 markers: one path, with only the visible ones in it.
+        // 10 000 markers: only the visible ones are stamped.
         let points = (0..<10_000).map { CGPoint(x: Double($0 % 100) + 0.5, y: Double($0 / 100) + 0.5) }
         let t = ViewportTransform(scale: 4, center: CGPoint(x: 50, y: 50))
         let m = AnalysisOverlayGeometry.transform(t, view: view)
         let visible = CGRect(origin: .zero, size: view)
-        let rings = AnalysisOverlayGeometry.rings(points, transform: m, radius: 7, visible: visible)
-        var ellipses = 0
-        rings.applyWithBlock { if $0.pointee.type == .moveToPoint { ellipses += 1 } }
+        let shown = AnalysisOverlayGeometry.visiblePoints(points, transform: m, radius: 7, visible: visible)
         // 400 × 300 points at 4 points per pixel: about 100 × 75 pixels (plus the margin), not all 10 000.
-        XCTAssertGreaterThan(ellipses, 100 * 75 / 2)
-        XCTAssertLessThan(ellipses, 10_000)
-        XCTAssertTrue(rings.boundingBoxOfPath.insetBy(dx: -1, dy: -1).intersects(visible))
-        let crosses = AnalysisOverlayGeometry.crosses([CGPoint(x: 50, y: 50)], transform: m, radius: 6, visible: visible)
-        XCTAssertEqual(crosses.boundingBoxOfPath.width, 7.8, accuracy: 1e-9)
-        XCTAssertTrue(AnalysisOverlayGeometry.rings(points, transform: m, radius: 7,
-                                                    visible: CGRect(x: -1e5, y: -1e5, width: 1, height: 1)).isEmpty)
+        XCTAssertGreaterThan(shown.count, 100 * 75 / 2)
+        XCTAssertLessThan(shown.count, 10_000)
+        XCTAssertTrue(shown.allSatisfy { visible.insetBy(dx: -9, dy: -9).contains($0) })
+        XCTAssertTrue(AnalysisOverlayGeometry.visiblePoints(points, transform: m, radius: 7,
+                                                            visible: CGRect(x: -1e5, y: -1e5, width: 1, height: 1)).isEmpty)
+        // Sprites: the ring fits its square at 2× (Retina) pixels.
+        XCTAssertEqual(AnalysisOverlayGeometry.spriteSide(radius: 7), 18)
+        let sprite = try XCTUnwrap(AnalysisOverlayGeometry.sprite(radius: 7, color: AnalysisColors.yellowCG, cross: false,
+                                                                 scale: 2))
+        XCTAssertEqual(sprite.width, 36)
+        XCTAssertNotNil(AnalysisOverlayGeometry.sprite(radius: 3.5, color: AnalysisColors.blackMarkCG, cross: true,
+                                                       scale: 1))
         XCTAssertEqual(AnalysisOverlayGeometry.labelPill(7, center: .zero).width, 16)
         XCTAssertEqual(AnalysisOverlayGeometry.labelPill(12, center: .zero).width, 23)
     }
@@ -532,24 +535,19 @@ final class AnalyzeTabTests: XCTestCase {
         let hand = try XCTUnwrap(AnalysisOverlayData.build(handAnalysis(), revision: 1))
         XCTAssertTrue(hand.geometry.outlines(scale: 4).all === hand.geometry.allOutlines)
         XCTAssertTrue(hand.geometry.outlines(scale: 0.1).all === hand.geometry.simplified.last?.all)
-        XCTAssertTrue(AnalysisOverlayGeometry.usesImageSpaceMarkers(scale: 1))
-        XCTAssertTrue(AnalysisOverlayGeometry.usesImageSpaceMarkers(scale: 0.5))
-        XCTAssertFalse(AnalysisOverlayGeometry.usesImageSpaceMarkers(scale: 0.4))
-        XCTAssertFalse(AnalysisOverlayGeometry.usesImageSpaceMarkers(scale: 1.4))
-        let data = try XCTUnwrap(AnalysisOverlayData.build(handAnalysis(), revision: 1))
-        XCTAssertEqual(data.yellowRings.boundingBoxOfPath, CGRect(x: 5.5, y: 5.5, width: 14, height: 14))
+        let data = hand
         let cache = OverlayMarkerCache()
         let t = ViewportTransform(scale: 0.2, center: CGPoint(x: 50, y: 40))
         _ = cache.markers(data, transform: t, size: size)
         _ = cache.markers(data, transform: t, size: size)
-        XCTAssertEqual(cache.builds, 1, "hover and legend redraws, and every split tile, reuse the paths")
+        XCTAssertEqual(cache.builds, 1, "hover and legend redraws, and every split tile, reuse the positions")
         _ = cache.markers(data, transform: ViewportTransform(scale: 0.25, center: t.center), size: size)
         XCTAssertEqual(cache.builds, 2)
     }
 
     /// A 4096² analysis with 50 cells and 4000 spots: the overlay's per-frame work, measured with Core Graphics
-    /// (debug build): fitted (clamped markers, view paths built once then cached), zoomed in (image-space markers,
-    /// culled outlines) and as a 3 × 3 split view (paths shared by the tiles).
+    /// (debug build): fitted (simplified outlines, clamped markers), zoomed in (culled outlines and markers) and as a
+    /// 3 × 3 split view (positions and sprites shared by the tiles). Markers are sprites stamped at cached positions.
     @MainActor
     func testOverlayDrawingTime() throws {
         let side = 4096
@@ -603,8 +601,9 @@ final class AnalyzeTabTests: XCTestCase {
             func drawFrame(_ cache: OverlayMarkerCache) {
                 ctx.clear(CGRect(origin: .zero, size: view))
                 let toView = AnalysisOverlayGeometry.transform(transform, view: size)
-                let markers = AnalysisOverlayGeometry.usesImageSpaceMarkers(scale: transform.scale)
-                    ? nil : cache.markers(data, transform: transform, size: size)
+                let markers = cache.markers(data, transform: transform, size: size)
+                let sprites = cache.sprites(radius: markers.radius)
+                let stamp = AnalysisOverlayGeometry.spriteSide(radius: markers.radius)
                 let visible = AnalysisOverlayGeometry.visibleImageRect(transform, view: size)
                 let lod = data.geometry.outlines(scale: transform.scale)
                 let outlines = visible.width * visible.height < CGFloat(side * side) / 2
@@ -619,15 +618,13 @@ final class AnalyzeTabTests: XCTestCase {
                     ctx.setLineWidth(1.3 / transform.scale)
                     for path in outlines { ctx.addPath(path) }
                     ctx.strokePath()
-                    if markers == nil {
-                        for path in [data.yellowRings, data.redRings, data.blackCrosses] { ctx.addPath(path) }
-                        ctx.strokePath()
-                    }
                     ctx.restoreGState()
-                    if let markers {
-                        ctx.setLineWidth(1.5)
-                        for path in [markers.yellow, markers.red, markers.black] { ctx.addPath(path) }
-                        ctx.strokePath()
+                    for (sprite, points) in [(sprites.black, markers.black), (sprites.red, markers.red),
+                                             (sprites.yellow, markers.yellow)] {
+                        guard let sprite else { continue }
+                        for p in points {
+                            ctx.draw(sprite, in: CGRect(x: p.x - stamp / 2, y: p.y - stamp / 2, width: stamp, height: stamp))
+                        }
                     }
                     ctx.restoreGState()
                 }

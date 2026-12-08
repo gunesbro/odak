@@ -16,6 +16,9 @@ enum AnalysisColors {
     static let blackMark = Color(.sRGB, red: 0xc7 / 255, green: 0xc7 / 255, blue: 0xcc / 255, opacity: 1)
     /// Black (rejected) spots in the inspector's swatches.
     static let blackSwatch = Color(.sRGB, red: 0x8e / 255, green: 0x8e / 255, blue: 0x93 / 255, opacity: 1)
+    static var yellowCG: CGColor { CGColor(srgbRed: 1, green: 0xd6 / 255, blue: 0x0a / 255, alpha: 1) }
+    static var redCG: CGColor { CGColor(srgbRed: 1, green: 0x45 / 255, blue: 0x3a / 255, alpha: 1) }
+    static var blackMarkCG: CGColor { CGColor(srgbRed: 0xc7 / 255, green: 0xc7 / 255, blue: 0xcc / 255, alpha: 1) }
 }
 
 /// The analysis glyph (a cell with three puncta), as a template image for the toolbar and the sidebar badge.
@@ -118,10 +121,20 @@ struct AnalysisOverlayCanvas: View {
     }
 }
 
-/// View-space marker paths for zoom levels where the ring radius is clamped, kept for the last transform so redraws
-/// that do not move the image (hover, legend toggles, every split tile) reuse them. Used on the main thread only
-/// (the overlay's `Canvas` draws there).
+/// The markers' view positions (culled to the view) for the last transform, and the marker sprites for the last
+/// radius, kept so redraws that do not move the image (hover, legend toggles, every split tile) reuse them. Used on
+/// the main thread only (the overlay's `Canvas` draws there).
 final class OverlayMarkerCache: @unchecked Sendable {
+    struct Markers {
+        let radius: CGFloat
+        let yellow: [CGPoint]
+        let red: [CGPoint]
+        let black: [CGPoint]
+    }
+
+    /// Sprite pixels per point (sharp on Retina; scaled down elsewhere).
+    static let spriteScale: CGFloat = 2
+
     private struct Key: Equatable {
         let revision: UInt64
         let series: Int
@@ -130,24 +143,36 @@ final class OverlayMarkerCache: @unchecked Sendable {
     }
 
     private var key: Key?
-    private var paths: (yellow: CGPath, red: CGPath, black: CGPath)?
-    /// How many times paths were built (tests).
+    private var markers: Markers?
+    private var spriteRadius: CGFloat?
+    private var sprites: (yellow: CGImage?, red: CGImage?, black: CGImage?) = (nil, nil, nil)
+    /// How many times the positions were computed (tests).
     private(set) var builds = 0
 
-    func markers(_ data: AnalysisOverlayData, transform t: ViewportTransform,
-                 size: CGSize) -> (yellow: CGPath, red: CGPath, black: CGPath) {
+    func markers(_ data: AnalysisOverlayData, transform t: ViewportTransform, size: CGSize) -> Markers {
         let key = Key(revision: data.revision, series: data.series, transform: t, size: size)
-        if key == self.key, let paths { return paths }
+        if key == self.key, let markers { return markers }
         let m = AnalysisOverlayGeometry.transform(t, view: size)
         let r = AnalysisOverlayGeometry.markerRadius(scale: t.scale)
         let visible = CGRect(origin: .zero, size: size)
-        let built = (yellow: AnalysisOverlayGeometry.rings(data.yellow, transform: m, radius: r, visible: visible),
-                     red: AnalysisOverlayGeometry.rings(data.red, transform: m, radius: r, visible: visible),
-                     black: AnalysisOverlayGeometry.crosses(data.black, transform: m, radius: r, visible: visible))
+        let built = Markers(radius: r,
+                            yellow: AnalysisOverlayGeometry.visiblePoints(data.yellow, transform: m, radius: r, visible: visible),
+                            red: AnalysisOverlayGeometry.visiblePoints(data.red, transform: m, radius: r, visible: visible),
+                            black: AnalysisOverlayGeometry.visiblePoints(data.black, transform: m, radius: r, visible: visible))
         self.key = key
-        paths = built
+        markers = built
         builds += 1
         return built
+    }
+
+    func sprites(radius r: CGFloat) -> (yellow: CGImage?, red: CGImage?, black: CGImage?) {
+        if spriteRadius == r { return sprites }
+        let s = Self.spriteScale
+        sprites = (AnalysisOverlayGeometry.sprite(radius: r, color: AnalysisColors.yellowCG, cross: false, scale: s),
+                   AnalysisOverlayGeometry.sprite(radius: r, color: AnalysisColors.redCG, cross: false, scale: s),
+                   AnalysisOverlayGeometry.sprite(radius: r, color: AnalysisColors.blackMarkCG, cross: true, scale: s))
+        spriteRadius = r
+        return sprites
     }
 }
 
@@ -158,8 +183,8 @@ enum AnalysisOverlayRenderer {
     }
 
     /// Draws every tile in `frames` (all the same size): outlines (simplified to the zoom level; one stroke for all,
-    /// or only the visible cells' when zoomed in), the markers (image-space paths prepared off the main actor while the ring radius is 7 image
-    /// pixels; culled view-space paths, cached per transform, when it is clamped), and the numbers.
+    /// or only the visible cells' when zoomed in), the markers (one sprite per class stamped at the cached, culled
+    /// view positions), and the numbers.
     static func draw(_ data: AnalysisOverlayData, in context: GraphicsContext, frames: [CGRect],
                      transform t: ViewportTransform, options: Options, cache: OverlayMarkerCache) {
         guard let size = frames.first?.size, size.width >= 1, size.height >= 1 else { return }
@@ -171,8 +196,16 @@ enum AnalysisOverlayRenderer {
             ? data.cells.indices.filter { data.cells[$0].bounds.insetBy(dx: -2, dy: -2).intersects(visibleImage) }
             : nil
         let lod = data.geometry.outlines(scale: scale)
-        let imageMarkers = AnalysisOverlayGeometry.usesImageSpaceMarkers(scale: scale)
-        let viewMarkers = imageMarkers ? nil : cache.markers(data, transform: t, size: size)
+        let markers = cache.markers(data, transform: t, size: size)
+        let sprites = cache.sprites(radius: markers.radius)
+        let side = AnalysisOverlayGeometry.spriteSide(radius: markers.radius)
+        func resolve(_ image: CGImage?) -> GraphicsContext.ResolvedImage? {
+            image.map { context.resolve(Image(decorative: $0, scale: OverlayMarkerCache.spriteScale)) }
+        }
+        var stamps: [(GraphicsContext.ResolvedImage, [CGPoint])] = []
+        if options.classes.contains(.black), let image = resolve(sprites.black) { stamps.append((image, markers.black)) }
+        if options.classes.contains(.red), let image = resolve(sprites.red) { stamps.append((image, markers.red)) }
+        if options.classes.contains(.yellow), let image = resolve(sprites.yellow) { stamps.append((image, markers.yellow)) }
         var pills = Path()
         var labels: [(text: GraphicsContext.ResolvedText, center: CGPoint)] = []
         if options.classes.contains(.cells) {
@@ -186,15 +219,13 @@ enum AnalysisOverlayRenderer {
                     .foregroundColor(.white)), center))
             }
         }
-        let ring = StrokeStyle(lineWidth: AnalysisOverlayGeometry.ringWidth)
-        let cross = StrokeStyle(lineWidth: 1.4, lineCap: .round)
         for frame in frames where frame.width >= 1 && frame.height >= 1 {
             var tile = context
             tile.clip(to: Path(frame))
             tile.translateBy(x: frame.minX, y: frame.minY)
-            var image = tile
-            image.concatenate(toView)
             if options.classes.contains(.cells) {
+                var image = tile
+                image.concatenate(toView)
                 let width = AnalysisOverlayGeometry.outlineWidth / scale
                 if let visibleOutlines {
                     for index in visibleOutlines {
@@ -209,27 +240,9 @@ enum AnalysisOverlayRenderer {
                     image.stroke(path, with: .color(.white), lineWidth: AnalysisOverlayGeometry.hoveredOutlineWidth / scale)
                 }
             }
-            if let viewMarkers {
-                if options.classes.contains(.black) {
-                    tile.stroke(Path(viewMarkers.black), with: .color(AnalysisColors.blackMark), style: cross)
-                }
-                if options.classes.contains(.red) {
-                    tile.stroke(Path(viewMarkers.red), with: .color(AnalysisColors.red), style: ring)
-                }
-                if options.classes.contains(.yellow) {
-                    tile.stroke(Path(viewMarkers.yellow), with: .color(AnalysisColors.yellow), style: ring)
-                }
-            } else {
-                let imageRing = StrokeStyle(lineWidth: AnalysisOverlayGeometry.ringWidth / scale)
-                if options.classes.contains(.black) {
-                    image.stroke(Path(data.blackCrosses), with: .color(AnalysisColors.blackMark),
-                                 style: StrokeStyle(lineWidth: 1.4 / scale, lineCap: .round))
-                }
-                if options.classes.contains(.red) {
-                    image.stroke(Path(data.redRings), with: .color(AnalysisColors.red), style: imageRing)
-                }
-                if options.classes.contains(.yellow) {
-                    image.stroke(Path(data.yellowRings), with: .color(AnalysisColors.yellow), style: imageRing)
+            for (image, points) in stamps {
+                for p in points {
+                    tile.draw(image, in: CGRect(x: p.x - side / 2, y: p.y - side / 2, width: side, height: side))
                 }
             }
             if !labels.isEmpty {

@@ -231,8 +231,7 @@ final class OverlayGeometry: @unchecked Sendable {
 }
 
 /// Everything the overlay draws for one analysis revision: the cells' geometry (shared between revisions with the
-/// same cells), per-cell counts, spot centres by class, and each class's markers as one image-space path at the
-/// usual ring radius (drawn with the view transform whenever the on-screen radius is not clamped).
+/// same cells), per-cell counts and the spot centres by class.
 ///
 /// `@unchecked Sendable`: immutable after `build`.
 final class AnalysisOverlayData: @unchecked Sendable {
@@ -245,10 +244,6 @@ final class AnalysisOverlayData: @unchecked Sendable {
     let yellow: [CGPoint]
     let red: [CGPoint]
     let black: [CGPoint]
-    /// Image-space markers at `AnalysisOverlayGeometry.imageRadius`.
-    let yellowRings: CGPath
-    let redRings: CGPath
-    let blackCrosses: CGPath
 
     private init(series: Int, revision: UInt64, z: Int, geometry: OverlayGeometry, cells: [OverlayCell],
                  yellow: [CGPoint], red: [CGPoint], black: [CGPoint]) {
@@ -260,10 +255,6 @@ final class AnalysisOverlayData: @unchecked Sendable {
         self.yellow = yellow
         self.red = red
         self.black = black
-        let r = AnalysisOverlayGeometry.imageRadius
-        yellowRings = AnalysisOverlayGeometry.rings(yellow, transform: .identity, radius: r, visible: nil)
-        redRings = AnalysisOverlayGeometry.rings(red, transform: .identity, radius: r, visible: nil)
-        blackCrosses = AnalysisOverlayGeometry.crosses(black, transform: .identity, radius: r, visible: nil)
     }
 
     var width: Int { geometry.width }
@@ -342,42 +333,51 @@ enum AnalysisOverlayGeometry {
     /// and do not swamp the puncta zoomed in.
     static func markerRadius(scale: CGFloat) -> CGFloat { min(max(imageRadius * scale, minRadius), maxRadius) }
 
-    /// True when the radius is 7 image pixels at `scale`: the prepared image-space marker paths can be drawn as they
-    /// are (no per-frame path building).
-    static func usesImageSpaceMarkers(scale: CGFloat) -> Bool {
-        imageRadius * scale >= minRadius && imageRadius * scale <= maxRadius
-    }
-
     static let ringWidth: CGFloat = 1.5
+    static let crossWidth: CGFloat = 1.4
     static let outlineWidth: CGFloat = 1.3
     static let hoveredOutlineWidth: CGFloat = 2.4
 
-    /// One path with a ring per point (inside `visible`, view space, when given), so a whole class is one stroke.
-    static func rings(_ points: [CGPoint], transform: CGAffineTransform, radius r: CGFloat, visible: CGRect?) -> CGPath {
-        let path = CGMutablePath()
-        let area = visible?.insetBy(dx: -r - 2, dy: -r - 2)
+    /// The view positions (y down) of `points` whose marker of radius `r` touches `visible`.
+    static func visiblePoints(_ points: [CGPoint], transform: CGAffineTransform, radius r: CGFloat,
+                              visible: CGRect) -> [CGPoint] {
+        let area = visible.insetBy(dx: -r - 2, dy: -r - 2)
+        var out: [CGPoint] = []
         for point in points {
             let v = point.applying(transform)
-            if let area, !area.contains(v) { continue }
-            path.addEllipse(in: CGRect(x: v.x - r, y: v.y - r, width: 2 * r, height: 2 * r))
+            if area.contains(v) { out.append(v) }
         }
-        return path
+        return out
     }
 
-    /// One path with a × per point (arms of 0.65 × the ring radius).
-    static func crosses(_ points: [CGPoint], transform: CGAffineTransform, radius r: CGFloat, visible: CGRect?) -> CGPath {
-        let path = CGMutablePath()
-        let a = r * 0.65
-        let area = visible?.insetBy(dx: -r - 2, dy: -r - 2)
-        for point in points {
-            let v = point.applying(transform)
-            if let area, !area.contains(v) { continue }
-            path.move(to: CGPoint(x: v.x - a, y: v.y - a))
-            path.addLine(to: CGPoint(x: v.x + a, y: v.y + a))
-            path.move(to: CGPoint(x: v.x + a, y: v.y - a))
-            path.addLine(to: CGPoint(x: v.x - a, y: v.y + a))
+    /// The side (points) of a marker sprite of radius `r`: the ring plus its line and a point of margin.
+    static func spriteSide(radius r: CGFloat) -> CGFloat { (2 * r + ringWidth + 2).rounded(.up) }
+
+    /// A marker drawn once (ring or ×, at `scale` pixels per point) and then stamped at every spot: thousands of
+    /// overlapping strokes in one path are far slower to rasterise than as many small image draws.
+    static func sprite(radius r: CGFloat, color: CGColor, cross: Bool, scale: CGFloat) -> CGImage? {
+        let side = spriteSide(radius: r)
+        let pixels = Int((side * scale).rounded(.up))
+        guard pixels > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.setStrokeColor(color)
+        let c = side / 2
+        if cross {
+            let a = r * 0.65
+            ctx.setLineWidth(crossWidth)
+            ctx.setLineCap(.round)
+            ctx.move(to: CGPoint(x: c - a, y: c - a))
+            ctx.addLine(to: CGPoint(x: c + a, y: c + a))
+            ctx.move(to: CGPoint(x: c + a, y: c - a))
+            ctx.addLine(to: CGPoint(x: c - a, y: c + a))
+        } else {
+            ctx.setLineWidth(ringWidth)
+            ctx.addEllipse(in: CGRect(x: c - r, y: c - r, width: 2 * r, height: 2 * r))
         }
-        return path
+        ctx.strokePath()
+        return ctx.makeImage()
     }
 
     /// Whether a cell's number is drawn: the cell is at least 24 points wide or high on screen.
