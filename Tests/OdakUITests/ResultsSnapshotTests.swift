@@ -166,7 +166,7 @@ final class ResultsSnapshotTests: XCTestCase {
         let center = boardCenter()
         try variants("results-window", size: CGSize(width: 1280, height: 820), titled: true,
                      content: { resultsView(center, lang: $0) },
-                     check: { assertContentDrawn($0, $1, "results-window") })
+                     check: { self.assertContentDrawn($0, $1, "results-window") })
         let empty = ResultsCenter(viewer: ViewerState(renderService: RenderService()), follows: false)
         try variants("results-window-empty", size: CGSize(width: 1000, height: 520), titled: true,
                      content: { resultsView(empty, lang: $0) })
@@ -179,7 +179,7 @@ final class ResultsSnapshotTests: XCTestCase {
         center.model.chartGrouping = .series
         try variants("results-window-bars", size: CGSize(width: 1280, height: 820), titled: true,
                      content: { resultsView(center, lang: $0) },
-                     check: { assertContentDrawn($0, $1, "results-window-bars") })
+                     check: { self.assertContentDrawn($0, $1, "results-window-bars") })
     }
 
     /// The methods sheet as it ships (the AppKit controller's view).
@@ -218,7 +218,7 @@ final class ResultsSnapshotTests: XCTestCase {
     func testReadmeResults() throws {
         let center = boardCenter()
         let rep = try capture(resultsView(center, lang: "en"), size: CGSize(width: 1280, height: 820), dark: false,
-                              titled: true, scale: 2, check: { assertContentDrawn($0, $1, "readme-results") })
+                              titled: true, scale: 2, check: { self.assertContentDrawn($0, $1, "readme-results") })
         try save(rep, "readme-results-light.png", folder: ReadmeSnapshotTests.outputDirectory, minBytes: 20_000)
     }
 }

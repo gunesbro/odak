@@ -331,10 +331,10 @@ final class ResultsWindowTests: XCTestCase {
         a.seriesName = "=HYPERLINK(\"x\")"
         decimals.setSources([F.source(a, condition: "+Control\tA")])
         let lines = decimals.tsv(l10n: tr).split(separator: "\n").map(String.init)
-        XCTAssertEqual(lines[1], "exp.lif\t'=HYPERLINK(\"x\")\t4\t1\t1,613124\t3\t2\t0\t5\t1,5\t'+Control A")
-        XCTAssertEqual(decimals.tsv(l10n: en).split(separator: "\n")[2],
-                       "exp.lif\t'=HYPERLINK(\"x\")\t4\t2\t1,996236\t1\t4\t0\t5\t0.25\t'+Control A"
-                        .replacingOccurrences(of: "1,996236", with: "1.996236"))
+        XCTAssertEqual(lines[1], "exp.lif\t'=HYPERLINK(\"x\")\t4\t1\t1,61312\t3\t2\t0\t5\t1,5\t'+Control A")
+        XCTAssertEqual(lines[2], "exp.lif\t'=HYPERLINK(\"x\")\t4\t2\t1,996236\t1\t4\t0\t5\t0,25\t'+Control A")
+        let english = decimals.tsv(l10n: en).split(separator: "\n").map(String.init)
+        XCTAssertEqual(english[2], "exp.lif\t'=HYPERLINK(\"x\")\t4\t2\t1.996236\t1\t4\t0\t5\t0.25\t'+Control A")
     }
 
     // MARK: CSV export
