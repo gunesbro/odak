@@ -138,9 +138,11 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
 
     // MARK: Model → view
 
+    private var labelled = false
+
     func update(l10n: L10n, locale: Locale) {
-        let first = outline.tableColumns.first?.title.isEmpty ?? true
-        guard first || l10n != self.l10n || locale != self.locale else { return }
+        guard !labelled || l10n != self.l10n || locale != self.locale else { return }
+        labelled = true
         self.l10n = l10n
         self.locale = locale
         for column in outline.tableColumns {
@@ -442,12 +444,12 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
         guard !syncing, let node = notification.userInfo?["NSObject"] as? Node else { return }
         model.setExpanded(node.id, expanded)
         if node.level == 0, expanded {
-            // Its series open or closed as they were.
-            syncing = true
-            applySeriesState(of: node)
-            syncing = false
+            // AppKit reopens the children it remembers after this notification: the series are set to the model's
+            // state on the next sync.
+            appliedSeries = nil
+        } else {
+            appliedSeries = model.collapsedSeries
         }
-        appliedSeries = model.collapsedSeries
         appliedConditions = model.collapsedConditions
     }
 

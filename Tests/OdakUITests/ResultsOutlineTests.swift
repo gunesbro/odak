@@ -92,6 +92,7 @@ final class ResultsOutlineTests: XCTestCase {
         model.collapsedSeries = [ResultsLine.series(series(1))]
         controller.sync()
         outline.expandItem(outline.item(atRow: outline.numberOfRows - 1))
+        controller.sync()
         XCTAssertTrue(model.collapsedConditions.isEmpty)
         XCTAssertEqual(outline.numberOfRows, 2 + 3 + 3, "Torin1 open, its series still closed")
 

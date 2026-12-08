@@ -76,7 +76,7 @@ final class ResultsChartView: NSView, AXChart {
 
     /// Shortens `name` with "…" to about `width` points of 11-point text.
     static func fitted(_ name: String, width: CGFloat) -> String {
-        let limit = max(3, Int(width / 6.2))
+        let limit = width.isFinite ? max(3, Int(max(0, width) / 6.2)) : 3
         guard name.count > limit else { return name }
         return String(name.prefix(limit - 1)) + "…"
     }
@@ -177,7 +177,7 @@ final class ResultsChartView: NSView, AXChart {
         let x = AXCategoricalDataAxisDescriptor(title: grouping == .series ? l10n["Series"] : l10n["Condition"],
                                                 categoryOrder: categories.map(\.name))
         let y = AXNumericDataAxisDescriptor(title: l10n["Puncta per cell"], range: 0...max(1, top),
-                                            gridlinePositions: []) { value in String(Int(value.rounded())) }
+                                            gridlinePositions: []) { value in value.isFinite ? String(format: "%.0f", value) : "" }
         func points(_ pick: (ResultsModel.ChartCategory) -> [Int]) -> [AXDataPoint] {
             categories.flatMap { c in pick(c).map { AXDataPoint(x: c.name, y: Double($0)) } }
         }
