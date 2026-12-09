@@ -339,7 +339,7 @@ struct RatioHelperView: View {
     }
 
     /// Thresholds always show two decimals with a point (as the field and the board: "2.00").
-    static func number(_ r: Double) -> String { String(format: "%.2f", r) }
+    nonisolated static func number(_ r: Double) -> String { String(format: "%.2f", r) }
 }
 
 /// The histogram (bars coloured by the side of the threshold they fall on), the threshold line with its value, and
