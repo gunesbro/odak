@@ -97,7 +97,8 @@ public struct SeriesList: View {
         let selected = model.selection.contains(index)
         let emphasized = activeState == .key
         SeriesRow(series: series, index: index, error: error, thumbnails: thumbnails,
-                  settings: document.channelSettings[index], highlight: selected ? (emphasized ? .accent : .inactive) : nil)
+                  settings: document.channelSettings[index], highlight: selected ? (emphasized ? .accent : .inactive) : nil,
+                  badges: model.analysis.badges)
             .tag(index)
             .selectionDisabled(error != nil)
             .listRowBackground(SelectionBackground(highlight: selected ? (emphasized ? .accent : .inactive) : nil))
@@ -172,6 +173,8 @@ struct SeriesRow: View {
     let settings: [ChannelSettings]?
     /// How the row is selected (nil: not selected); white text on the accent fill.
     var highlight: RowHighlight? = nil
+    /// Analysed series get a badge (v1.1 analysis).
+    var badges: AnalysisBadges? = nil
     @Environment(\.l10n) private var l10n
 
     private var onAccent: Bool { highlight == .accent }
@@ -199,6 +202,7 @@ struct SeriesRow: View {
                 }
             }
             Spacer(minLength: 0)
+            if let badges { AnalysedBadge(badges: badges, index: index, onAccent: onAccent) }
             if series.depth > 1, error == nil {
                 Text(verbatim: "Z")
                     .font(.caption.monospaced())

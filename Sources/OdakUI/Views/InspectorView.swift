@@ -3,7 +3,7 @@ import AppKit
 import LIFKit
 import OdakCore
 
-/// The trailing inspector: Channels | Info | Export.
+/// The trailing inspector: Channels | Info | Export | Analyze.
 public struct InspectorView: View {
     @ObservedObject var model: WindowModel
     let document: OpenDocument
@@ -20,6 +20,7 @@ public struct InspectorView: View {
                 Text(l10n["Channels"]).tag(InspectorTab.channels)
                 Text(l10n["Info"]).tag(InspectorTab.info)
                 Text(l10n["Export"]).tag(InspectorTab.export)
+                Text(l10n["Analyze"]).tag(InspectorTab.analyze)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -32,6 +33,8 @@ public struct InspectorView: View {
                 InfoTab(document: document, fileBytes: model.fileBytes)
             case .export:
                 ExportTab(model: model, document: document, exporter: model.exporter)
+            case .analyze:
+                AnalyzeTab(model: model, analysis: model.analysis, document: document)
             }
         }
         .accessibilityElement(children: .contain)

@@ -4,6 +4,7 @@ import AppKit
 import LIFKit
 import LIFRender
 import OdakCore
+import LIFAnalysis
 @testable import OdakUI
 
 /// Screenshots for the README, rendered from the real views over `ReadmeSample` (synthetic fluorescent cells):
@@ -605,5 +606,72 @@ final class ReadmeSnapshotTests: XCTestCase {
         spin(1.5)
         try save(capture(window), "readme-agents-dark.png")
         dispose(window)
+    }
+}
+
+// MARK: - v1.1 analysis
+
+extension ReadmeSnapshotTests {
+    /// LC3 puncta analysis (AnalyzeTab and AnalysisOverlay boards): a synthetic tandem mRFP-GFP-LC3 stack analysed on
+    /// its sharp slice, numbered cell outlines and puncta markers on the image, the legend, a hover tooltip, and the
+    /// inspector on Analyze.
+    @MainActor
+    func testReadmeAnalysis() throws {
+        var options = LC3Sample.Options()
+        options.name = "HeLa mRFP-GFP-LC3 40x"
+        options.seed = 21
+        options.side = 512
+        // 8-bit, as most lab files; 0.25 µm pixels: nuclei of about 12 µm (the preset's 8–40 µm range), with the
+        // built-in preset's default spot size 0.10 µm.
+        options.bits = 8
+        options.pixelSizeMicrons = 0.25
+        options.cells = 9
+        options.spots = 10
+        options.depth = 5
+        options.sharpSlice = 2
+        let url = dir.appendingPathComponent("20261208_LC3 flux.lif")
+        _ = try LC3Sample.write(to: url, options)
+        let recents = RecentFiles(defaults: UserDefaults(suiteName: "odak-readme-\(UUID().uuidString)")!)
+        let model = WindowModel(viewer: ViewerState(renderService: RenderService(), autoContrastOnOpen: true),
+                                recents: recents, exportStore: ExportSettingsStore(defaults: defaults))
+        let store = AnalysisPresetStore(directory: dir.appendingPathComponent("presets"))
+        store.save(AnalysisPreset(name: AnalysisPreset.defaultName, puncta: PunctaParameters(),
+                                  rThreshConfirmed: true))
+        model.analysis.presetStore = store
+        let done = expectation(description: "open")
+        Task { @MainActor in
+            await model.load(url)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 60)
+        let document = try XCTUnwrap(model.document)
+        let sample = Sample(url: url, model: model, document: document, recents: recents)
+        model.showInspector = true
+        model.inspectorTab = .analyze
+        model.setZ(options.sharpSlice)
+        let before = document.analysisRevision
+        XCTAssertTrue(model.analysis.analyze(), "\(String(describing: model.analysis.blocker))")
+        spin(90) {
+            document.analysisRevision != before && !document.analysesRunning.contains(0)
+                && model.analysis.overlay.data?.revision == document.analysisRevision
+        }
+        let analysis = try XCTUnwrap(document.analysis(for: 0))
+        print("README: analysis \(analysis.cells.count) cells, counts \(analysis.counts())")
+        XCTAssertGreaterThan(analysis.cells.count, 4, "cells on the README shot")
+        XCTAssertGreaterThan(analysis.spots.count, 20, "puncta on the README shot")
+        let window = host(MainWindow(fileURL: .constant(url), model: model, recents: recents,
+                                     coordinator: OpenCoordinator()),
+                          size: Self.windowSize, dark: true, titled: true)
+        settle(sample, window: window)
+        if let cell = model.analysis.overlay.data?.cells.dropFirst(4).first {
+            model.analysis.pointerMoved(cell.label)
+        }
+        spin(0.6)
+        window.contentView?.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        let image = try captureWithCanvas(window, model: model)
+        try save(image, "readme-analysis-dark.png")
+        dispose(window)
+        close(sample)
     }
 }

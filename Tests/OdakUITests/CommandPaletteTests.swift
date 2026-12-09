@@ -56,10 +56,14 @@ final class CommandPaletteTests: XCTestCase {
     // MARK: - One name, one shortcut
 
     func testEveryCommandHasOneTranslatedNameAndAUniqueShortcut() throws {
-        let catalogURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../Sources/OdakUI/Resources/Localizable.xcstrings").standardizedFileURL
-        let catalog = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: catalogURL)) as? [String: Any])
-        let strings = try XCTUnwrap(catalog["strings"] as? [String: Any])
+        let resources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../Sources/OdakUI/Resources").standardizedFileURL
+        var strings: [String: Any] = [:]
+        for catalogURL in try FileManager.default.contentsOfDirectory(at: resources, includingPropertiesForKeys: nil)
+            where catalogURL.pathExtension == "xcstrings" {
+            let catalog = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: catalogURL)) as? [String: Any])
+            strings.merge(try XCTUnwrap(catalog["strings"] as? [String: Any])) { first, _ in first }
+        }
         let all = AppCommands.registry.all
         XCTAssertGreaterThan(all.count, 50)
         for command in all {
@@ -77,7 +81,7 @@ final class CommandPaletteTests: XCTestCase {
         let shortcuts = all.compactMap(\.shortcut)
         XCTAssertEqual(Set(shortcuts).count, shortcuts.count, "no two commands share a shortcut")
         // MCP-backed menu items keep their tool names; UI-only commands never reach agents.
-        XCTAssertEqual(AppCommands.registry.mcpCommands.count, 22)
+        XCTAssertEqual(AppCommands.registry.mcpCommands.count, 26)
         XCTAssertNil(AppCommands.registry.mcpCommands.first { $0.id.contains(".") })
     }
 

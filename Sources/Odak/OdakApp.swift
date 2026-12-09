@@ -31,6 +31,16 @@ struct OdakApp: App {
         .windowToolbarStyle(.unified(showsTitle: false))
         .commands { OdakCommands(l10n: l10n) }
 
+        // One results window for the app (all open documents' analysed series); Window ▸ Show Results (⌥⌘R)
+        // opens it, so the scene's own Window menu item is removed.
+        Window(l10n["Results"], id: ResultsCenter.windowID) {
+            ResultsWindow()
+                .localized(l10n)
+        }
+        .defaultSize(width: 1280, height: 820)
+        .windowToolbarStyle(.unified(showsTitle: false))
+        .commandsRemoved()
+
         Settings {
             SettingsView(store: .shared)
                 .localized(l10n)

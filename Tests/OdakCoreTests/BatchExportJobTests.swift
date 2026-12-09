@@ -559,6 +559,7 @@ final class BatchExportJobTests: XCTestCase {
         let done = try await host.call(tool: "get_job", arguments: ["job": .string(listedID)])
         let doneState = try JSONValue(parsing: Data(texts(done)[1].utf8))
         XCTAssertEqual(doneState["failed"], 1)
+        XCTAssertEqual(doneState["kind"]?.stringValue, "export")
         XCTAssertNotNil(doneState["items"]?[1]?["error"]?.stringValue)
         XCTAssertTrue(texts(done)[0].contains("1 failed"), texts(done)[0])
 
@@ -568,7 +569,7 @@ final class BatchExportJobTests: XCTestCase {
         XCTAssertTrue(texts(cancelled)[0].contains("already"), texts(cancelled)[0])
         let unknown = try await host.call(tool: "get_job", arguments: ["job": "job-nope"])
         XCTAssertTrue(unknown.isError)
-        XCTAssertTrue(texts(unknown)[0].contains("no export job"), texts(unknown)[0])
+        XCTAssertTrue(texts(unknown)[0].contains("no job with id"), texts(unknown)[0])
         let unknownCancel = try await host.call(tool: "cancel_job", arguments: ["job": "job-nope"])
         XCTAssertTrue(unknownCancel.isError)
     }

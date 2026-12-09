@@ -6,7 +6,7 @@ import LIFRender
 /// Keys the canvas handles itself while it has keyboard focus (the View menu offers the same commands and
 /// shows these single-key shortcuts only while the canvas is focused, owner decision 1).
 enum CanvasKey: Equatable {
-    case previousSlice, nextSlice, toggleProjection, zoomIn, toggleClipping, exitSolo
+    case previousSlice, nextSlice, toggleProjection, zoomIn, toggleClipping, exitSolo, toggleAnalysisOverlay
 
     /// Plain keys the canvas handles while it is first responder (the menu's single-key shortcuts' fallback).
     static func plainKey(keyCode: UInt16, characters: String?, flags: NSEvent.ModifierFlags) -> CanvasKey? {
@@ -20,6 +20,7 @@ enum CanvasKey: Equatable {
             switch characters?.lowercased() {
             case "m": return .toggleProjection
             case "s": return .toggleClipping
+            case "a": return .toggleAnalysisOverlay
             default: return nil
             }
         }
@@ -30,6 +31,25 @@ enum CanvasKey: Equatable {
         let flags = flags.intersection(.deviceIndependentFlagsMask).subtracting([.function, .numericPad, .capsLock])
         return flags == .command && characters == "=" ? .zoomIn : nil
     }
+}
+
+/// A pointer event on the image for cell editing and selection (CellEditing board).
+enum CanvasPointerPhase: Equatable {
+    case move, down, drag, up
+    /// A press the editor did not take, released without panning.
+    case click
+}
+
+/// Takes pointer events (image coordinates, pixels, y down; may lie outside the image) and keys before the canvas
+/// pans or handles them itself.
+@MainActor
+protocol CanvasEditing: AnyObject {
+    /// `.down` returns true to take the gesture (no pan); the taken gesture's `.drag` and `.up` follow.
+    func canvasPointer(_ phase: CanvasPointerPhase, at q: CGPoint, clickCount: Int, modifiers: NSEvent.ModifierFlags) -> Bool
+    /// True when the key was handled.
+    func canvasKey(keyCode: UInt16, characters: String?, modifiers: NSEvent.ModifierFlags) -> Bool
+    /// The pointer over the image (nil: the arrow).
+    var canvasCursor: NSCursor? { get }
 }
 
 /// Whether the canvas has keyboard focus in the key window: (first responder, window is key, sheet attached).
@@ -52,9 +72,13 @@ struct ImageCanvas: NSViewRepresentable {
     var accessibilityLabel: String
     var onFocusChange: CanvasFocusHandler = { _, _, _ in }
     var onPointer: (CGPoint?) -> Void = { _ in }
+    /// The split tile under the pointer (nil: the composite, or no tile); reported just before `onPointer`.
+    var onPointerTile: (Int?) -> Void = { _ in }
     var onKey: (CanvasKey) -> Void = { _ in }
     /// A double-click on split tile `index`.
     var onTileDoubleClick: (Int) -> Void = { _ in }
+    /// Cell editing and selection on the image.
+    var editing: CanvasEditing? = nil
 
     func makeNSView(context: Context) -> CanvasNSView {
         CanvasNSView(frame: .zero)
@@ -64,8 +88,10 @@ struct ImageCanvas: NSViewRepresentable {
         view.viewport = viewport
         view.onFocusChange = onFocusChange
         view.onPointer = onPointer
+        view.onPointerTile = onPointerTile
         view.onKey = onKey
         view.onTileDoubleClick = onTileDoubleClick
+        view.editing = editing
         view.setAccessibilityLabel(accessibilityLabel)
         if let tiles {
             view.show(tiles: tiles, transform: viewport.transform)
@@ -81,8 +107,14 @@ final class CanvasNSView: NSView {
     var viewport: ViewportModel?
     var onFocusChange: CanvasFocusHandler = { _, _, _ in }
     var onPointer: (CGPoint?) -> Void = { _ in }
+    var onPointerTile: (Int?) -> Void = { _ in }
     var onKey: (CanvasKey) -> Void = { _ in }
     var onTileDoubleClick: (Int) -> Void = { _ in }
+    weak var editing: CanvasEditing?
+    /// The current press was taken by `editing`; and whether the canvas panned during it.
+    private var editGesture = false
+    private var panned = false
+    private var editCursorShown = false
 
     /// One tile: a clipping container at the tile's frame, the image inside it, the mirrored hover marker.
     private final class Tile {
@@ -363,6 +395,7 @@ final class CanvasNSView: NSView {
         let q = transform.imagePoint(fromView: local(p, tile: index), view: tileSize(index))
         let inside = q.x >= 0 && q.y >= 0 && q.x < CGFloat(image.width) && q.y < CGFloat(image.height)
         if inside, isSplit { showMarkers(at: q, except: index) } else { hideMarkers() }
+        onPointerTile(isSplit ? index : nil)
         onPointer(inside ? q : nil)
     }
 
@@ -396,7 +429,28 @@ final class CanvasNSView: NSView {
         }
     }
 
-    override func mouseMoved(with event: NSEvent) { reportPointer(event) }
+    override func mouseMoved(with event: NSEvent) {
+        reportPointer(event)
+        guard let editing else { return }
+        if let q = imagePoint(point(event)) { _ = editing.canvasPointer(.move, at: q, clickCount: 0, modifiers: event.modifierFlags) }
+        updateEditCursor()
+    }
+
+    /// The image point under view point `p` (in its tile), or nil in a gutter or without an image.
+    private func imagePoint(_ p: CGPoint) -> CGPoint? {
+        guard image != nil, let index = tileIndex(at: p) else { return nil }
+        return transform.imagePoint(fromView: local(p, tile: index), view: tileSize(index))
+    }
+
+    private func updateEditCursor() {
+        if let cursor = editing?.canvasCursor {
+            cursor.set()
+            editCursorShown = true
+        } else if editCursorShown {
+            NSCursor.arrow.set()
+            editCursorShown = false
+        }
+    }
 
     override func mouseExited(with event: NSEvent) {
         hideMarkers()
@@ -406,6 +460,13 @@ final class CanvasNSView: NSView {
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let p = point(event)
+        panned = false
+        editGesture = false
+        if let editing, let q = imagePoint(p),
+           editing.canvasPointer(.down, at: q, clickCount: event.clickCount, modifiers: event.modifierFlags) {
+            editGesture = true
+            return
+        }
         if event.clickCount == 2 {
             if isSplit {
                 if let index = tileIndex(at: p) { onTileDoubleClick(index) }
@@ -420,6 +481,12 @@ final class CanvasNSView: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         let p = point(event)
+        if editGesture {
+            if let q = imagePoint(p) { _ = editing?.canvasPointer(.drag, at: q, clickCount: 0, modifiers: event.modifierFlags) }
+            reportPointer(event)
+            return
+        }
+        if let last = lastDragPoint, last != p { panned = true }
         if let last = lastDragPoint {
             if last == p { return }
             NSCursor.closedHand.set()
@@ -430,8 +497,18 @@ final class CanvasNSView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        let wasPress = lastDragPoint != nil
         lastDragPoint = nil
         NSCursor.arrow.set()
+        if let editing, let q = imagePoint(point(event)) {
+            if editGesture {
+                _ = editing.canvasPointer(.up, at: q, clickCount: event.clickCount, modifiers: event.modifierFlags)
+            } else if wasPress, !panned {
+                _ = editing.canvasPointer(.click, at: q, clickCount: event.clickCount, modifiers: event.modifierFlags)
+            }
+        }
+        editGesture = false
+        updateEditCursor()
     }
 
     /// The zoom anchor for `event`: the pointer in its tile's coordinates (all tiles share one transform).
@@ -473,6 +550,10 @@ final class CanvasNSView: NSView {
 
     /// Fallback for ←/→/M/S when the menu does not claim them, and Esc (leave solo).
     override func keyDown(with event: NSEvent) {
+        if editing?.canvasKey(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers,
+                              modifiers: event.modifierFlags) == true {
+            return
+        }
         if let key = CanvasKey.plainKey(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers,
                                         flags: event.modifierFlags) {
             onKey(key)

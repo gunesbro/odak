@@ -49,7 +49,9 @@ final class SplitViewUITests: XCTestCase {
             XCTAssertNotNil(AppCommands.command(id), id)
         }
         // ⌘K finds it by name, by its MCP name and in Turkish.
-        XCTAssertEqual(AppCommands.registry.search("split").first?.id, CommandID.splitChannels)
+        // "split" also finds Split Cell (v1.1 analysis): the full name ranks Split Channels first.
+        XCTAssertEqual(AppCommands.registry.search("split channels").first?.id, CommandID.splitChannels)
+        XCTAssertTrue(AppCommands.registry.search("split").prefix(3).contains { $0.id == CommandID.splitChannels })
         XCTAssertTrue(AppCommands.registry.search("set_view").contains { $0.id == CommandID.splitChannels })
     }
 

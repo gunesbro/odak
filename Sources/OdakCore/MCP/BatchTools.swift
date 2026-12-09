@@ -68,20 +68,23 @@ extension ToolCatalog {
 
     public static let getJob = ToolSpec(
         name: "get_job",
-        description: "The state of an export job started with export_batch: running, paused, finished or "
+        description: "The state of a job started with export_batch or analyze_batch: running, paused, finished or "
             + "cancelled; counts of queued, running, done, failed, skipped and cancelled series; and per series its "
-            + "status, the files written and, for a failure, the reason.",
+            + "status and, for a failure, the reason. Export jobs list the files written; analysis jobs (\"kind\": "
+            + "\"analysis\") give the overall progress (0–1), each running series' stage, each finished series' slice, "
+            + "counts and warnings, and the totals (get_analysis gives a series' cells).",
         inputSchema: object([
-            "job": string("The job id export_batch returned."),
+            "job": string("The job id export_batch or analyze_batch returned."),
         ], required: ["job"]))
 
     public static let cancelJob = ToolSpec(
         name: "cancel_job",
-        description: "Cancel an export job: queued series are not exported and running ones stop after the plane "
-            + "they are writing (no half-written file is left). Files already written stay complete and are listed "
-            + "in files, also for a series stopped partway. Returns the job state.",
+        description: "Cancel a job. Export: queued series are not exported and running ones stop after the plane "
+            + "they are writing (no half-written file is left); files already written stay complete and are listed "
+            + "in files, also for a series stopped partway. Analysis: queued and running series are not analysed "
+            + "(nothing of them is stored); finished series stay saved. Returns the job state.",
         inputSchema: object([
-            "job": string("The job id export_batch returned."),
+            "job": string("The job id export_batch or analyze_batch returned."),
         ], required: ["job"]))
 }
 
@@ -189,6 +192,8 @@ extension ViewerMCPHost {
     }
 
     func getJob(_ args: ToolArguments) async throws -> ToolResult {
+        let id = try args.requiredString("job")
+        if let result = await MainActor.run(body: { self.analysisJobResult(id, cancel: false) }) { return result }
         let job = try await self.job(args)
         let items = await job.items
         let state = await job.state
@@ -200,6 +205,8 @@ extension ViewerMCPHost {
     }
 
     func cancelJob(_ args: ToolArguments) async throws -> ToolResult {
+        let id = try args.requiredString("job")
+        if let result = await MainActor.run(body: { self.analysisJobResult(id, cancel: true) }) { return result }
         let job = try await self.job(args)
         await job.cancel()
         let items = await job.items
@@ -217,8 +224,8 @@ extension ViewerMCPHost {
         let id = try args.requiredString("job")
         let job = await MainActor.run { viewer.jobs.record(id: id)?.job }
         guard let job else {
-            throw ToolFailure("There is no export job with id \"\(id)\". Use the id export_batch returned; jobs of an "
-                + "earlier Odak session are gone.")
+            throw ToolFailure("There is no job with id \"\(id)\". Use the id export_batch or analyze_batch returned; "
+                + "jobs of an earlier Odak session are gone.")
         }
         return job
     }
@@ -243,6 +250,7 @@ extension ViewerMCPHost {
         }
         return [
             "job": .string(id),
+            "kind": "export",
             "state": .string(state.rawValue),
             "total": .int(counts.total),
             "queued": .int(counts.queued),

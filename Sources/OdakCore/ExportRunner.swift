@@ -292,14 +292,21 @@ public enum ExportRunner {
         guard let staging = preflight.staging else {
             return ExportRunResult(outcome: ExportOutcome(written: [], skipped: names.count), paths: preflight.paths)
         }
-        defer { Task.detached(priority: .utility) { registry.remove(staging) } }
         let base = staging.appendingPathComponent("export").appendingPathExtension(ext)
-        let produced = try await produce(base)
-        let outcome = try await detached {
-            try ExportPlacement.place(produced, names: names, fileExtension: ext, in: folder, policy: policy,
-                                      onPlaced: onPlaced)
+        let outcome: Result<ExportOutcome, Error>
+        do {
+            let produced = try await produce(base)
+            outcome = .success(try await detached {
+                try ExportPlacement.place(produced, names: names, fileExtension: ext, in: folder, policy: policy,
+                                          onPlaced: onPlaced)
+            })
+        } catch {
+            outcome = .failure(error)
         }
-        return ExportRunResult(outcome: outcome, paths: preflight.paths)
+        // The staging folder is gone before this returns (also when cancelled: the detached removal is not), so a
+        // finished export or batch never leaves one behind for a moment.
+        await Task.detached(priority: .utility) { registry.remove(staging) }.value
+        return ExportRunResult(outcome: try outcome.get(), paths: preflight.paths)
     }
 
     private static func detached<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {

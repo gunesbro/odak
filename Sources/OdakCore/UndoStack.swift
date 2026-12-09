@@ -15,6 +15,19 @@ public enum UndoAction: String, Codable, Sendable, CaseIterable {
     case paste = "Paste Settings"
     /// Several kinds of change at once.
     case displaySettings = "Display Settings Change"
+    // Puncta analysis (cell edits and the red/green threshold).
+    case deleteCell = "Delete Cell"
+    case mergeCells = "Merge Cells"
+    case splitCell = "Split Cell"
+    case addCell = "Add Cell"
+    case editCellOutline = "Edit Cell Outline"
+    case changeThreshold = "Change Threshold"
+    /// A batch analysis replaced the series' analysis.
+    case batchAnalysis = "Batch Analysis"
+    /// An explicit Analyze (the Analyze tab or MCP `analyze_puncta`) replaced the series' analysis.
+    case analyzePuncta = "Analyze Puncta"
+    /// Spots detected again in the same cells (live preview of spot size or sensitivity).
+    case changeSpotDetection = "Change Spot Detection"
 
     /// The kind of change from `before` to `after` (one setting kind, or `displaySettings` for several).
     public static func inferred(from before: [ChannelSettings], to after: [ChannelSettings]) -> UndoAction {
@@ -32,7 +45,8 @@ public enum UndoAction: String, Codable, Sendable, CaseIterable {
 /// A bounded undo/redo history of snapshots (small value types). Pure; the owner applies the snapshots.
 ///
 /// `record(before)` is called with the state *before* each change. Inside `beginBatch()` … `endBatch()` only
-/// the first change is recorded, so a slider drag is one step. A change recorded with the same `coalescing` key
+/// the first change is recorded, so a slider drag is one step; a change recorded with `joinsBatch: false` (an
+/// analysis that finishes during a drag) is its own step and leaves the batch's step alone. A change recorded with the same `coalescing` key
 /// as the step on top of the stack (and nothing to redo) merges into that step too (a colour panel dragged
 /// without a start/end). Any recorded change clears the redo history.
 public struct UndoStack<State: Equatable> {
@@ -61,9 +75,11 @@ public struct UndoStack<State: Equatable> {
     public var redoAction: UndoAction? { redoEntries.last?.action }
     public var isBatching: Bool { batchDepth > 0 }
 
-    /// Records the state before a change.
-    public mutating func record(_ before: State, action: UndoAction, coalescing: String? = nil) {
-        if batchDepth > 0 {
+    /// Records the state before a change. `joinsBatch: false` keeps the change out of a batch in progress: it is
+    /// always its own step (or merges by `coalescing`), and the batch still records its own first change.
+    public mutating func record(_ before: State, action: UndoAction, coalescing: String? = nil,
+                                joinsBatch: Bool = true) {
+        if batchDepth > 0, joinsBatch {
             if batchRecorded { return }
             batchRecorded = true
         } else if let coalescing, redoEntries.isEmpty, undoEntries.last?.coalescing == coalescing {
@@ -104,6 +120,12 @@ public struct UndoStack<State: Equatable> {
     public mutating func removeAll() {
         undoEntries.removeAll()
         redoEntries.removeAll()
+    }
+
+    /// Drops the undo and redo steps whose state matches (steps that no longer apply).
+    public mutating func removeAll(where shouldRemove: (State) -> Bool) {
+        undoEntries.removeAll { shouldRemove($0.state) }
+        redoEntries.removeAll { shouldRemove($0.state) }
     }
 
     /// Undo or redo in the middle of a batch ends it: the next change starts a new step.

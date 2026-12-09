@@ -2,6 +2,7 @@ import Foundation
 import LIFKit
 import LIFMCP
 import LIFRender
+import LIFAnalysis
 
 /// An operational failure the model should read and recover from (file not found, z out of range, unwritable
 /// folder, …). `ViewerMCPHost` returns it as `ToolResult(isError: true)` with `message`, a clear English
@@ -22,6 +23,8 @@ public enum ToolErrorText {
     public static func sentence(for error: any Error) -> String {
         switch error {
         case let failure as ToolFailure: return failure.message
+        case let error as AnalysisError: return error.message
+        case let error as PunctaError: return AnalysisError(error).message
         case let error as LIFError: return lif(error)
         case let error as LIFRenderError: return render(error)
         case let error as ViewerError:

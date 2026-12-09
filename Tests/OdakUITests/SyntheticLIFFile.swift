@@ -30,6 +30,16 @@ enum SyntheticLIFFile {
         (x + 2 * y + 37 * c + 11 * z) & ((1 << bits) - 1)
     }
 
+    /// Leica's ChannelTag for a dye name (1 red, 2 green, 3 blue; 0 otherwise), so "DAPI", "GFP" and "mRFP" get
+    /// their colours as in a real file (a LUT name that is a colour sets it anyway).
+    static func channelTag(_ lut: String) -> Int {
+        let n = lut.lowercased()
+        if n.contains("dapi") || n.contains("hoechst") { return 3 }
+        if n.contains("rfp") || n.contains("cherry") { return 1 }
+        if n.contains("gfp") { return 2 }
+        return 0
+    }
+
     /// Writes `series` as one .lif file at `url`. Layout per series: x, then y, then channel, then z.
     static func write(_ series: [Series], to url: URL) throws {
         var elements = ""
@@ -41,7 +51,8 @@ enum SyntheticLIFFile {
             let memory = "M\(i)"
             let channels = (0..<s.channels).map { c in
                 let lut = c < s.luts.count ? s.luts[c] : ""
-                return "<ChannelDescription ChannelTag=\"0\" Resolution=\"\(s.bits)\" LUTName=\"\(lut)\" BytesInc=\"\(c * planeBytes)\"/>"
+                return "<ChannelDescription ChannelTag=\"\(channelTag(lut))\" Resolution=\"\(s.bits)\" LUTName=\"\(lut)\" "
+                    + "BytesInc=\"\(c * planeBytes)\"/>"
             }.joined()
             var dims = "<DimensionDescription DimID=\"1\" NumberOfElements=\"\(s.width)\" Length=\"\(s.lengthXY)\" BytesInc=\"\(bps)\"/>"
             dims += "<DimensionDescription DimID=\"2\" NumberOfElements=\"\(s.height)\" Length=\"\(s.lengthXY)\" BytesInc=\"\(s.width * bps)\"/>"

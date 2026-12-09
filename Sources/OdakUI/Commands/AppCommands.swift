@@ -72,7 +72,8 @@ public enum AppCommands {
     /// The shared registry with the UI commands registered (once, on first use).
     public static let registry: CommandRegistry = {
         let registry = CommandRegistry.shared
-        registry.register(uiCommands)
+        registry.register(uiCommands + analysisCommands)
+        registry.register(ResultsCommands.commands)   // D3: Show Results, Copy Methods Text, Export Results CSV…
         return registry
     }()
 

@@ -71,13 +71,15 @@ struct SplitTopBand: View {
 struct SplitBottomBand: View {
     @ObservedObject var document: OpenDocument
     @ObservedObject var probe: PixelProbe
+    var analysisHover: AnalysisHover? = nil
     @Environment(\.l10n) private var l10n
 
     var body: some View {
         HStack(spacing: 10) {
             if let readout = probe.readout {
                 let settings = document.currentSettings
-                PixelReadoutView(readout: readout, channels: settings.indices.filter { settings[$0].visible })
+                PixelReadoutView(readout: readout, channels: settings.indices.filter { settings[$0].visible },
+                                 analysisHover: analysisHover)
             }
             Spacer(minLength: 8)
             Text(l10n["Zoom, pan and Z move every tile · double-click a tile to solo it"])

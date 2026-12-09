@@ -10,7 +10,7 @@ final class CommandRegistryTests: XCTestCase {
         "list_documents", "open_file", "list_series", "select_series", "get_state", "set_channel", "auto_contrast",
         "set_z", "set_projection", "get_histogram", "get_snapshot", "export_image", "get_metadata",
         "solo_channel", "set_overlay", "apply_palette", "undo", "redo", "set_view_mode", "export_batch", "get_job",
-        "cancel_job",
+        "cancel_job", "analyze_puncta", "get_analysis", "list_presets", "analyze_batch",
     ]
 
     private static func noop(_ id: String, title: String, keywords: [String] = [],

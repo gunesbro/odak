@@ -501,6 +501,26 @@
         }
       }
     },
+    "Analyze Puncta in Series": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seride Noktacıkları Analiz Et"
+          }
+        }
+      }
+    },
+    "Analyze Puncta…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noktacıkları Analiz Et…"
+          }
+        }
+      }
+    },
     "Appearance": {
       "localizations": {
         "tr": {
@@ -1031,6 +1051,16 @@
         }
       }
     },
+    "Copy Methods Text": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yöntem Metnini Kopyala"
+          }
+        }
+      }
+    },
     "Copy Name": {
       "localizations": {
         "tr": {
@@ -1057,6 +1087,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ayarları Kopyala"
+          }
+        }
+      }
+    },
+    "Copy a methods paragraph with every parameter and the references": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tüm parametreleri ve kaynakları içeren yöntem paragrafını kopyala"
           }
         }
       }
@@ -1091,6 +1131,16 @@
         }
       }
     },
+    "Correct cell outlines: delete, merge, split or add cells": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre sınırlarını düzelt: hücre sil, birleştir, böl veya ekle"
+          }
+        }
+      }
+    },
     "Couldn’t open “%@”": {
       "localizations": {
         "tr": {
@@ -1121,6 +1171,26 @@
         }
       }
     },
+    "Count LC3 puncta per cell on one slice (analyze_puncta)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tek kesitte hücre başına LC3 noktacıklarını say (analyze_puncta)"
+          }
+        }
+      }
+    },
+    "Count yellow and red-only LC3 puncta per cell on this slice": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu kesitte hücre başına sarı ve yalnız kırmızı LC3 noktacıklarını say"
+          }
+        }
+      }
+    },
     "Current slice": {
       "localizations": {
         "tr": {
@@ -1147,6 +1217,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Özel…"
+          }
+        }
+      }
+    },
+    "Cut the selected cell in two along a drawn line": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seçili hücreyi çizilen bir çizgi boyunca ikiye böl"
           }
         }
       }
@@ -1217,6 +1297,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Varsayılan biçim"
+          }
+        }
+      }
+    },
+    "Delete Cell": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücreyi Sil"
           }
         }
       }
@@ -1337,6 +1427,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Her görünür kanal kendi karesinde, artı birleşim (set_view_mode)"
+          }
+        }
+      }
+    },
+    "Edit Cells": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücreleri Düzenle"
           }
         }
       }
@@ -1474,6 +1574,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Maks. Projeksiyonu Dışa Aktar…"
+          }
+        }
+      }
+    },
+    "Export Results CSV…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sonuçları CSV Olarak Dışa Aktar…"
           }
         }
       }
@@ -1938,6 +2048,16 @@
         }
       }
     },
+    "Get Puncta Analysis": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noktacık Analizini Al"
+          }
+        }
+      }
+    },
     "Get Snapshot": {
       "localizations": {
         "tr": {
@@ -2208,6 +2328,16 @@
         }
       }
     },
+    "Join the selected cells into one": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seçili hücreleri tek hücrede birleştir"
+          }
+        }
+      }
+    },
     "Keeps running if you close this or switch series.": {
       "localizations": {
         "tr": {
@@ -2258,12 +2388,32 @@
         }
       }
     },
+    "Licences and Acknowledgements": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lisanslar ve Teşekkürler"
+          }
+        }
+      }
+    },
     "Light": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
             "value": "Açık"
+          }
+        }
+      }
+    },
+    "List Analysis Presets": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analiz Ön Ayarlarını Listele"
           }
         }
       }
@@ -2514,6 +2664,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Birleşim"
+          }
+        }
+      }
+    },
+    "Merge Cells": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücreleri Birleştir"
           }
         }
       }
@@ -3208,12 +3368,42 @@
         }
       }
     },
+    "Redo Add Cell": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre Eklemeyi Yinele"
+          }
+        }
+      }
+    },
+    "Redo Analyze Puncta": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noktacık Analizini Yinele"
+          }
+        }
+      }
+    },
     "Redo Auto Contrast": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
             "value": "Otomatik Kontrastı Yinele"
+          }
+        }
+      }
+    },
+    "Redo Change Threshold": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eşik Değişikliğini Yinele"
           }
         }
       }
@@ -3248,6 +3438,16 @@
         }
       }
     },
+    "Redo Delete Cell": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre Silmeyi Yinele"
+          }
+        }
+      }
+    },
     "Redo Display Settings Change": {
       "localizations": {
         "tr": {
@@ -3258,12 +3458,32 @@
         }
       }
     },
+    "Redo Edit Cell Outline": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre Sınırı Düzenlemeyi Yinele"
+          }
+        }
+      }
+    },
     "Redo Gamma Change": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
             "value": "Gama Değişikliğini Yinele"
+          }
+        }
+      }
+    },
+    "Redo Merge Cells": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre Birleştirmeyi Yinele"
           }
         }
       }
@@ -3308,6 +3528,16 @@
         }
       }
     },
+    "Redo Split Cell": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre Bölmeyi Yinele"
+          }
+        }
+      }
+    },
     "Redo the change undo reverted (redo)": {
       "localizations": {
         "tr": {
@@ -3324,6 +3554,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Görüntü ayarlarını her .lif’in yanında sakla (.odak.json)"
+          }
+        }
+      }
+    },
+    "Remove the selected cells and their puncta from the analysis": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seçili hücreleri ve noktacıklarını analizden çıkar"
           }
         }
       }
@@ -3374,6 +3614,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sıfırla"
+          }
+        }
+      }
+    },
+    "Results of a series’ puncta analysis (get_analysis)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bir serinin noktacık analizinin sonuçları (get_analysis)"
           }
         }
       }
@@ -3454,6 +3704,16 @@
           "stringUnit": {
             "state": "translated",
             "value": ".lif ile aynı klasör"
+          }
+        }
+      }
+    },
+    "Save the per-cell results as a CSV file for statistics software": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre başına sonuçları istatistik yazılımı için CSV dosyası olarak kaydet"
           }
         }
       }
@@ -3638,6 +3898,16 @@
         }
       }
     },
+    "Show Analysis Overlay": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analiz Katmanını Göster"
+          }
+        }
+      }
+    },
     "Show Clipping": {
       "localizations": {
         "tr": {
@@ -3684,6 +3954,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Metadata’yı Göster"
+          }
+        }
+      }
+    },
+    "Show Results": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sonuçları Göster"
           }
         }
       }
@@ -3834,6 +4114,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ göster/gizle (⌘%lld); solo için ⌥-tıklayın"
+          }
+        }
+      }
+    },
+    "Show or hide cell outlines and puncta markers over the image": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Görüntü üzerinde hücre sınırlarını ve noktacık işaretlerini göster veya gizle"
           }
         }
       }
@@ -4098,6 +4388,16 @@
         }
       }
     },
+    "Split Cell": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücreyi Böl"
+          }
+        }
+      }
+    },
     "Split Channels": {
       "localizations": {
         "tr": {
@@ -4278,6 +4578,16 @@
         }
       }
     },
+    "The experiment presets for puncta analysis (list_presets)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noktacık analizi için deney ön ayarları (list_presets)"
+          }
+        }
+      }
+    },
     "The file can’t be found. It may have been moved or deleted.": {
       "localizations": {
         "tr": {
@@ -4334,6 +4644,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Açık .lif dosyaları ve hangisinin önde olduğu (list_documents)"
+          }
+        }
+      }
+    },
+    "The per-cell results table of the analysed series": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analiz edilen serilerin hücre başına sonuç tablosu"
           }
         }
       }
@@ -4548,12 +4868,42 @@
         }
       }
     },
+    "Undo Add Cell": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre Eklemeyi Geri Al"
+          }
+        }
+      }
+    },
+    "Undo Analyze Puncta": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noktacık Analizini Geri Al"
+          }
+        }
+      }
+    },
     "Undo Auto Contrast": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
             "value": "Otomatik Kontrastı Geri Al"
+          }
+        }
+      }
+    },
+    "Undo Change Threshold": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eşik Değişikliğini Geri Al"
           }
         }
       }
@@ -4588,6 +4938,16 @@
         }
       }
     },
+    "Undo Delete Cell": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre Silmeyi Geri Al"
+          }
+        }
+      }
+    },
     "Undo Display Settings Change": {
       "localizations": {
         "tr": {
@@ -4598,12 +4958,32 @@
         }
       }
     },
+    "Undo Edit Cell Outline": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre Sınırı Düzenlemeyi Geri Al"
+          }
+        }
+      }
+    },
     "Undo Gamma Change": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
             "value": "Gama Değişikliğini Geri Al"
+          }
+        }
+      }
+    },
+    "Undo Merge Cells": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre Birleştirmeyi Geri Al"
           }
         }
       }
@@ -4644,6 +5024,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Soloyu Geri Al"
+          }
+        }
+      }
+    },
+    "Undo Split Cell": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre Bölmeyi Geri Al"
           }
         }
       }

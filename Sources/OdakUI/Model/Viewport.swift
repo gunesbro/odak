@@ -144,6 +144,13 @@ public final class ViewportModel: ObservableObject {
         zoom(to: transform.scale * factor, anchor: anchor)
     }
 
+    /// Shows image point `q` at the middle of the view, at the current scale (Reveal in Viewer).
+    public func centre(on q: CGPoint) {
+        guard imageSize.width > 0 else { return }
+        isFitting = false
+        transform = ViewportTransform(scale: transform.scale, center: q).clamped(image: imageSize)
+    }
+
     public func pan(by delta: CGSize) {
         guard imageSize.width > 0 else { return }
         isFitting = false

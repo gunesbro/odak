@@ -1,18 +1,36 @@
 import Foundation
 import LIFKit
+import LIFAnalysis
 import OdakCore
 
 /// Performance probe for a large .lif (see `.github/workflows/perf.yml`). Not part of the app bundle.
 ///
 ///   odak-bench <file.lif>
+///   odak-bench analyze <file.lif> [--series n] [--slice n] [--repeat n]
 ///
 /// Drives the same code the app uses (`LIFFile`, `ViewerState.open`, `OpenDocument.renderCurrent` through
-/// `RenderService`) and prints a Markdown table.
+/// `RenderService`) and prints a Markdown table. `analyze` runs the puncta analysis (`AnalysisService`, the
+/// built-in preset, roles guessed from the channels) on one series (default: every readable series) and slice
+/// (0-based; default: the middle slice) and prints counts and timings — for checks on real data that stays local.
 @main
 enum OdakBench {
     @MainActor static func main() async {
+        let args = Array(CommandLine.arguments.dropFirst())
+        if args.first == "analyze" {
+            do {
+                try await analyze(Array(args.dropFirst()))
+            } catch let error as AnalysisError {
+                FileHandle.standardError.write(Data("odak-bench: \(error.message)\n".utf8))
+                exit(1)
+            } catch {
+                FileHandle.standardError.write(Data("odak-bench: \(error)\n".utf8))
+                exit(1)
+            }
+            return
+        }
         guard CommandLine.arguments.count == 2 else {
-            FileHandle.standardError.write(Data("usage: odak-bench <file.lif>\n".utf8))
+            FileHandle.standardError.write(Data(("usage: odak-bench <file.lif>\n"
+                + "       odak-bench analyze <file.lif> [--series n] [--slice n] [--repeat n]\n").utf8))
             exit(2)
         }
         do {
@@ -118,6 +136,93 @@ enum OdakBench {
         print("| Metric | Value | Target |")
         print("|---|---|---|")
         for (metric, value, target) in rows { print("| \(metric) | \(value) | \(target) |") }
+    }
+
+    // MARK: Analysis
+
+    static func analyze(_ args: [String]) async throws {
+        var path: String?
+        var series: Int?
+        var slice: Int?
+        var repeats = 3
+        var i = 0
+        func value(_ name: String) throws -> Int {
+            guard i + 1 < args.count, let v = Int(args[i + 1]), v >= 0 else {
+                throw AnalysisBenchError("\(name) needs a number (0 or more)")
+            }
+            i += 1
+            return v
+        }
+        while i < args.count {
+            switch args[i] {
+            case "--series": series = try value("--series")
+            case "--slice": slice = try value("--slice")
+            case "--repeat": repeats = try max(1, value("--repeat"))
+            default:
+                guard path == nil, !args[i].hasPrefix("--") else { throw AnalysisBenchError("unexpected \(args[i])") }
+                path = args[i]
+            }
+            i += 1
+        }
+        guard let path else {
+            throw AnalysisBenchError("usage: odak-bench analyze <file.lif> [--series n] [--slice n] [--repeat n]")
+        }
+        var t = now()
+        let file = try LIFFile(url: URL(fileURLWithPath: path))
+        print("File: \(file.url.lastPathComponent) · \(file.series.count) series · parsed in \(ms(since: t))")
+        let preset = AnalysisPreset.tandemLC3
+        let service = AnalysisService()
+        let indices = series.map { [$0] } ?? Array(file.series.indices)
+        print("")
+        print("| Series | Name | Slice | Roles (n/r/g) | Cells | Yellow | Red-only | Black | Y/R | Saturation % | "
+            + "Focus | Full run (best of \(repeats)) | Reclassify |")
+        print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+        for index in indices {
+            guard file.series.indices.contains(index) else { throw AnalysisBenchError("no series \(index)") }
+            let info = file.series[index]
+            if file.unreadable[info.id] != nil {
+                print("| \(index) | \(info.name) | | | unreadable | | | | | | | | |")
+                continue
+            }
+            let z = slice ?? SlicePolicy.middleSlice(depth: info.depth)
+            let roles = preset.resolvedRoles(for: info.channels)
+            let rolesText = [roles.nuclei, roles.red, roles.green].map { $0.map(String.init) ?? "–" }.joined(separator: "/")
+            let job = AnalysisJob(file: file, series: index, z: z, preset: preset, roles: roles)
+            var best = Double.infinity
+            var result: SeriesAnalysis?
+            do {
+                for _ in 0..<repeats {
+                    t = now()
+                    result = try await service.analyze(job)
+                    best = min(best, seconds(since: t))
+                }
+            } catch let error as AnalysisError {
+                print("| \(index) | \(info.name) | \(z + 1) / \(info.depth) | \(rolesText) | \(error.message) | | | | | | | | |")
+                continue
+            }
+            guard let a = result else { continue }
+            t = now()
+            var p = a.parameters
+            p.rThresh *= 1.5
+            _ = try a.reclassified(with: p)
+            let reclassify = seconds(since: t)
+            let c = a.counts()
+            let ratio = ResultsTable.ratio(yellow: c.yellow, red: c.red).map { String(format: "%.2f", $0) } ?? "—"
+            let saturation = a.saturation.keys.sorted().map { String(format: "%.2f", a.saturation[$0] ?? 0) }
+                .joined(separator: " / ")
+            let focus = a.focus.map { String(format: "%.0f %% (best z %d)", $0.relative * 100, $0.bestZ + 1) } ?? "—"
+            print("| \(index) | \(info.name) | \(z + 1) / \(info.depth) | \(rolesText) | \(a.cells.count) | \(c.yellow) | "
+                + "\(c.red) | \(c.black) | \(ratio) | \(saturation) | \(focus) | "
+                + String(format: "%.0f ms", best * 1000) + " | " + String(format: "%.2f ms", reclassify * 1000) + " |")
+        }
+        let mem = memory()
+        print("")
+        print("RSS at end: \(mb(mem.resident)) · footprint \(mb(mem.footprint))")
+    }
+
+    struct AnalysisBenchError: Error, CustomStringConvertible {
+        let description: String
+        init(_ description: String) { self.description = description }
     }
 
     // MARK: Measurements
