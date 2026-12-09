@@ -181,6 +181,16 @@
         }
       }
     },
+    "Analysed with different parameters": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Farklı parametrelerle analiz edildi"
+          }
+        }
+      }
+    },
     "Analysed · %lld cells": {
       "localizations": {
         "tr": {
@@ -297,12 +307,12 @@
         }
       }
     },
-    "Analyze Anyway": {
+    "Batch analysis · slice %lld": {
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Yine de Analiz Et"
+            "value": "Toplu analiz · kesit %lld"
           }
         }
       }
@@ -363,16 +373,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Hücreler"
-          }
-        }
-      }
-    },
-    "Cells %lld · Yellow %lld · Red-only %lld · Black %lld": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hücre %lld · Sarı %lld · Yalnız kırmızı %lld · Siyah %lld"
           }
         }
       }
@@ -683,6 +683,16 @@
         }
       }
     },
+    "Fill the parameters with the ones this series was analysed with": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parametreleri bu serinin analiz edildiği değerlerle doldur"
+          }
+        }
+      }
+    },
     "Finding cells automatically needs a nuclear channel. Mark the cells by hand instead.": {
       "localizations": {
         "tr": {
@@ -769,6 +779,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dosya bir kenara alındı ve yerleşik hazır ayar kullanılıyor. Kaydetmek yeni bir dosya oluşturur."
+          }
+        }
+      }
+    },
+    "Keep This Result": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu Sonucu Koru"
           }
         }
       }
@@ -1113,6 +1133,16 @@
         }
       }
     },
+    "Show Progress": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "İlerlemeyi Göster"
+          }
+        }
+      }
+    },
     "Show Saturated Pixels": {
       "localizations": {
         "tr": {
@@ -1149,6 +1179,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Yalnız kırmızı noktaları göster"
+          }
+        }
+      }
+    },
+    "Show the batch analysis’ progress": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toplu analizin ilerlemesini göster"
           }
         }
       }
@@ -1199,6 +1239,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Kesit %lld odak dışı görünüyor"
+          }
+        }
+      }
+    },
+    "Slice %lld looks out of focus (%@ of the stack’s best)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kesit %lld odak dışı görünüyor (yığının en iyisinin %@’i)"
           }
         }
       }
@@ -1293,6 +1343,16 @@
         }
       }
     },
+    "The channel roles changed since this run. Analyze again to update it.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kanal rolleri bu çalıştırmadan sonra değişti. Güncellemek için yeniden analiz edin."
+          }
+        }
+      }
+    },
     "The copy starts with these parameters; confirm its red/green threshold again.": {
       "localizations": {
         "tr": {
@@ -1309,16 +1369,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Çekirdek, mRFP ve GFP kanalları farklı olmalı."
-          }
-        }
-      }
-    },
-    "The parameters or roles changed since this run. Analyze again to update it.": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bu çalıştırmadan sonra parametreler veya roller değişti. Güncellemek için yeniden analiz edin."
           }
         }
       }
@@ -1373,6 +1423,16 @@
         }
       }
     },
+    "This series was analysed with other parameters than the ones above.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu seri, yukarıdakilerden farklı parametrelerle analiz edildi."
+          }
+        }
+      }
+    },
     "This slice looks out of focus": {
       "localizations": {
         "tr": {
@@ -1409,6 +1469,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "İki rol aynı kanalı kullanıyor"
+          }
+        }
+      }
+    },
+    "Use This Series’ Parameters": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu Serinin Parametrelerini Kullan"
           }
         }
       }

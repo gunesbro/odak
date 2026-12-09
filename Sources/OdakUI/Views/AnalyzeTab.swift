@@ -72,13 +72,17 @@ struct AnalyzeTab: View {
 
     private var rolesCard: some View {
         AnalyzeCard {
-            HStack(spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 AnalyzeHeader(l10n["CHANNEL ROLES"])
+                    .layoutPriority(1)
                 Spacer(minLength: 4)
                 if analysis.rolesAreGuessed(series) {
+                    // Wraps instead of truncating in the 320 pt inspector (and in Turkish).
                     Text(l10n["Guessed from names and colours"])
                         .analyzeCaption()
-                        .lineLimit(1)
+                        .multilineTextAlignment(.trailing)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             roleRow(.nuclei, l10n["Nuclei"], help: l10n["Channel used to find nuclei, which seed the cells"])
@@ -178,22 +182,26 @@ struct AnalyzeTab: View {
     private var presetCard: some View {
         AnalyzeCard(spacing: 6) {
             HStack(spacing: 4) {
+                // The heading keeps the other headings' grey: the links' accent style is applied to them alone.
                 AnalyzeHeader(l10n["PRESET"])
                     .help(l10n["Experiment preset: parameters and channel roles, saved for images taken with the same settings"])
                 Spacer(minLength: 4)
-                Button(l10n["Save"]) { analysis.savePreset() }
-                    .disabled(!analysis.presetIsEdited || analysis.draftParameters == nil)
-                    .help(l10n["Save these parameters and roles in the preset"])
-                Button(l10n["Duplicate…"]) {
-                    duplicateName = l10n.format("%@ copy", analysis.presetName)
-                    duplicating = true
+                HStack(spacing: 8) {
+                    Button(l10n["Save"]) { analysis.savePreset() }
+                        .disabled(!analysis.presetIsEdited || analysis.draftParameters == nil)
+                        .help(l10n["Save these parameters and roles in the preset"])
+                    Divider().frame(height: 11)
+                    Button(l10n["Duplicate…"]) {
+                        duplicateName = l10n.format("%@ copy", analysis.presetName)
+                        duplicating = true
+                    }
+                    .disabled(analysis.draftParameters == nil)
+                    .help(l10n["Save these parameters as a new preset"])
                 }
-                .disabled(analysis.draftParameters == nil)
-                .help(l10n["Save these parameters as a new preset"])
+                .buttonStyle(.borderless)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color.accentColor)
             }
-            .buttonStyle(.borderless)
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(Color.accentColor)
             Picker(l10n["Preset"], selection: Binding(get: { analysis.presetName },
                                                       set: { analysis.selectPreset($0) })) {
                 ForEach(analysis.presets) { preset in
@@ -257,7 +265,7 @@ struct AnalyzeTab: View {
                 .font(.system(size: 12))
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            ParameterHelpButton(field: field) { model.showMethodsSheet() }
+            ParameterHelpButton(field: field, onMethods: document.analyses.isEmpty ? nil : { model.showMethodsSheet() })
             if field == .ratio { RatioHelperButton(helper: analysis.ratioHelper, window: model) }
             TextField(title, text: Binding(get: { analysis.text(field) }, set: { analysis.setText($0, for: field) }))
                 .textFieldStyle(.roundedBorder)
@@ -293,7 +301,22 @@ struct AnalyzeTab: View {
 
     @ViewBuilder
     private func runControls(_ blocker: AnalyzeBlocker?) -> some View {
-        if analysis.isRunning(series) {
+        if analysis.currentRun == nil, let item = batchItem, item.status == .running {
+            // The batch is analysing this series: its slice, and its progress instead of a Cancel that would knock
+            // the series out of the batch.
+            let slice = (item.slice ?? document.z) + 1
+            HStack(spacing: 8) {
+                ProgressView().progressViewStyle(.linear).controlSize(.small)
+                Text(l10n.format("Batch analysis · slice %lld", slice)).font(.system(size: 12)).lineLimit(1)
+                Spacer(minLength: 4)
+                Button(l10n["Show Progress"]) { model.batchAnalysis.showProgress = true }
+                    .controlSize(.small)
+                    .help(l10n["Show the batch analysis’ progress"])
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(l10n.format("Batch analysis · slice %lld", slice))
+            .padding(.horizontal, 2)
+        } else if analysis.isRunning(series) {
             let run = analysis.currentRun
             let slice = (run?.z ?? document.z) + 1
             VStack(alignment: .leading, spacing: 6) {
@@ -336,6 +359,11 @@ struct AnalyzeTab: View {
         }
     }
 
+    /// The running batch analysis' item for the series on screen, if a batch of this document has it.
+    private var batchItem: BatchAnalysisItem? {
+        model.jobs.runningAnalysis(of: document.id)?.item(for: series)
+    }
+
     @ViewBuilder
     private var errorBanner: some View {
         if let error = analysis.currentFailure?.error {
@@ -361,16 +389,7 @@ struct AnalyzeTab: View {
     @ViewBuilder
     private var resultSection: some View {
         if let result = document.analysis(for: series) {
-            let warnings = analysis.warnings(for: series)
-            if warnings.contains(.noPuncta) {
-                let c = result.counts()
-                Text(l10n.format("Cells %lld · Yellow %lld · Red-only %lld · Black %lld", result.cells.count,
-                                 c.yellow, c.red, c.black))
-                    .font(.system(size: 11).monospaced())
-                    .foregroundStyle(.secondary)
-            } else {
-                AnyView(lastRunCard(result, warnings: warnings))
-            }
+            AnyView(lastRunCard(result))
         }
     }
 
@@ -421,9 +440,12 @@ struct AnalyzeTab: View {
                         analysis.analyze()
                     }
                     .buttonStyle(.borderedProminent)
+                    // It analyses right away: not while Analyze can't run (it would only switch slices).
+                    .disabled(analysis.blocker != nil)
                     .help(l10n["Shows the sharpest slice and analyses it"])
                 }
-                Button(l10n["Analyze Anyway"]) {
+                // Owner ruling R2: keeps the result; only the banner hides, the warning stays on the result.
+                Button(l10n["Keep This Result"]) {
                     for warning in warnings where warning == .noPuncta || Self.isFocus(warning) {
                         analysis.dismissWarning(warning, series: result.series)
                     }
@@ -439,16 +461,32 @@ struct AnalyzeTab: View {
         return false
     }
 
-    private func lastRunCard(_ result: SeriesAnalysis, warnings: [AnalysisWarning]) -> some View {
+    /// The result's lasting warnings (saturated channel, low focus) as one tooltip line each; they stay after the
+    /// banner was put aside (owner ruling R2).
+    private func lastingWarnings(_ result: SeriesAnalysis) -> [String] {
+        result.warnings.compactMap { warning -> String? in
+            switch warning {
+            case let .saturated(channel, percent):
+                return l10n.format("%@ saturated %@ — see warning",
+                                   AnalysisText.channelRoleName(channel, roles: result.roles, l10n: l10n),
+                                   AnalysisText.percent(percent, l10n: l10n))
+            case let .outOfFocus(relative, _):
+                return l10n.format("Slice %lld looks out of focus (%@ of the stack’s best)", result.z + 1,
+                                   AnalysisText.wholePercent(relative, l10n: l10n))
+            case .noCells, .noPuncta:
+                return nil
+            }
+        }
+    }
+
+    private func lastRunCard(_ result: SeriesAnalysis) -> some View {
         let counts = result.counts()
-        let saturated = warnings.first { if case .saturated = $0 { return true }; return false }
+        let lasting = lastingWarnings(result)
         return AnalyzeCard {
             HStack(spacing: 6) {
                 AnalyzeHeader(l10n["LAST RUN"])
-                if case let .saturated(channel, percent)? = saturated {
-                    let tip = l10n.format("%@ saturated %@ — see warning",
-                                          AnalysisText.channelRoleName(channel, roles: result.roles, l10n: l10n),
-                                          AnalysisText.percent(percent, l10n: l10n))
+                if !lasting.isEmpty {
+                    let tip = lasting.joined(separator: "\n")
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 10))
                         .foregroundStyle(Color.orange)
@@ -462,12 +500,31 @@ struct AnalyzeTab: View {
                         .padding(.vertical, 1)
                         .foregroundStyle(Color.orange)
                         .background(Color.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 4))
-                        .help(l10n["The parameters or roles changed since this run. Analyze again to update it."])
+                        .help(l10n["The channel roles changed since this run. Analyze again to update it."])
                 }
                 Spacer(minLength: 4)
                 LastRunCaption(editing: analysis.editing,
                                fallback: l10n.format("%@ · slice %lld", result.date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(l10n.locale)),
                                                      result.z + 1))
+            }
+            if analysis.parametersDiffer(series) {
+                // Owner ruling R4: the working parameters stay per window; a series analysed with others says so.
+                HStack(spacing: 6) {
+                    Text(l10n["Analysed with different parameters"])
+                        .font(.system(size: 10, weight: .medium))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .foregroundStyle(Color.orange)
+                        .background(Color.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 4))
+                        .lineLimit(1)
+                        .help(l10n["This series was analysed with other parameters than the ones above."])
+                    Spacer(minLength: 4)
+                    Button(l10n["Use This Series’ Parameters"]) { analysis.useSeriesParameters() }
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 11))
+                        .lineLimit(1)
+                        .help(l10n["Fill the parameters with the ones this series was analysed with"])
+                }
             }
             HStack(alignment: .top, spacing: 6) {
                 AnalyzeStat(value: result.cells.count, title: l10n["Cells (count)"], swatch: nil, help: nil)
@@ -654,7 +711,8 @@ struct AnalyzeStat: View {
 /// ⓘ after a parameter: the tooltip names the technical parameter; a click shows the longer help.
 struct ParameterHelpButton: View {
     let field: AnalysisParameterField
-    let onMethods: () -> Void
+    /// Opens the methods sheet; nil (no link) before any analysis, when the sheet has nothing to describe.
+    let onMethods: (() -> Void)?
     @State private var shown = false
     @Environment(\.l10n) private var l10n
 
@@ -679,12 +737,14 @@ struct ParameterHelpButton: View {
                 HStack(spacing: 8) {
                     Text(AnalysisText.defaultLine(field, l10n: l10n)).font(.system(size: 11)).foregroundStyle(.secondary)
                     Spacer(minLength: 4)
-                    Button(l10n["Methods…"]) {
-                        shown = false
-                        onMethods()
+                    if let onMethods {
+                        Button(l10n["Methods…"]) {
+                            shown = false
+                            onMethods()
+                        }
+                        .buttonStyle(.link)
+                        .font(.system(size: 11))
                     }
-                    .buttonStyle(.link)
-                    .font(.system(size: 11))
                 }
             }
             .padding(14)

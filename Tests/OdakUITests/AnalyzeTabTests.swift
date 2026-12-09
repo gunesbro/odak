@@ -244,14 +244,15 @@ final class AnalyzeTabTests: XCTestCase {
         XCTAssertEqual(doc.analysis(for: 0)?.parameters.rThresh, 1.2, "the tuned threshold is kept")
         XCTAssertEqual(doc.analysis(for: 0)?.cells, first.cells, "counted again in the same cells")
 
-        // Live preview off: edits only mark the last run as out of date.
+        // Live preview off: edits only tag the last run as made with other parameters (owner ruling R4).
         a.livePreview = false
         a.setValue(3, for: .sensitivity)
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(doc.analysis(for: 0)?.parameters.peakNstd, 2)
-        XCTAssertTrue(a.isStale(0))
+        XCTAssertTrue(a.parametersDiffer(0))
+        XCTAssertFalse(a.isStale(0), "\"Out of date\" is for roles and slices")
         a.setValue(2, for: .sensitivity)
-        XCTAssertFalse(a.isStale(0))
+        XCTAssertFalse(a.parametersDiffer(0))
         await close(model)
     }
 
@@ -388,6 +389,15 @@ final class AnalyzeTabTests: XCTestCase {
         XCTAssertTrue(warnings.contains { if case .outOfFocus(_, 1) = $0 { return true }; return false }, "\(warnings)")
         a.dismissWarning(.noPuncta, series: 0)
         XCTAssertFalse(a.warnings(for: 0).contains(.noPuncta))
+        // Owner ruling R2: "Keep This Result" hides the banner only; the low-focus warning stays on the result.
+        for warning in warnings { a.dismissWarning(warning, series: 0) }
+        XCTAssertTrue(a.warnings(for: 0).isEmpty)
+        let kept = try XCTUnwrap(doc.analysis(for: 0))
+        XCTAssertTrue(kept.warnings.contains { if case .outOfFocus = $0 { return true }; return false })
+        let lines = ResultsOutlineController.warningLines(kept, l10n: L10n(code: "en"))
+        XCTAssertTrue(lines.contains { $0.hasPrefix("Slice 1 looks out of focus (") }, "\(lines)")
+        XCTAssertTrue(MethodsText.paragraph(for: kept).contains("had a low focus score"))
+        XCTAssertEqual(L10n(code: "tr")["Keep This Result"], "Bu Sonucu Koru")
 
         model.setZ(1)
         a.setValue(2, for: .sensitivity)
@@ -395,6 +405,106 @@ final class AnalyzeTabTests: XCTestCase {
         XCTAssertTrue(a.warnings(for: 0).contains { if case .saturated(2, _) = $0 { return true }; return false },
                       "\(a.warnings(for: 0))")
         await close(model)
+    }
+
+    // MARK: Final review fixes
+
+    /// UI I1: with several series selected the batch panel's preset is for the batch; live preview never recounts
+    /// the series still on the canvas.
+    @MainActor
+    func testNoLivePreviewInMultiSelect() async throws {
+        let (model, doc) = try await open(LC3Sample.Options(), more: [LC3Sample.Options()])
+        let a = model.analysis
+        a.liveDelay = .milliseconds(10)
+        _ = try await analyzeAndWait(model, doc)
+        model.setSelection([0, 1])
+        XCTAssertTrue(model.isMultiSelect)
+        let revision = doc.analysisRevision
+        a.setValue(3, for: .ratio)
+        a.selectPreset("Test LC3")
+        a.setValue(0.6, for: .spotSize)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(a.lastLiveAction)
+        XCTAssertEqual(doc.analysisRevision, revision)
+        XCTAssertFalse(doc.analysesRunning.contains(0))
+        await close(model)
+    }
+
+    /// Owner ruling R4: the working parameters belong to the window: another series never overwrites them; a series
+    /// analysed with others is tagged, and "Use This Series' Parameters" loads its own without counting again.
+    @MainActor
+    func testWorkingParametersPersistAcrossSeries() async throws {
+        let (model, doc) = try await open(LC3Sample.Options(), more: [LC3Sample.Options()])
+        let a = model.analysis
+        let first = try await analyzeAndWait(model, doc)
+        a.livePreview = false
+        a.setValue(3, for: .ratio)
+        XCTAssertTrue(a.parametersDiffer(0))
+        model.setSelection([1])
+        try await Task.sleep(for: .milliseconds(100))
+        model.setSelection([0])
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(a.text(.ratio), "3.00", "never silently overwritten by the series' own parameters")
+        XCTAssertTrue(a.parametersDiffer(0))
+        let revision = doc.analysisRevision
+        a.livePreview = true
+        a.useSeriesParameters()
+        XCTAssertEqual(a.draftParameters, first.parameters)
+        XCTAssertFalse(a.parametersDiffer(0))
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(doc.analysisRevision, revision, "nothing is counted again")
+        XCTAssertEqual(L10n(code: "tr")["Use This Series’ Parameters"], "Bu Serinin Parametrelerini Kullan")
+        await close(model)
+    }
+
+    /// UI I2: Reveal in Viewer selects the cell and centres the view on it once the series' overlay is built.
+    @MainActor
+    func testRevealInViewerSelectsAndCentresTheCell() async throws {
+        let (model, doc) = try await open(LC3Sample.Options(), more: [LC3Sample.Options()])
+        let first = try await analyzeAndWait(model, doc)
+        let target = try XCTUnwrap(first.cells.last)
+        model.setSelection([1])
+        try await waitUntil("series 1") { model.analysis.overlay.series == 1 }
+        model.viewport.zoom(to: 4, anchor: .zero)
+        model.revealCell(document: doc.id, series: 0, cell: target.id)
+        try await waitUntil("the selection") { model.analysis.editing.selection == [target.id] }
+        XCTAssertEqual(doc.selectedSeries, 0)
+        XCTAssertTrue(model.analysis.overlay.visible)
+        XCTAssertNil(model.analysis.pendingReveal)
+        if model.viewport.imageSize.width > 0 {
+            let box = target.bounds
+            XCTAssertEqual(model.viewport.transform.center.x, CGFloat(box.minX + box.maxX) / 2, accuracy: 0.5)
+            XCTAssertEqual(model.viewport.transform.center.y, CGFloat(box.minY + box.maxY) / 2, accuracy: 0.5)
+        }
+        await close(model)
+    }
+
+    /// UI I3: the ratio helper reverts on its own series when another series is shown or the window closes.
+    @MainActor
+    func testRatioHelperCancelsOnSeriesChangeAndClose() async throws {
+        let (model, doc) = try await open(LC3Sample.Options(), more: [LC3Sample.Options()])
+        let a = model.analysis
+        let first = try await analyzeAndWait(model, doc)
+        let helper = a.ratioHelper
+        model.showRatioHelper()
+        try await waitUntil("the helper") { helper.isPresented }
+        helper.setThreshold(3)
+        XCTAssertEqual(doc.analysis(for: 0)?.parameters.rThresh, 3)
+        model.setSelection([1])
+        try await waitUntil("the helper to cancel") { !helper.isPresented }
+        XCTAssertEqual(doc.analysis(for: 0)?.parameters.rThresh, first.parameters.rThresh, "reverted on series 0")
+        XCTAssertNil(doc.analysis(for: 1), "nothing leaked to series 1")
+        XCTAssertEqual(a.text(.ratio), "2.00")
+
+        model.setSelection([0])
+        try await waitUntil("series 0") { doc.selectedSeries == 0 }
+        model.showRatioHelper()
+        try await waitUntil("the helper") { helper.isPresented }
+        helper.setThreshold(4)
+        XCTAssertEqual(doc.analysis(for: 0)?.parameters.rThresh, 4)
+        await close(model)
+        XCTAssertFalse(helper.isPresented)
+        XCTAssertEqual(doc.analysis(for: 0)?.parameters.rThresh, first.parameters.rThresh, "reverted on close")
     }
 
     // MARK: Overlay geometry

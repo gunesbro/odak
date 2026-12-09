@@ -299,7 +299,9 @@ struct AnalysisTooltip: View {
             TooltipRow(kind: nil, title: l10n["Total"], value: "\(cell.total)")
             TooltipRow(kind: nil, title: l10n["Yellow / red"], value: AnalysisText.ratio(cell.ratio, l10n: l10n))
             if !state.editing {
-                Text(l10n["Click to select · double-click to edit outline"]).analyzeCaption().padding(.top, 3)
+                // In split view a double-click opens the tile, so the hint says only what a click does there.
+                Text(tileCount == nil ? l10n["Click to select · double-click to edit outline"] : l10n["Click to select"])
+                    .analyzeCaption().padding(.top, 3)
             }
         }
         .font(.system(size: 12))
@@ -433,7 +435,7 @@ struct AnalysisCanvasChips: View {
                 if let data = state.data {
                     VStack(alignment: .leading, spacing: 8) {
                         AnalysisLegend(state: state, data: data)
-                        AnalysisWarningChips(model: model, document: document)
+                        AnalysisWarningChips(document: document)
                     }
                 }
             case .otherSlice(let z):
@@ -519,17 +521,19 @@ private struct LegendToggle: View {
     }
 }
 
-/// "Saturated · mRFP 3.2 %  S" and "⚠ Slice 1 / 8 · 14 %" over the canvas while the analysed slice is shown.
+/// "Saturated · mRFP 3.2 %  S" and "⚠ Slice 1 / 8 · 14 %" over the canvas while the analysed slice is shown. Every
+/// warning of the result, also after its banner was put aside (owner ruling R2). Observes the document only, so
+/// progress ticks and parameter edits never redraw it.
 struct AnalysisWarningChips: View {
-    @ObservedObject var model: AnalysisModel
     @ObservedObject var document: OpenDocument
     @Environment(\.l10n) private var l10n
 
     var body: some View {
         let series = document.selectedSeries
-        let roles = document.analysis(for: series)?.roles ?? ChannelRoles()
+        let analysis = document.analysis(for: series)
+        let roles = analysis?.roles ?? ChannelRoles()
         HStack(spacing: 8) {
-            ForEach(Array(model.warnings(for: series).enumerated()), id: \.offset) { _, warning in
+            ForEach(Array((analysis?.warnings ?? []).enumerated()), id: \.offset) { _, warning in
                 switch warning {
                 case let .saturated(channel, percent):
                     CanvasChip(text: l10n.format("Saturated · %@ %@",

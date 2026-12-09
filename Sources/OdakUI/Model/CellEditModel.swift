@@ -93,7 +93,8 @@ final class CellEditModel: ObservableObject, CanvasEditing {
     private var splitTarget: Int?
     /// Where the current press started (image coordinates): the Add tool ignores a press that was dragged.
     private var pressPoint: CGPoint?
-    private var series: Int?
+    /// The series this model last saw on screen (its selection belongs to it).
+    private(set) var series: Int?
 
     var document: OpenDocument? { analysis?.document }
 
@@ -131,6 +132,8 @@ final class CellEditModel: ObservableObject, CanvasEditing {
             series = doc.selectedSeries
             end()
             setSelection([])
+            // A Reveal in Viewer waiting for this switch selects its cell now (if the overlay is ready).
+            analysis?.applyPendingReveal()
             return
         }
         // From the document itself: the overlay's placement may not have caught up yet.

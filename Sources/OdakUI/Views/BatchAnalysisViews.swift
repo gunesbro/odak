@@ -18,6 +18,17 @@ struct BatchAnalyzePanel: View {
     @ObservedObject var center: BatchJobCenter
     @Environment(\.l10n) private var l10n
 
+    /// "Spot size 0.10 µm · sensitivity 2.0 SD · dim cutoff 1.0 SD · red/green 2.00", marked when it differs from
+    /// the preset.
+    private func parametersLine(_ p: PunctaParameters, edited: Bool) -> String {
+        func text(_ field: AnalysisParameterField) -> String {
+            field.text(field.value(in: p)).replacingOccurrences(of: ".", with: l10n.locale.decimalSeparator ?? ".")
+        }
+        let line = l10n.format("Spot size %@ µm · sensitivity %@ SD · dim cutoff %@ SD · red/green %@",
+                               text(.spotSize), text(.sensitivity), text(.dimCutoff), text(.ratio))
+        return edited ? line + " " + l10n["(edited)"] : line
+    }
+
     var body: some View {
         let list = batch.series(window)
         let blocker = batch.blocker(window)
@@ -44,6 +55,11 @@ struct BatchAnalyzePanel: View {
                 .accessibilityLabel(l10n["Preset"])
                 if let field = analysis.parameterProblem {
                     Text(AnalysisText.rangeMessage(field, l10n: l10n)).font(.system(size: 11)).foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if let p = analysis.draftParameters {
+                    // Owner ruling R4: the batch runs with exactly these, the window's working parameters.
+                    Text(parametersLine(p, edited: p != analysis.preset.puncta))
+                        .analyzeCaption()
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

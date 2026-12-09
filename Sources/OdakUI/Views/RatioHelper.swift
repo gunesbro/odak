@@ -196,12 +196,16 @@ final class RatioHelperModel: ObservableObject {
     @Published private(set) var preview: RatioPreview?
     @Published private(set) var previewState = PreviewState.empty
     weak var analysis: AnalysisModel?
+    /// The document the helper opened on: Cancel reverts there even after the window moved on (UI I3).
+    private weak var document: OpenDocument?
 
     /// The macro's default, for Reset.
     static let defaultThreshold = 2.0
 
     private var previewTask: Task<Void, Never>?
     private var watch: AnyCancellable?
+    /// Another series, slice or projection on screen cancels the helper.
+    private var viewWatch: Set<AnyCancellable> = []
     /// The cells and spot count the histogram and preview show (a new run while open rebuilds them).
     private var shownCells: [CellRecord] = []
     private var shownSpots = 0
@@ -227,6 +231,7 @@ final class RatioHelperModel: ObservableObject {
     /// Reads the series' current analysis (after a run, the one that just finished) and starts building the preview.
     func prepare() {
         guard let analysis, let doc = analysis.document else { return }
+        document = doc
         series = doc.selectedSeries
         let current = doc.analysis(for: series)
         hasAnalysis = current != nil
@@ -242,6 +247,34 @@ final class RatioHelperModel: ObservableObject {
         watch = doc.$analyses.sink { [weak self] _ in
             Task { @MainActor [weak self] in self?.analysisChanged() }
         }
+        // The helper belongs to the series and slice it opened on: moving away cancels it (reverting its threshold).
+        viewWatch = []
+        let z = doc.z, projection = doc.projection, opened = series
+        doc.$selectedSeries.dropFirst().sink { [weak self] value in
+            if value != opened { self?.cancelSoon() }
+        }.store(in: &viewWatch)
+        doc.$z.dropFirst().sink { [weak self] value in
+            if value != z { self?.cancelSoon() }
+        }.store(in: &viewWatch)
+        doc.$projection.dropFirst().sink { [weak self] value in
+            if value != projection { self?.cancelSoon() }
+        }.store(in: &viewWatch)
+    }
+
+    /// The publishers fire before the value is stored: cancel on the next main-actor turn.
+    nonisolated private func cancelSoon() {
+        Task { @MainActor [weak self] in
+            guard let self, !self.finished else { return }
+            self.cancel()
+        }
+    }
+
+    /// The window closes or loads another file: Cancel if the helper is open, while its document is still known.
+    func close() {
+        if !finished { cancel() }
+        isPresented = false
+        viewWatch = []
+        watch = nil
     }
 
     private func show(_ current: SeriesAnalysis?, doc: OpenDocument) {
@@ -269,7 +302,7 @@ final class RatioHelperModel: ObservableObject {
 
     /// Another run or a cell edit while the helper is open: show its puncta and cells.
     private func analysisChanged() {
-        guard !finished, let doc = analysis?.document, doc.selectedSeries == series,
+        guard !finished, let doc = document, doc.selectedSeries == series,
               let current = doc.analysis(for: series),
               current.cells != shownCells || current.spots.count != shownSpots else { return }
         show(current, doc: doc)
@@ -285,15 +318,18 @@ final class RatioHelperModel: ObservableObject {
 
     func reset() { setThreshold(Self.defaultThreshold) }
 
+    /// Re-classifies the helper's own series (whatever is on screen now); the Analyze tab's field follows, through
+    /// live preview only while that series is on screen, so the value is never carried to another series.
     private func apply(_ value: Double) {
-        guard let analysis else { return }
-        if let doc = analysis.document, doc.selectedSeries == series, let current = doc.analysis(for: series) {
+        guard let doc = document else { return }
+        if let current = doc.analysis(for: series) {
             var p = current.parameters
             p.rThresh = value
             if p != current.parameters { madeStep = true }
             _ = try? doc.reclassify(series: series, parameters: p)
         }
-        analysis.setValue(value, for: .ratio)
+        // The field follows quietly when another series is on screen (live preview must not carry it there).
+        analysis?.setValue(value, for: .ratio, live: doc.selectedSeries == series && !doc.isClosed)
     }
 
     /// Confirm needs puncta to judge the threshold by.
@@ -304,6 +340,7 @@ final class RatioHelperModel: ObservableObject {
         guard let analysis, canConfirm else { return }
         finished = true
         watch = nil
+        viewWatch = []
         analysis.presetStore.confirmRThreshold(threshold, forPreset: presetName)
         analysis.reloadPresets()
         isPresented = false
@@ -313,6 +350,7 @@ final class RatioHelperModel: ObservableObject {
     func cancel() {
         finished = true
         watch = nil
+        viewWatch = []
         revert()
         isPresented = false
     }
@@ -322,17 +360,18 @@ final class RatioHelperModel: ObservableObject {
         guard !finished else { return }
         finished = true
         watch = nil
+        viewWatch = []
         revert()
     }
 
     private func revert() {
         guard threshold != original || madeStep else { return }
         threshold = original
-        if madeStep, openUndo != .changeThreshold, let doc = analysis?.document, doc.selectedSeries == series,
+        if madeStep, openUndo != .changeThreshold, let doc = document, doc.selectedSeries == series,
            doc.undoAction == .changeThreshold {
             // The helper's own step (re-classifications coalesce into one): undo it.
             _ = doc.undo()
-            analysis?.setValue(original, for: .ratio)
+            analysis?.setValue(original, for: .ratio, live: !doc.isClosed)
         } else {
             apply(original)
         }
