@@ -427,6 +427,15 @@ public actor AnalysisService {
                                     localBits: new.localBits)
             affected = [id]
             edits.outlinesEdited += 1
+        case let .reshape(id, from, to):
+            guard ids.contains(id) else { throw AnalysisError.unknownCell(id) }
+            let old = Segmentation.cellFromPolygon(line(from), width: base.width, height: base.height, id: 0)
+            let new = Segmentation.cellFromPolygon(line(to), width: base.width, height: base.height, id: 0)
+            let reshaped = CellEdit.reshape(id, from: old, to: new, in: masks)
+            guard reshaped != masks else { return base }
+            masks = reshaped
+            affected = [id]
+            edits.outlinesEdited += 1
         }
         if isCancelled() { throw CancellationError() }
 

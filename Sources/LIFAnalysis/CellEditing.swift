@@ -156,6 +156,44 @@ public enum CellEdit {
         return result
     }
 
+    /// Moves part of a cell's outline (a dragged handle): pixels inside `old` but not `new` leave the cell, pixels
+    /// inside `new` but not `old` join it unless another cell has them. Pixels in both shapes or in neither are
+    /// untouched, so only the region between the two shapes changes: holes, other components and the exact
+    /// boundary elsewhere stay. Unknown id, no change or an empty result → unchanged.
+    public static func reshape(_ id: Int, from old: CellMask, to new: CellMask, in cells: [CellMask]) -> [CellMask] {
+        guard let index = cells.firstIndex(where: { $0.id == id }) else { return cells }
+        let cell = cells[index]
+        var box = cell.bounds
+        for shape in [old, new] where !shape.bounds.isEmpty {
+            box = box.isEmpty ? shape.bounds
+                : PixelRect(minX: min(box.minX, shape.bounds.minX), minY: min(box.minY, shape.bounds.minY),
+                            maxX: max(box.maxX, shape.bounds.maxX), maxY: max(box.maxY, shape.bounds.maxY))
+        }
+        guard !box.isEmpty else { return cells }
+        let others = cells.filter { o in
+            o.id != id && o.bounds.minX < box.maxX && box.minX < o.bounds.maxX && o.bounds.minY < box.maxY
+                && box.minY < o.bounds.maxY
+        }
+        var local = [Bool](repeating: false, count: box.width * box.height)
+        for y in box.minY..<box.maxY {
+            for x in box.minX..<box.maxX {
+                let inOld = old.contains(x: x, y: y), inNew = new.contains(x: x, y: y)
+                var on = cell.contains(x: x, y: y)
+                if inOld && !inNew {
+                    on = false
+                } else if inNew && !inOld && !on {
+                    on = !others.contains { $0.contains(x: x, y: y) }
+                }
+                if on { local[(y - box.minY) * box.width + (x - box.minX)] = true }
+            }
+        }
+        let reshaped = CellMask(id: id, width: cell.width, height: cell.height, bounds: box, localBits: local)
+        guard reshaped.area > 0, reshaped != cell else { return cells }
+        var result = cells
+        result[index] = reshaped
+        return result
+    }
+
     /// Adds a cell (e.g. from `Segmentation.cellFromClick` or `cellFromPolygon`): pixels already in other cells
     /// stay theirs, and the new cell always gets the id max(existing) + 1 (the passed cell's id is ignored).
     /// An empty remainder → unchanged.

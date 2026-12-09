@@ -85,12 +85,14 @@ final class CellEditModel: ObservableObject, CanvasEditing {
     /// Handles are grabbed within this many points.
     static let grabRadius: CGFloat = 7
     /// A selected cell's outline gets at most this many handles.
-    static let maxHandles = 24
+    static let maxHandles = CellEditGeometry.maxHandles
 
     private var subscriptions: Set<AnyCancellable> = []
     private var toastTask: Task<Void, Never>?
     /// The cell a split line cuts (the selected one, else the first cell the line meets).
     private var splitTarget: Int?
+    /// Where the current press started (image coordinates): the Add tool ignores a press that was dragged.
+    private var pressPoint: CGPoint?
     private var series: Int?
 
     var document: OpenDocument? { analysis?.document }
@@ -225,7 +227,7 @@ final class CellEditModel: ObservableObject, CanvasEditing {
         var handles: [CGPoint] = []
         if isActive, selection.count == 1, let data = analysis?.overlay.data,
            let index = data.cells.firstIndex(where: { $0.id == selection[0] }) {
-            handles = CellEditGeometry.handles(data.outlines[index], maximum: Self.maxHandles)
+            handles = data.geometry.shapes[index].handles
         }
         if sketch.dragging != nil { sketch.dragging = nil }
         if sketch.handles != handles { sketch.handles = handles }
@@ -233,14 +235,19 @@ final class CellEditModel: ObservableObject, CanvasEditing {
 
     // MARK: Edits
 
+    /// The selection is updated as the edit is sent, so a second ⌫ before it finishes cannot repeat it.
     func deleteSelected() {
         guard !selection.isEmpty else { return }
-        run(.delete(Set(selection)))
+        let ids = Set(selection)
+        setSelection([])
+        run(.delete(ids))
     }
 
     func mergeSelected() {
-        guard selection.count >= 2 else { return }
-        run(.merge(Set(selection)))
+        guard selection.count >= 2, let keep = selection.min() else { return }
+        let ids = Set(selection)
+        setSelection([keep])
+        run(.merge(ids))
     }
 
     /// Split Cell: the split tool, for the selected cell.
@@ -291,7 +298,7 @@ final class CellEditModel: ObservableObject, CanvasEditing {
         case .addByClick, .addOutline:
             if let id = added.first { setSelection([id]) }
             message = .added(added.first ?? 0)
-        case .redraw(let id, _):
+        case .redraw(let id, _), .reshape(let id, _, _):
             message = .outline(id)
         }
         return CellEditToast(message: message, undo: op.undoAction, revision: revision)
@@ -335,7 +342,8 @@ final class CellEditModel: ObservableObject, CanvasEditing {
             // Viewing: click selects, double-click on a cell starts editing it.
             guard analysis.overlay.isShown else { return false }
             if phase == .click, clickCount == 1 { select(at: q, extend: extend) }
-            if phase == .down, clickCount == 2, let id = cellID(at: q) {
+            // In split view a double-click keeps opening the tile (Track B); editing starts from the menu or tab.
+            if phase == .down, clickCount == 2, !isSplitView, let id = cellID(at: q) {
                 setSelection([id])
                 begin(tool: .select)
                 return true
@@ -346,10 +354,18 @@ final class CellEditModel: ObservableObject, CanvasEditing {
         case .shown, .none: break
         case .otherSlice, .maxProjection: return false
         }
+        // In split view a double-click off the cells still opens the tile; only a split line in progress keeps it.
+        if phase == .down, clickCount >= 2, isSplitView, cellID(at: q) == nil,
+           !(tool == .split && !sketch.stroke.isEmpty) {
+            return false
+        }
+        if phase == .down { pressPoint = q }
         switch tool {
         case .select: return selectTool(phase, q, clickCount: clickCount, extend: extend)
         case .add:
-            if phase == .up, let doc = document, q.x >= 0, q.y >= 0,
+            // A press dragged more than 3 points is not a click.
+            let dragged = pressPoint.map { distance($0, q) * scale > 3 } ?? false
+            if phase == .up, !dragged, let doc = document, q.x >= 0, q.y >= 0,
                q.x < CGFloat(doc.seriesInfo.width), q.y < CGFloat(doc.seriesInfo.height) {
                 run(.addByClick(x: Int(q.x.rounded(.down)), y: Int(q.y.rounded(.down))))
             }
@@ -361,6 +377,8 @@ final class CellEditModel: ObservableObject, CanvasEditing {
 
     private var scale: CGFloat { max(analysis?.window?.viewport.transform.scale ?? 1, 1e-6) }
 
+    private var isSplitView: Bool { document?.viewMode == .split }
+
     private func selectTool(_ phase: CanvasPointerPhase, _ q: CGPoint, clickCount: Int, extend: Bool) -> Bool {
         switch phase {
         case .down:
@@ -370,6 +388,11 @@ final class CellEditModel: ObservableObject, CanvasEditing {
                 sketch.dragging = index
                 return true
             }
+            // A double-click on a cell selects it (and is not the canvas's zoom or tile gesture).
+            if clickCount >= 2, let id = cellID(at: q) {
+                setSelection([id])
+                return true
+            }
             return false
         case .drag:
             if let index = sketch.dragging, sketch.handles.indices.contains(index) { sketch.handles[index] = q }
@@ -377,11 +400,13 @@ final class CellEditModel: ObservableObject, CanvasEditing {
         case .up:
             if sketch.dragging != nil, selection.count == 1, let data = analysis?.overlay.data,
                let index = data.cells.firstIndex(where: { $0.id == selection[0] }) {
-                let original = CellEditGeometry.handles(data.outlines[index], maximum: Self.maxHandles)
+                let original = data.geometry.shapes[index].handles
                 let outline = sketch.handles
                 sketch.dragging = nil
-                if outline != original, outline.count >= 3 {
-                    run(.redraw(selection[0], outline: outline.map { CellPoint(x: Double($0.x), y: Double($0.y)) }))
+                if outline != original, outline.count >= 3, original.count >= 3 {
+                    // Only the region between the handle polygon before and after the drag changes.
+                    func points(_ p: [CGPoint]) -> [CellPoint] { p.map { CellPoint(x: Double($0.x), y: Double($0.y)) } }
+                    run(.reshape(selection[0], from: points(original), to: points(outline)))
                 }
             }
             return true
@@ -451,7 +476,10 @@ final class CellEditModel: ObservableObject, CanvasEditing {
     /// Cuts the target cell along the line drawn so far.
     func finishSplit() {
         let line = sketch.stroke
-        let target = splitTarget ?? crossedCell(line)
+        // The selected cell only when the line crosses it; otherwise the first cell the line meets.
+        var target = splitTarget
+        if let id = target, !crosses(line, id) { target = nil }
+        target = target ?? crossedCell(line)
         cancelStroke()
         guard line.count >= 2, let target else { return }
         run(.split(target, line: line.map { CellPoint(x: Double($0.x), y: Double($0.y)) }))
@@ -459,14 +487,32 @@ final class CellEditModel: ObservableObject, CanvasEditing {
 
     /// The first cell the polyline passes over (sampled every half pixel), or nil.
     private func crossedCell(_ line: [CGPoint]) -> Int? {
+        var found: Int?
+        sample(line) { id in
+            found = id
+            return true
+        }
+        return found
+    }
+
+    private func crosses(_ line: [CGPoint], _ target: Int) -> Bool {
+        var hit = false
+        sample(line) { id in
+            hit = id == target
+            return hit
+        }
+        return hit
+    }
+
+    /// Calls `visit` with the cell under every half-pixel step of the polyline until it returns true.
+    private func sample(_ line: [CGPoint], _ visit: (Int) -> Bool) {
         for (a, b) in zip(line, line.dropFirst()) {
             let steps = max(1, Int((distance(a, b) * 2).rounded(.up)))
             for k in 0...steps {
                 let t = CGFloat(k) / CGFloat(steps)
-                if let id = cellID(at: CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)) { return id }
+                if let id = cellID(at: CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)), visit(id) { return }
             }
         }
-        return nil
     }
 
     private func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
@@ -475,8 +521,8 @@ final class CellEditModel: ObservableObject, CanvasEditing {
         let flags = modifiers.intersection(.deviceIndependentFlagsMask).subtracting([.function, .numericPad, .capsLock])
         guard flags.isEmpty else { return false }
         switch keyCode {
-        case 51, 117:   // ⌫, ⌦
-            guard !selection.isEmpty, isActive || analysis?.overlay.isShown == true else { return false }
+        case 51, 117:   // ⌫, ⌦ (while editing, as the board)
+            guard !selection.isEmpty, isActive else { return false }
             deleteSelected()
             return true
         case 53:   // Esc
@@ -505,6 +551,9 @@ final class CellEditModel: ObservableObject, CanvasEditing {
 
 /// Handle placement and polygon helpers (pure; tested).
 enum CellEditGeometry {
+    /// A selected cell's outline gets at most this many handles.
+    static let maxHandles = 24
+
     /// The closed loops of a path of straight segments (outline paths), in order.
     static func loops(_ path: CGPath) -> [[CGPoint]] {
         var loops: [[CGPoint]] = []

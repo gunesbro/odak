@@ -248,7 +248,7 @@ private struct CellEditToastView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            CellToolGlyph(kind: CellEditText.glyph(toast.message)).frame(width: 16, height: 16)
+            CellToolGlyph(kind: CellEditText.glyph(toast.message)).frame(width: 16, height: 16).scaleEffect(14 / 16)
             Text(CellEditText.message(toast.message, l10n: l10n))
             if let undo = toast.undo, editing.canUndoToast {
                 Button { editing.undoToast() } label: {
@@ -407,7 +407,7 @@ struct CellEditMenuItems: View {
     var body: some View {
         let editing = window?.analysis.editing
         Button(AppCommands.title(AnalysisCommandID.deleteCell, l10n)) { editing?.deleteSelected() }
-            .keyboardShortcut(canvasHasFocus && menu.selected > 0 ? KeyboardShortcut(.delete, modifiers: []) : nil)
+            .keyboardShortcut(canvasHasFocus && menu.editing && menu.selected > 0 ? KeyboardShortcut(.delete, modifiers: []) : nil)
             .disabled(!enabled || menu.selected == 0)
         Button(AppCommands.title(AnalysisCommandID.mergeCells, l10n)) { editing?.mergeSelected() }
             .disabled(!enabled || menu.selected < 2)

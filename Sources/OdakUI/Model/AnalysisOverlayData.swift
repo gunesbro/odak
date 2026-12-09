@@ -35,6 +35,8 @@ final class OverlayCellShape: @unchecked Sendable {
     let simplified: [CGPath]
     /// The cell's pixel runs: (row, x0, x1 exclusive) triples.
     let spans: [Int32]
+    /// The edit handles on the outline (cell editing), computed here off the main actor.
+    let handles: [CGPoint]
 
     init(record: CellRecord, cell: OverlayCell, outline: CGPath, simplified: [CGPath], spans: [Int32]) {
         self.record = record
@@ -42,6 +44,7 @@ final class OverlayCellShape: @unchecked Sendable {
         self.outline = outline
         self.simplified = simplified
         self.spans = spans
+        handles = CellEditGeometry.handles(outline, maximum: CellEditGeometry.maxHandles)
     }
 
     /// O(box area).
@@ -181,14 +184,15 @@ final class OverlayGeometry: @unchecked Sendable {
     static func pixelEdgeLoops(_ mask: CellMask) -> [[CGPoint]] {
         let box = mask.bounds
         guard box.width > 0, box.height > 0 else { return [] }
-        let columns = box.width + 1, corners = columns * (box.height + 1)
+        let columns = box.width + 1
         @inline(__always) func key(_ x: Int, _ y: Int) -> Int { (y - box.minY) * columns + (x - box.minX) }
-        // Directed edges with the cell on their right (y down); a corner starts at most two of them.
+        // Directed edges with the cell on their right (y down); a corner starts at most two of them (two only where
+        // pixels touch diagonally). Indexed by boundary corner only: memory follows the boundary, not the box.
         var from: [Int] = [], to: [Int] = []
-        var first = [Int](repeating: -1, count: corners), second = [Int](repeating: -1, count: corners)
+        var first: [Int: Int] = [:], second: [Int: Int] = [:]
         func add(_ ax: Int, _ ay: Int, _ bx: Int, _ by: Int) {
             let a = key(ax, ay)
-            if first[a] < 0 { first[a] = from.count } else { second[a] = from.count }
+            if first[a] == nil { first[a] = from.count } else { second[a] = from.count }
             from.append(a)
             to.append(key(bx, by))
         }
@@ -213,15 +217,17 @@ final class OverlayGeometry: @unchecked Sendable {
             while !used[e] {
                 used[e] = true
                 chain.append(e)
-                let a = first[to[e]], b = second[to[e]]
-                let open = [a, b].filter { $0 >= 0 && !used[$0] }
-                guard let next = open.first else { break }
-                if open.count == 2 {
+                var a = first[to[e]] ?? -1, b = second[to[e]] ?? -1
+                if a >= 0, used[a] { a = -1 }
+                if b >= 0, used[b] { b = -1 }
+                if a < 0 { swap(&a, &b) }
+                guard a >= 0 else { break }
+                if b >= 0 {
                     // A corner shared by two diagonal pixels: turn left, which keeps them in one loop.
-                    let d = direction(e), c = direction(open[1])
-                    e = d.x * c.y - d.y * c.x < 0 ? open[1] : next
+                    let d = direction(e), c = direction(b)
+                    e = d.x * c.y - d.y * c.x < 0 ? b : a
                 } else {
-                    e = next
+                    e = a
                 }
             }
             // Keep only the corners where the direction changes.

@@ -497,7 +497,7 @@ struct AnalyzeTab: View {
             if !result.edits.isEmpty {
                 Text(CellEditText.editedNote(result.edits, l10n: l10n))
                     .font(.system(size: 11))
-                    .foregroundStyle(Color.orange)
+                    .foregroundStyle(Color(nsColor: ResultsPalette.dynamic(0xffb340, 0xa35200)))
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 6) {

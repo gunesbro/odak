@@ -266,6 +266,39 @@ final class SegmentationTests: XCTestCase {
         return !overlap
     }
 
+    /// A dragged handle changes only the pixels between the old and the new shape: the hole and a second component
+    /// of the cell survive, other cells keep their pixels.
+    func testReshapeChangesOnlyTheRegionBetweenTheShapes() {
+        var bits = [Bool](repeating: false, count: 400)
+        for y in 2...12 { for x in 2...12 where !(6...7).contains(x) || !(6...7).contains(y) { bits[y * 20 + x] = true } }
+        for y in 16...18 { for x in 16...18 { bits[y * 20 + x] = true } }
+        let cell = CellMask(id: 1, width: 20, height: 20, bits: bits)
+        let neighbour = rect(id: 2, 14, 2, 18, 6)
+        let cells = [cell, neighbour]
+        XCTAssertEqual(cell.area, 126)
+
+        let grown = CellEdit.reshape(1, from: rect(id: 0, 2, 2, 12, 12), to: rect(id: 0, 2, 2, 15, 12), in: cells)
+        XCTAssertEqual(grown[0].area, 126 + 11 + 12, "the neighbour keeps its pixels")
+        XCTAssertEqual(grown[1], neighbour)
+        XCTAssertFalse(grown[0].contains(x: 6, y: 6), "the hole survives")
+        XCTAssertTrue(grown[0].contains(x: 17, y: 17), "the other component survives")
+        XCTAssertTrue(disjoint(grown[0], neighbour))
+
+        let shrunk = CellEdit.reshape(1, from: rect(id: 0, 2, 2, 12, 12), to: rect(id: 0, 2, 2, 10, 12), in: cells)
+        XCTAssertEqual(shrunk[0].area, 126 - 22)
+        XCTAssertFalse(shrunk[0].contains(x: 7, y: 6))
+        XCTAssertTrue(shrunk[0].contains(x: 17, y: 17))
+        for y in 0..<20 {
+            for x in 0..<11 { XCTAssertEqual(shrunk[0].contains(x: x, y: y), cell.contains(x: x, y: y), "\(x), \(y)") }
+        }
+        // The same shape, an unknown cell, or removing everything → unchanged.
+        XCTAssertEqual(CellEdit.reshape(1, from: rect(id: 0, 2, 2, 12, 12), to: rect(id: 0, 2, 2, 12, 12), in: cells), cells)
+        XCTAssertEqual(CellEdit.reshape(9, from: rect(id: 0, 2, 2, 12, 12), to: rect(id: 0, 2, 2, 15, 12), in: cells), cells)
+        let one = [rect(id: 3, 0, 0, 1, 1)]
+        let empty = CellMask(id: 0, width: 20, height: 20, bits: [Bool](repeating: false, count: 400))
+        XCTAssertEqual(CellEdit.reshape(3, from: rect(id: 0, 0, 0, 1, 1), to: empty, in: one), one)
+    }
+
     func testCellEditsKeepIdsStable() {
         let cells = [rect(id: 1, 0, 0, 4, 4), rect(id: 2, 6, 0, 9, 4), rect(id: 5, 0, 6, 9, 9)]
         XCTAssertEqual(CellEdit.delete([2], from: cells).map(\.id), [1, 5])

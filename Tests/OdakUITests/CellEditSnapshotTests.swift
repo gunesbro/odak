@@ -118,8 +118,9 @@ extension SnapshotTests {
         let helper = model.analysis.ratioHelper
         spinEditing(5) { helper.isPresented }
         XCTAssertTrue(helper.isPresented, "the first run with an unconfirmed preset offers the helper")
-        helper.isPresented = false
-        helper.prepare()
+        // The preview of the run that just finished, as the helper opened it (no second prepare()).
+        spinEditing(10) { helper.previewState != .loading }
+        XCTAssertEqual(helper.previewState, .ready)
         helper.setThreshold(2.6)
         XCTAssertNotNil(helper.preview)
         try snapshot("ratio-helper", size: CGSize(width: 560, height: 660), settle: 0.5) {

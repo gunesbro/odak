@@ -1,5 +1,7 @@
 import SwiftUI
 import AppKit
+import Combine
+import LIFKit
 import LIFAnalysis
 import OdakCore
 
@@ -80,8 +82,12 @@ struct RatioHistogram: Equatable, Sendable {
     }
 }
 
-/// A crop of the image around one cell and its spots, recoloured with the threshold.
-struct RatioPreview {
+/// A crop of the image around one cell and its spots, recoloured with the threshold. Built off the main actor from
+/// the analysed slice's raw mRFP / GFP (and nuclear) planes and the analysis' own cell record, so it never depends
+/// on what the viewer shows (split view, hidden overlay, an overlay not rebuilt yet).
+///
+/// `@unchecked Sendable`: immutable; `CGImage` and `CGPath` are immutable and thread-safe.
+struct RatioPreview: @unchecked Sendable {
     let image: CGImage
     /// The crop in image pixels.
     let rect: CGRect
@@ -90,13 +96,92 @@ struct RatioPreview {
     let spots: [(point: CGPoint, red: Double, green: Double)]
     /// Dim (black) spots, drawn as grey crosses: the threshold never changes them.
     let black: [CGPoint]
-    /// The cell's outline and number position (image pixels), from the overlay.
-    let outline: CGPath?
-    let label: CGPoint?
+    /// The cell's exact outline and number position (image pixels).
+    let outline: CGPath
+    let label: CGPoint
+
+    /// The `preferred` cell, else the one with most yellow and red-only puncta; nil without a cell or planes.
+    static func build(_ a: SeriesAnalysis, file: AnalysisFile, preferred: Int?) -> RatioPreview? {
+        HeavyWorkProbe.note("ratio preview")
+        guard a.width > 0, a.height > 0, let redChannel = a.roles.red, let greenChannel = a.roles.green else { return nil }
+        var puncta: [Int: Int] = [:]
+        for spot in a.spots where spot.cls != .black { puncta[spot.cell, default: 0] += 1 }
+        let cells = a.cells.filter { !$0.bounds.isEmpty }
+        let chosen = preferred.flatMap { id in cells.first { $0.id == id } }
+            ?? cells.max { (puncta[$0.id] ?? 0, -$0.id) < (puncta[$1.id] ?? 0, -$1.id) }
+        guard let cell = chosen else { return nil }
+        let lif = file.file
+        func plane(_ channel: Int) -> Image2D<Float>? {
+            guard lif.series.indices.contains(a.series), lif.series[a.series].channels.indices.contains(channel),
+                  let image = try? AnalysisPlanes.image(lif.plane(series: a.series, channel: channel, z: a.z)),
+                  image.width == a.width, image.height == a.height else { return nil }
+            return image
+        }
+        guard let red = plane(redChannel), let green = plane(greenChannel) else { return nil }
+        let nuclei = a.roles.nuclei.flatMap(plane)
+
+        let b = cell.bounds
+        let side = min(Int((Double(max(b.width, b.height)) * 1.15 + 8).rounded(.up)), min(a.width, a.height))
+        let x0 = min(max((b.minX + b.maxX) / 2 - side / 2, 0), a.width - side)
+        let y0 = min(max((b.minY + b.maxY) / 2 - side / 2, 0), a.height - side)
+        guard side > 0 else { return nil }
+        // Each channel stretched between its 1st and 99.5th percentile in the crop.
+        func levels(_ image: Image2D<Float>) -> (Float, Float) {
+            var values: [Float] = []
+            values.reserveCapacity(side * side)
+            for y in y0..<(y0 + side) { for x in x0..<(x0 + side) { values.append(image.pixels[y * a.width + x]) } }
+            values.sort()
+            let lo = values[values.count / 100], hi = values[min(values.count - 1, values.count * 995 / 1000)]
+            return (lo, max(hi, lo + 1e-6))
+        }
+        var channels: [(image: Image2D<Float>, offset: Int, gain: Float)] = [(red, 0, 1), (green, 1, 1)]
+        if let nuclei { channels.append((nuclei, 2, 0.8)) }
+        var bytes = [UInt8](repeating: 0, count: side * side * 4)
+        for (image, offset, gain) in channels {
+            let (lo, hi) = levels(image)
+            for y in 0..<side {
+                for x in 0..<side {
+                    let v = (image.pixels[(y + y0) * a.width + x + x0] - lo) / (hi - lo) * gain
+                    bytes[(y * side + x) * 4 + offset] = UInt8(max(0, min(1, v)) * 255)
+                }
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(bytes) as CFData),
+              let image = CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        else { return nil }
+
+        let rect = CGRect(x: x0, y: y0, width: side, height: side)
+        let mask = cell.mask(width: a.width, height: a.height)
+        var sumX = 0.0, sumY = 0.0, n = 0.0
+        let mb = mask.bounds
+        for y in mb.minY..<max(mb.minY, mb.maxY) {
+            for x in mb.minX..<max(mb.minX, mb.maxX) where mask.contains(x: x, y: y) {
+                sumX += Double(x) + 0.5
+                sumY += Double(y) + 0.5
+                n += 1
+            }
+        }
+        let centroid = n > 0 ? CGPoint(x: sumX / n, y: sumY / n) : CGPoint(x: rect.midX, y: rect.midY)
+        var spots: [(point: CGPoint, red: Double, green: Double)] = []
+        var black: [CGPoint] = []
+        for s in a.spots {
+            let p = CGPoint(x: Double(s.x) + 0.5, y: Double(s.y) + 0.5)
+            guard rect.contains(p) else { continue }
+            if s.cls == .black { black.append(p) } else { spots.append((p, Double(s.red), Double(s.green))) }
+        }
+        return RatioPreview(image: image, rect: rect, cell: cell.id, spots: spots, black: black,
+                            outline: OverlayGeometry.path(OverlayGeometry.pixelEdgeLoops(mask)),
+                            label: OverlayGeometry.labelPoint(centroid, mask: mask))
+    }
 }
 
 @MainActor
 final class RatioHelperModel: ObservableObject {
+    enum PreviewState: Equatable { case loading, ready, empty }
+
     @Published var isPresented = false
     @Published private(set) var threshold = 2.0
     @Published private(set) var histogram = RatioHistogram([])
@@ -108,11 +193,23 @@ final class RatioHelperModel: ObservableObject {
     /// The preset's threshold is not confirmed yet (the first-use note shows).
     private(set) var firstUse = false
     private(set) var hasAnalysis = false
-    private(set) var preview: RatioPreview?
+    @Published private(set) var preview: RatioPreview?
+    @Published private(set) var previewState = PreviewState.empty
     weak var analysis: AnalysisModel?
 
     /// The macro's default, for Reset.
     static let defaultThreshold = 2.0
+
+    private var previewTask: Task<Void, Never>?
+    private var watch: AnyCancellable?
+    /// The cells and spot count the histogram and preview show (a new run while open rebuilds them).
+    private var shownCells: [CellRecord] = []
+    private var shownSpots = 0
+    /// The document's last undo step when the helper opened, and whether the helper re-classified since.
+    private var openUndo: UndoAction?
+    private var madeStep = false
+    /// Confirm or Cancel closed the helper (otherwise closing it, e.g. by clicking outside, counts as Cancel).
+    private var finished = true
 
     /// Opens the helper on the series on screen (`delayed`: after the inspector has switched to the tab).
     func present(delayed: Bool = false) {
@@ -127,46 +224,55 @@ final class RatioHelperModel: ObservableObject {
         }
     }
 
+    /// Reads the series' current analysis (after a run, the one that just finished) and starts building the preview.
     func prepare() {
         guard let analysis, let doc = analysis.document else { return }
         series = doc.selectedSeries
         let current = doc.analysis(for: series)
         hasAnalysis = current != nil
-        histogram = RatioHistogram(current?.spots ?? [])
         original = current?.parameters.rThresh ?? analysis.draftParameters?.rThresh ?? analysis.preset.puncta.rThresh
         threshold = original
         slice = current?.z ?? doc.z
         presetName = analysis.preset.name
         firstUse = !analysis.preset.rThreshConfirmed
-        preview = current.flatMap { makePreview($0, doc: doc) }
+        openUndo = doc.undoAction
+        madeStep = false
+        finished = false
+        show(current, doc: doc)
+        watch = doc.$analyses.sink { [weak self] _ in
+            Task { @MainActor [weak self] in self?.analysisChanged() }
+        }
     }
 
-    /// The selected cell (else the one with most puncta) cropped from the composite on screen.
-    private func makePreview(_ a: SeriesAnalysis, doc: OpenDocument) -> RatioPreview? {
-        guard let analysis, let window = analysis.window, analysis.overlay.placement == .shown,
-              doc.viewMode == .composite, let image = window.canvas.image, a.width > 0, a.height > 0 else { return nil }
-        let counts = a.countsByCell
-        func puncta(_ cell: CellRecord) -> Int { counts[cell.id].map { $0.yellow + $0.red } ?? 0 }
-        let chosen = analysis.editing.selection.first.flatMap { a.cell($0) } ?? a.cells.max { puncta($0) < puncta($1) }
-        guard let cell = chosen, !cell.bounds.isEmpty else { return nil }
-        let side = min(CGFloat(max(cell.bounds.width, cell.bounds.height)) * 1.15 + 8, CGFloat(min(a.width, a.height)))
-        let cx = CGFloat(cell.bounds.minX + cell.bounds.maxX) / 2, cy = CGFloat(cell.bounds.minY + cell.bounds.maxY) / 2
-        let x = min(max(cx - side / 2, 0), CGFloat(a.width) - side), y = min(max(cy - side / 2, 0), CGFloat(a.height) - side)
-        let rect = CGRect(x: x, y: y, width: side, height: side)
-        let sx = CGFloat(image.width) / CGFloat(a.width), sy = CGFloat(image.height) / CGFloat(a.height)
-        guard let crop = image.cropping(to: CGRect(x: rect.minX * sx, y: rect.minY * sy, width: side * sx,
-                                                   height: side * sy).integral) else { return nil }
-        let spots = a.spots.compactMap { s -> (point: CGPoint, red: Double, green: Double)? in
-            let p = CGPoint(x: Double(s.x) + 0.5, y: Double(s.y) + 0.5)
-            guard s.cls != .black, rect.contains(p) else { return nil }
-            return (p, Double(s.red), Double(s.green))
+    private func show(_ current: SeriesAnalysis?, doc: OpenDocument) {
+        histogram = RatioHistogram(current?.spots ?? [])
+        shownCells = current?.cells ?? []
+        shownSpots = current?.spots.count ?? 0
+        previewTask?.cancel()
+        guard let current else {
+            preview = nil
+            previewState = .empty
+            return
         }
-        let black = a.spots.filter { $0.cls == .black }.map { CGPoint(x: Double($0.x) + 0.5, y: Double($0.y) + 0.5) }
-            .filter { rect.contains($0) }
-        let data = analysis.overlay.data
-        let index = data?.cells.firstIndex { $0.id == cell.id }
-        return RatioPreview(image: crop, rect: rect, cell: cell.id, spots: spots, black: black,
-                            outline: index.flatMap { data?.outlines[$0] }, label: index.flatMap { data?.cells[$0].label })
+        previewState = .loading
+        let file = AnalysisFile(doc.file)
+        let preferred = analysis?.editing.selection.first
+        previewTask = Task { @MainActor [weak self] in
+            let built = await Task.detached(priority: .userInitiated) {
+                RatioPreview.build(current, file: file, preferred: preferred)
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            self.preview = built
+            self.previewState = built == nil ? .empty : .ready
+        }
+    }
+
+    /// Another run or a cell edit while the helper is open: show its puncta and cells.
+    private func analysisChanged() {
+        guard !finished, let doc = analysis?.document, doc.selectedSeries == series,
+              let current = doc.analysis(for: series),
+              current.cells != shownCells || current.spots.count != shownSpots else { return }
+        show(current, doc: doc)
     }
 
     /// Sets the threshold and re-classifies the analysis at once (the overlay and counts recolour live).
@@ -184,26 +290,53 @@ final class RatioHelperModel: ObservableObject {
         if let doc = analysis.document, doc.selectedSeries == series, let current = doc.analysis(for: series) {
             var p = current.parameters
             p.rThresh = value
+            if p != current.parameters { madeStep = true }
             _ = try? doc.reclassify(series: series, parameters: p)
         }
         analysis.setValue(value, for: .ratio)
     }
 
+    /// Confirm needs puncta to judge the threshold by.
+    var canConfirm: Bool { hasAnalysis && histogram.count > 0 }
+
     /// Confirm: keeps the threshold and stores it, confirmed, in the preset.
     func confirm() {
-        guard let analysis else { return }
+        guard let analysis, canConfirm else { return }
+        finished = true
+        watch = nil
         analysis.presetStore.confirmRThreshold(threshold, forPreset: presetName)
         analysis.reloadPresets()
         isPresented = false
     }
 
-    /// Cancel: back to the threshold the helper opened with.
+    /// Cancel: back to the threshold the helper opened with, without leaving an undo step behind.
     func cancel() {
-        if threshold != original {
-            threshold = original
+        finished = true
+        watch = nil
+        revert()
+        isPresented = false
+    }
+
+    /// The popover closed (clicking outside it counts as Cancel).
+    func dismissed() {
+        guard !finished else { return }
+        finished = true
+        watch = nil
+        revert()
+    }
+
+    private func revert() {
+        guard threshold != original || madeStep else { return }
+        threshold = original
+        if madeStep, openUndo != .changeThreshold, let doc = analysis?.document, doc.selectedSeries == series,
+           doc.undoAction == .changeThreshold {
+            // The helper's own step (re-classifications coalesce into one): undo it.
+            _ = doc.undo()
+            analysis?.setValue(original, for: .ratio)
+        } else {
             apply(original)
         }
-        isPresented = false
+        madeStep = false
     }
 }
 
@@ -234,6 +367,7 @@ struct RatioHelperButton: View {
         .accessibilityLabel(l10n["Adjust…"])
         .popover(isPresented: $helper.isPresented, arrowEdge: .leading) {
             RatioHelperView(helper: helper).localized(l10n)
+                .onDisappear { helper.dismissed() }
         }
     }
 }
@@ -324,6 +458,7 @@ struct RatioHelperView: View {
                     .keyboardShortcut(.cancelAction)
                 Button(l10n.format("Confirm %@", Self.number(r))) { helper.confirm() }
                     .keyboardShortcut(.defaultAction)
+                    .disabled(!helper.canConfirm)
             }
             .controlSize(.regular)
         }
@@ -436,18 +571,21 @@ private struct RatioPreviewView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             ZStack {
-                Color.black
-                if let preview = helper.preview {
+                if helper.previewState == .ready { Color.black } else { Color(nsColor: .quaternaryLabelColor) }
+                if helper.previewState == .loading {
+                    ProgressView().controlSize(.small)
+                } else if helper.previewState == .empty {
+                    Text(l10n["No cell to preview"]).font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                if helper.previewState == .ready, let preview = helper.preview {
                     let r = helper.threshold
                     Image(decorative: preview.image, scale: 1).resizable().interpolation(.none)
                     Canvas { context, size in
                         let k = size.width / preview.rect.width
                         let toView = CGAffineTransform(scaleX: k, y: k)
                             .translatedBy(x: -preview.rect.minX, y: -preview.rect.minY)
-                        if let outline = preview.outline {
-                            context.stroke(Path(outline).applying(toView), with: .color(.white.opacity(0.82)),
-                                           lineWidth: 1.5)
-                        }
+                        context.stroke(Path(preview.outline).applying(toView), with: .color(.white.opacity(0.82)),
+                                       lineWidth: 1.5)
                         for p in preview.black.map({ $0.applying(toView) }) {
                             var cross = Path()
                             cross.move(to: CGPoint(x: p.x - 3.5, y: p.y - 3.5))
@@ -462,7 +600,8 @@ private struct RatioPreviewView: View {
                             context.stroke(Path(ellipseIn: CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10)),
                                            with: .color(color), lineWidth: 2)
                         }
-                        if let label = preview.label?.applying(toView) {
+                        do {
+                            let label = preview.label.applying(toView)
                             let pill = Path(roundedRect: AnalysisOverlayGeometry.labelPill(preview.cell, center: label),
                                             cornerRadius: 8.5)
                             context.fill(pill, with: .color(.black.opacity(0.62)))
@@ -476,7 +615,7 @@ private struct RatioPreviewView: View {
             .frame(width: 180, height: 180)
             .clipShape(RoundedRectangle(cornerRadius: 7))
             .accessibilityHidden(true)
-            if let preview = helper.preview {
+            if helper.previewState == .ready, let preview = helper.preview {
                 Text(l10n.format("Cell %lld · spots recolour as you drag", preview.cell)).analyzeCaption()
             }
         }

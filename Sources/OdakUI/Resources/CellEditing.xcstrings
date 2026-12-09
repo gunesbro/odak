@@ -387,6 +387,16 @@
         }
       }
     },
+    "No cell to preview": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Önizlenecek hücre yok"
+          }
+        }
+      }
+    },
     "Nothing changed": {
       "localizations": {
         "tr": {

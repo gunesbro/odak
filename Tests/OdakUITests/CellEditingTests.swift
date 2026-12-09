@@ -233,9 +233,13 @@ final class CellEditingTests: XCTestCase {
         XCTAssertEqual(doc.undoAction, .mergeCells)
         XCTAssertEqual(e.selection, [big.id])
 
-        // Drag a handle of the selected cell outward: the outline is redrawn.
+        // Drag a handle of the selected cell outward: only the region between the old and the new handle polygon
+        // changes (I2); pixels away from the handle keep their cell.
         e.setTool(.select)
+        let beforeDrag = try XCTUnwrap(doc.analysis(for: 0)?.cell(big.id)).mask(width: first.width, height: first.height)
         let handle = try XCTUnwrap(e.sketch.handles.first)
+        let around = e.sketch.handles
+        XCTAssertGreaterThanOrEqual(around.count, 3)
         let away = CGPoint(x: handle.x + (handle.x - big.label.x > 0 ? 3 : -3), y: handle.y)
         XCTAssertTrue(e.canvasPointer(.down, at: handle, clickCount: 1, modifiers: []))
         _ = e.canvasPointer(.drag, at: away, clickCount: 0, modifiers: [])
@@ -245,6 +249,17 @@ final class CellEditingTests: XCTestCase {
         try await settle(model, doc, after: revision)
         XCTAssertEqual(doc.undoAction, .editCellOutline)
         XCTAssertEqual(doc.analysis(for: 0)?.edits.outlinesEdited, 1)
+        let afterDrag = try XCTUnwrap(doc.analysis(for: 0)?.cell(big.id)).mask(width: first.width, height: first.height)
+        XCTAssertNotEqual(afterDrag, beforeDrag)
+        // The changed region is the two triangles (previous handle, moved handle, next handle) before and after.
+        let reach = max(hypot(around[1].x - away.x, around[1].y - away.y),
+                        hypot(around[around.count - 1].x - away.x, around[around.count - 1].y - away.y)) + 4
+        for y in 0..<first.height {
+            for x in 0..<first.width where afterDrag.contains(x: x, y: y) != beforeDrag.contains(x: x, y: y) {
+                let near = hypot(CGFloat(x) + 0.5 - away.x, CGFloat(y) + 0.5 - away.y) <= reach
+                XCTAssertTrue(near, "pixel \(x), \(y) changed far from the handle")
+            }
+        }
 
         // Delete a cell, then draw a box where it was: a new cell from the drawn outline.
         e.setSelection([victim.id])
@@ -272,8 +287,11 @@ final class CellEditingTests: XCTestCase {
         e.setTool(.add)
         let steps = doc.undoAction
         click(e, big.label)
+        let cellsNow = doc.analysis(for: 0)?.cells.count
         try await waitUntil("the failed click") { e.pending == 0 && e.toast?.undo == nil }
         XCTAssertEqual(doc.undoAction, steps)
+        XCTAssertEqual(doc.analysis(for: 0)?.cells.count, cellsNow)
+        guard case .failed(.noCellAtPoint)? = e.toast?.message else { return XCTFail("\(String(describing: e.toast))") }
         XCTAssertEqual(CellEditText.message(.failed(.noCellAtPoint(x: 0, y: 0)), l10n: L10n(code: "tr")),
                        "Burada hücre bulunamadı — Çiz (D) aracını deneyin")
 
@@ -362,8 +380,9 @@ final class CellEditingTests: XCTestCase {
         XCTAssertEqual(RatioHelperView.number(2), "2.00")
     }
 
-    /// The first explicit run with an unconfirmed preset opens the helper once; dragging re-classifies live (one
-    /// undo step), Cancel goes back, Confirm stores the threshold, confirmed, in the preset.
+    /// The first explicit run with an unconfirmed preset opens the helper once, with a preview of a cell of the run
+    /// that just finished, built from the image data (not from the overlay or the view); dragging re-classifies
+    /// live (one undo step), Cancel goes back without leaving a step, Confirm stores the threshold in the preset.
     @MainActor
     func testRatioHelperRecoloursLiveAndConfirmsInThePreset() async throws {
         let (model, doc, store) = try await open(confirmed: false)
@@ -377,7 +396,19 @@ final class CellEditingTests: XCTestCase {
         XCTAssertEqual(helper.slice, first.z)
         XCTAssertEqual(helper.histogram.count, first.spots.filter { $0.cls != .black }.count)
         XCTAssertEqual(helper.histogram.counts(threshold: 2).red, first.counts().red)
+        // I1: the preview shows a cell of this run with its exact outline, without calling prepare() again.
+        try await waitUntil("the preview") { helper.previewState != .loading }
+        XCTAssertEqual(helper.previewState, .ready)
+        let preview = try XCTUnwrap(helper.preview)
+        let shown = try XCTUnwrap(first.cell(preview.cell))
+        XCTAssertEqual(preview.outline,
+                       OverlayGeometry.path(OverlayGeometry.pixelEdgeLoops(shown.mask(width: first.width, height: first.height))))
+        let most = first.cells.map { c in first.spots.filter { $0.cell == c.id && $0.cls != .black }.count }.max()
+        XCTAssertEqual(first.spots.filter { $0.cell == preview.cell && $0.cls != .black }.count, most,
+                       "the most punctate cell")
+        XCTAssertTrue(helper.canConfirm)
 
+        let couldUndo = doc.canUndo
         helper.setThreshold(3.004)
         XCTAssertEqual(helper.threshold, 3)
         let three = try XCTUnwrap(doc.analysis(for: 0))
@@ -391,10 +422,22 @@ final class CellEditingTests: XCTestCase {
         XCTAssertEqual(doc.analysis(for: 0)?.parameters.rThresh, 2)
         XCTAssertEqual(doc.analysis(for: 0)?.spots, first.spots)
         XCTAssertEqual(model.analysis.text(.ratio), "2.00")
+        XCTAssertEqual(doc.canUndo, couldUndo, "Cancel leaves no step behind")
         XCTAssertFalse(store.preset(named: "Test LC3")?.rThreshConfirmed ?? true)
 
+        // Offered once per preset and window: another run with the still unconfirmed preset does not open it.
+        _ = try await analyze(model, doc)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertFalse(helper.isPresented)
+
+        // Split view with the overlay hidden: the preview still comes from the image data.
+        model.toggleSplit()
+        model.analysis.overlay.visible = false
         model.showRatioHelper()
         XCTAssertTrue(helper.isPresented, "already on the Analyze tab: at once")
+        try await waitUntil("the preview in split view") { helper.previewState != .loading }
+        XCTAssertEqual(helper.previewState, .ready)
+
         helper.setThreshold(1.5)
         helper.reset()
         XCTAssertEqual(helper.threshold, 2)
@@ -406,11 +449,22 @@ final class CellEditingTests: XCTestCase {
         XCTAssertEqual(preset.puncta.rThresh, 1.5)
         XCTAssertEqual(doc.analysis(for: 0)?.parameters.rThresh, 1.5)
         XCTAssertFalse(model.analysis.presetIsEdited)
+        helper.dismissed()
+        XCTAssertEqual(doc.analysis(for: 0)?.parameters.rThresh, 1.5, "closing after Confirm keeps it")
+        await model.close()
+    }
 
-        // Offered once per preset and window.
-        _ = try await analyze(model, doc)
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertFalse(helper.isPresented)
+    /// Without an analysis the helper says there is no cell to preview and cannot confirm.
+    @MainActor
+    func testRatioHelperWithoutAnalysis() async throws {
+        let (model, _, _) = try await open(confirmed: false)
+        let helper = model.analysis.ratioHelper
+        model.showRatioHelper()
+        try await waitUntil("the helper") { helper.isPresented }
+        XCTAssertEqual(helper.previewState, .empty)
+        XCTAssertNil(helper.preview)
+        XCTAssertFalse(helper.canConfirm)
+        XCTAssertEqual(L10n(code: "tr")["No cell to preview"], "Önizlenecek hücre yok")
         await model.close()
     }
 
@@ -461,6 +515,36 @@ final class CellEditingTests: XCTestCase {
         XCTAssertTrue(OverlayGeometry.build(base, reuse: full) === full, "the same cells: the same geometry")
     }
 
+    /// Split view (Track B): outside edit mode a double-click still opens the tile, also over a cell; in edit mode
+    /// a double-click on a cell is the editor's and off the cells the tile's.
+    @MainActor
+    func testSplitViewDoubleClickStaysTheTilesOutsideEditing() async throws {
+        let (model, doc, _) = try await open()
+        _ = try await analyze(model, doc)
+        let e = model.analysis.editing
+        let cell = try XCTUnwrap(model.analysis.overlay.data?.cells.first)
+        model.toggleSplit()
+        XCTAssertEqual(doc.viewMode, .split)
+        try await waitUntil("the overlay in split view") { model.analysis.overlay.isShown }
+        XCTAssertFalse(e.canvasPointer(.down, at: cell.label, clickCount: 2, modifiers: []), "the tile opens")
+        XCTAssertFalse(e.isActive)
+        XCTAssertFalse(e.canvasKey(keyCode: 51, characters: "\u{7f}", modifiers: []), "⌫ only while editing")
+        e.begin()
+        XCTAssertTrue(e.canvasPointer(.down, at: cell.label, clickCount: 2, modifiers: []))
+        _ = e.canvasPointer(.up, at: cell.label, clickCount: 2, modifiers: [])
+        XCTAssertEqual(e.selection, [cell.id])
+        XCTAssertFalse(e.canvasPointer(.down, at: CGPoint(x: 0.5, y: 0.5), clickCount: 2, modifiers: []))
+        e.setTool(.add)
+        XCTAssertFalse(e.canvasPointer(.down, at: CGPoint(x: 0.5, y: 0.5), clickCount: 2, modifiers: []))
+        // Composite: a double-click on a cell starts editing it (AnalysisOverlay board).
+        e.end()
+        model.toggleSplit()
+        XCTAssertEqual(doc.viewMode, .composite)
+        XCTAssertTrue(e.canvasPointer(.down, at: cell.label, clickCount: 2, modifiers: []))
+        XCTAssertTrue(e.isActive)
+        await model.close()
+    }
+
     /// Owner ruling R3: at ≥ 100 % zoom a cell's outline is its exact pixel boundary (edited cells included).
     func testOutlinesAreTheExactPixelBoundary() throws {
         let rows = ["##....#.",
@@ -475,6 +559,7 @@ final class CellEditingTests: XCTestCase {
         let mask = CellMask(id: 1, width: 20, height: 20, bounds: PixelRect(minX: 3, minY: 2, maxX: 3 + w, maxY: 2 + h),
                             localBits: bits)
         let loops = OverlayGeometry.pixelEdgeLoops(mask)
+        XCTAssertEqual(loops.count, 3, "the outer boundary (diagonal pixels joined), the hole, the island")
         XCTAssertTrue(loops.joined().allSatisfy { $0.x == $0.x.rounded() && $0.y == $0.y.rounded() },
                       "corners on pixel edges, never between pixel centres")
         let path = OverlayGeometry.path(loops)
