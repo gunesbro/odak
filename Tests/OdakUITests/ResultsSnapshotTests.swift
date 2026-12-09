@@ -8,7 +8,7 @@ import LIFRender
 
 /// Task D3 snapshots (CI artifact `ui-snapshots`): the results window over the board's three-condition experiment
 /// (Control, Bafilomycin, Torin1; analyses built in-test), English and Turkish, light and dark, in a titled window
-/// so its toolbar is in the picture; the methods sheet; and the README shot `readme/readme-results-light.png`.
+/// so its toolbar is in the picture; the methods sheet; and the README shot `readme/readme-results-dark.png`.
 /// Every results-window shot also checks that the table drew rows and the chart drew (not just a blank area).
 final class ResultsSnapshotTests: XCTestCase {
     private static let variants: [(lang: String, dark: Bool)] = [("en", false), ("en", true), ("tr", false), ("tr", true)]
@@ -269,9 +269,9 @@ final class ResultsSnapshotTests: XCTestCase {
     @MainActor
     func testReadmeResults() throws {
         let center = boardCenter()
-        let rep = try capture(resultsView(center, lang: "en"), size: CGSize(width: 1280, height: 820), dark: false,
+        let rep = try capture(resultsView(center, lang: "en"), size: CGSize(width: 1280, height: 820), dark: true,
                               titled: true, scale: 2, check: { self.assertContentDrawn($0, $1, "readme-results") })
-        try save(rep, "readme-results-light.png", folder: ReadmeSnapshotTests.outputDirectory, minBytes: 20_000)
+        try save(rep, "readme-results-dark.png", folder: ReadmeSnapshotTests.outputDirectory, minBytes: 20_000)
     }
 
     /// Empty state: the chart panel and its separator are hidden with the table ("No results yet" on one background).

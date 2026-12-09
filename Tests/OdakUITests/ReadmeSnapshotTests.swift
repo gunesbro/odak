@@ -537,7 +537,7 @@ final class ReadmeSnapshotTests: XCTestCase {
     }
 
     /// The batch export sheet for three selected series. A sheet is its own window, so this is the sheet's view
-    /// on its own at its natural size (light).
+    /// on its own at its natural size (dark, like the other README shots).
     @MainActor
     func testReadmeBatchExport() throws {
         let sample = try openSample()
@@ -545,9 +545,9 @@ final class ReadmeSnapshotTests: XCTestCase {
         XCTAssertEqual(sample.model.selection.count, 3)
         spin(5) { (sample.model.thumbnails?.loadingCount ?? 0) == 0 }
         let window = host(BatchExportSheet(window: sample.model, document: sample.document), size: nil,
-                            dark: false, titled: false)
+                            dark: true, titled: false)
         spin(1.5)
-        try save(capture(window), "readme-batch-export-light.png")
+        try save(capture(window), "readme-batch-export-dark.png")
         dispose(window)
         close(sample)
     }
