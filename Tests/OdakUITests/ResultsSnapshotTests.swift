@@ -156,8 +156,11 @@ final class ResultsSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(visibleRows.length, 10, "\(name): rows on screen")
         XCTAssertFalse(controller.table.scroll.isHidden, "\(name): table shown")
         for row in visibleRows.location..<(visibleRows.location + min(visibleRows.length, 5)) {
-            let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: true)
-            XCTAssertFalse(Self.texts(in: cell).allSatisfy(\.isEmpty), "\(name): row \(row) has text")
+            // Cell rows leave the Image column blank (the file is on the series row): any column with text counts.
+            let texts = (0..<outline.numberOfColumns).flatMap {
+                Self.texts(in: outline.view(atColumn: $0, row: row, makeIfNecessary: true))
+            }
+            XCTAssertFalse(texts.allSatisfy(\.isEmpty), "\(name): row \(row) has text")
         }
         XCTAssertFalse(controller.chart.categories.isEmpty, "\(name): chart has data")
         XCTAssertFalse(controller.chart.isHiddenOrHasHiddenAncestor, "\(name): chart shown")

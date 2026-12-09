@@ -680,7 +680,7 @@ final class AnalysisServiceTests: XCTestCase {
         XCTAssertEqual(clicked.cells.last?.id, 6, "M12: the deleted 5 is never reused")
         XCTAssertEqual(clicked.highestCellID, 6)
         XCTAssertEqual(clicked.edits.addedByClick, 1)
-        let grown = try XCTUnwrap(clicked.cell(5)).mask(width: clicked.width, height: clicked.height)
+        let grown = try XCTUnwrap(clicked.cell(6)).mask(width: clicked.width, height: clicked.height)
         XCTAssertGreaterThanOrEqual(F.iou(grown, w.lc3.cells[1]), 0.8)
         try await assertMatchesFullRun(clicked, "add by click")
 
@@ -976,10 +976,11 @@ final class AnalysisServiceTests: XCTestCase {
         let cut = [CellPoint(x: Double(box.minX) - 1, y: Double(box.minY) - 1),
                    CellPoint(x: Double(box.maxX) + 1, y: Double(box.maxY) + 1)]
         let split = try await doc.editCells(.split(1, line: cut))
-        XCTAssertEqual(split.cells.map(\.id), [1, 2, 3, 4], "a diagonal cut splits the cell; the new piece gets 4")
+        XCTAssertEqual(split.cells.map(\.id), [1, 2, 3, 5],
+                       "a diagonal cut splits the cell; the new piece gets 5 (4 was merged away: never reused, M12)")
         XCTAssertEqual(split.edits.split, 1)
-        XCTAssertLessThanOrEqual((split.cell(1)?.area ?? 0) + (split.cell(4)?.area ?? 0), merged.cell(1)?.area ?? 0)
-        XCTAssertGreaterThan(split.cell(4)?.area ?? 0, 0)
+        XCTAssertLessThanOrEqual((split.cell(1)?.area ?? 0) + (split.cell(5)?.area ?? 0), merged.cell(1)?.area ?? 0)
+        XCTAssertGreaterThan(split.cell(5)?.area ?? 0, 0)
         let full = try await doc.analysisService.analyze(AnalysisJob(file: doc.file, series: 0, z: 1, preset: F.preset,
             parameters: split.parameters, roles: split.roles, cells: .existing(split)))
         XCTAssertEqual(split.cells, full.cells)
