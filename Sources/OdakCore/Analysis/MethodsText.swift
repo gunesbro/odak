@@ -192,8 +192,34 @@ public enum MethodsText {
         case .manual:
             text += manualSentence(a)
         }
+        if let focus = focusSentence(analyses) { text += " " + focus }
         return text
     }
+
+    /// The relative focus score of each analysis whose slice looks out of focus (owner ruling R2: the warning stays
+    /// with the result, also after "Keep This Result"), in `analyses` order.
+    public static func lowFocus(_ analyses: [SeriesAnalysis]) -> [(analysis: SeriesAnalysis, relative: Double)] {
+        analyses.compactMap { a -> (analysis: SeriesAnalysis, relative: Double)? in
+            for case let .outOfFocus(relative, _) in a.warnings { return (a, relative) }
+            return nil
+        }
+    }
+
+    /// "Slice 1 had a low focus score (14 % of the stack's best); its counts were kept.", or nil when every slice
+    /// was in focus.
+    static func focusSentence(_ analyses: [SeriesAnalysis]) -> String? {
+        let low = lowFocus(analyses)
+        guard let first = low.first else { return nil }
+        if analyses.count == 1 {
+            return "Slice \(first.analysis.z + 1) had a low focus score (\(percent(first.relative)) % of the stack's "
+                + "best); its counts were kept."
+        }
+        return "In \(low.count) of \(analyses.count) images the analysed slice had a low focus score (below "
+            + "\(percent(AnalysisWarning.focusLimit)) % of its stack's best); their counts were kept."
+    }
+
+    /// A fraction as a whole percentage ("14").
+    static func percent(_ fraction: Double) -> String { String(Int((fraction * 100).rounded())) }
 
     /// The paragraph followed by the reference list.
     public static func fullText(for a: SeriesAnalysis) -> String {

@@ -216,6 +216,17 @@ public struct SeriesAnalysis: Sendable, Codable, Equatable {
     public var odakVersion: String
     /// When the analysis was made (whole seconds).
     public var date: Date
+    /// The high-water mark (see `highestCellID`); 0 while it equals the highest current number, so analyses that
+    /// differ only in how the mark was reached compare equal.
+    private var cellIDMark = 0
+
+    /// The highest cell number this analysis has used, deleted cells included (owner ruling M12): a new cell gets
+    /// the next one, so a number is never reused within the analysis. Saved in the sidecar (optional; an older
+    /// sidecar's analysis starts at its highest current number). Undo restores the older value with the analysis.
+    public var highestCellID: Int {
+        get { max(cellIDMark, cells.map(\.id).max() ?? 0) }
+        set { cellIDMark = newValue > (cells.map(\.id).max() ?? 0) ? newValue : 0 }
+    }
 
     public init(series: Int, seriesName: String, z: Int, depth: Int, width: Int, height: Int,
                 pixelSizeMicrons: Double, presetName: String, parameters: PunctaParameters,
@@ -330,7 +341,7 @@ public struct SeriesAnalysis: Sendable, Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case formatVersion, series, seriesName, z, depth, width, height, pixelSizeMicrons, presetName, parameters,
              segmentation, roles, cellOrigin, cells, spots, dogStandardDeviation, prominence, edits, saturation, focus,
-             odakVersion, date
+             odakVersion, date, highestCellID
     }
 
     /// Cells, spots, slice and image size are required and must be consistent (a cell inside the image, every spot
@@ -378,6 +389,7 @@ public struct SeriesAnalysis: Sendable, Codable, Equatable {
         odakVersion = (try? c.decodeIfPresent(String.self, forKey: .odakVersion)) ?? ""
         let dateText = (try? c.decodeIfPresent(String.self, forKey: .date)) ?? nil
         date = dateText.flatMap { ISO8601DateFormatter().date(from: $0) } ?? Date(timeIntervalSince1970: 0)
+        highestCellID = (try? c.decodeIfPresent(Int.self, forKey: .highestCellID)) ?? 0
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -404,6 +416,7 @@ public struct SeriesAnalysis: Sendable, Codable, Equatable {
         try c.encodeIfPresent(focus, forKey: .focus)
         try c.encode(odakVersion, forKey: .odakVersion)
         try c.encode(ISO8601DateFormatter().string(from: date), forKey: .date)
+        try c.encode(highestCellID, forKey: .highestCellID)
     }
 }
 

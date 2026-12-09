@@ -361,16 +361,6 @@
         }
       }
     },
-    "Cells": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hücre"
-          }
-        }
-      }
-    },
     "Cells marked by hand (no nuclear channel)": {
       "localizations": {
         "tr": {

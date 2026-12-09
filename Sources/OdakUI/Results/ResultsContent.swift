@@ -326,7 +326,7 @@ final class ResultsContentController: NSObject {
             field.lineBreakMode = .byTruncatingTail
             return field
         }
-        summary.addRow(with: [l10n["Condition"], l10n["Cells"], l10n["Yellow / cell"], l10n["Red / cell"], l10n["Y/R"]]
+        summary.addRow(with: [l10n["Condition"], l10n["Cells (count)"], l10n["Yellow / cell"], l10n["Red / cell"], l10n["Y/R"]]
             .map { cell($0, header: true) })
         for section in model.sections {
             let mixed = section.parameterSets > 1

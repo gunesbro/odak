@@ -265,6 +265,18 @@ enum MethodsWording {
             let later = turkishEditParts(e, includeAdded: false)
             if !later.isEmpty { text += " Ardından elle " + turkishList(later) + "." }
         }
+        // Owner ruling R2: a slice kept despite a low focus score says so.
+        let low = MethodsText.lowFocus(analyses)
+        if let first = low.first {
+            if analyses.count == 1 {
+                text += " Kesit \(first.analysis.z + 1) düşük odak puanına sahipti (yığının en iyisine göre "
+                    + "%\(Int((first.relative * 100).rounded()))); sayımları korundu."
+            } else {
+                text += " \(analyses.count) görüntünün \(low.count) tanesinde analiz edilen kesitin odak puanı düşüktü "
+                    + "(yığının en iyisine göre %\(Int((AnalysisWarning.focusLimit * 100).rounded())) altında); "
+                    + "sayımları korundu."
+            }
+        }
         return text
     }
 

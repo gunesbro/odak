@@ -621,7 +621,9 @@ extension ReadmeSnapshotTests {
         options.name = "HeLa mRFP-GFP-LC3 40x"
         options.seed = 21
         options.side = 512
-        // 0.25 µm pixels: nuclei of about 12 µm (the preset's 8–40 µm range), spot size 0.25 µm (σ₁ = 1 px).
+        // 8-bit, as most lab files; 0.25 µm pixels: nuclei of about 12 µm (the preset's 8–40 µm range), with the
+        // built-in preset's default spot size 0.10 µm.
+        options.bits = 8
         options.pixelSizeMicrons = 0.25
         options.cells = 9
         options.spots = 10
@@ -633,7 +635,7 @@ extension ReadmeSnapshotTests {
         let model = WindowModel(viewer: ViewerState(renderService: RenderService(), autoContrastOnOpen: true),
                                 recents: recents, exportStore: ExportSettingsStore(defaults: defaults))
         let store = AnalysisPresetStore(directory: dir.appendingPathComponent("presets"))
-        store.save(AnalysisPreset(name: AnalysisPreset.defaultName, puncta: PunctaParameters(spotSizeMicrons: 0.25),
+        store.save(AnalysisPreset(name: AnalysisPreset.defaultName, puncta: PunctaParameters(),
                                   rThreshConfirmed: true))
         model.analysis.presetStore = store
         let done = expectation(description: "open")

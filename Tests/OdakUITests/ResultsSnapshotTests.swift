@@ -84,21 +84,19 @@ final class ResultsSnapshotTests: XCTestCase {
                                                  colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         rep.size = bounds.size
         view.cacheDisplay(in: bounds, to: rep)
-        composeAppKitContent(of: window, into: rep, scale: rep.size.width > 0 ? CGFloat(rep.pixelsWide) / rep.size.width : 1)
+        checkAppKitLayout(of: window, into: rep, scale: rep.size.width > 0 ? CGFloat(rep.pixelsWide) / rep.size.width : 1)
         check?(window, rep)
         return rep
     }
 
-    /// What `composeAppKitContent` draws next (set by `resultsView`), and what it drew last (for the checks).
+    /// What `checkAppKitLayout` lays out next (set by `resultsView`), and what it laid out last (for the checks).
     private var composing: (center: ResultsCenter, lang: String)?
     private var composed: (window: NSWindow, rep: NSBitmapImageRep, controller: ResultsContentController)?
 
-    /// In this off-screen CI window `cacheDisplay` draws none of the AppKit views of `ResultsContent` (whether
-    /// hosted by SwiftUI or directly; they are laid out, with rows: see the log), so the content is drawn here view
-    /// by view (each view's `draw(_:)`, clipped to what is visible of it) and put over the capture at its place, as
-    /// the README tests do for the canvas.
+    /// Lays the AppKit results content out in a second off-screen window of the same size, for the layout checks
+    /// (`composed`). The capture itself is the window's own `cacheDisplay`.
     @MainActor
-    private func composeAppKitContent(of window: NSWindow, into rep: NSBitmapImageRep, scale: CGFloat) {
+    private func checkAppKitLayout(of window: NSWindow, into rep: NSBitmapImageRep, scale: CGFloat) {
         guard let source = composing, let content = window.contentView, !(content is ResultsFillView),
               let host = content.firstSubview(of: ResultsFillView.self) else { return }
         let frame = host.convert(host.bounds, to: nil)
@@ -124,31 +122,6 @@ final class ResultsSnapshotTests: XCTestCase {
         composed = (own, rep, controller)
         own.orderOut(nil)
         print("RESULTS-SNAPSHOT composed the AppKit content at \(frame.integral): \(controller.layoutReport)")
-    }
-
-    /// Draws `view` and its visible subviews into `context` (window coordinates scaled by `scale`).
-    @MainActor
-    static func drawTree(_ view: NSView, into context: NSGraphicsContext, scale: CGFloat) {
-        guard !view.isHidden, view.alphaValue > 0 else { return }
-        let visible = view.convert(view.visibleRect, to: nil)
-        guard visible.width > 0, visible.height > 0 else { return }
-        let frame = view.convert(view.bounds, to: nil)
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = context
-        let cg = context.cgContext
-        cg.saveGState()
-        cg.scaleBy(x: scale, y: scale)
-        cg.clip(to: visible)
-        cg.translateBy(x: frame.minX, y: frame.minY)
-        if view.isFlipped {
-            cg.translateBy(x: 0, y: frame.height)
-            cg.scaleBy(x: 1, y: -1)
-        }
-        cg.translateBy(x: -view.bounds.minX, y: -view.bounds.minY)
-        view.draw(view.visibleRect)
-        cg.restoreGState()
-        NSGraphicsContext.restoreGraphicsState()
-        for sub in view.subviews { drawTree(sub, into: context, scale: scale) }
     }
 
     /// The SwiftUI results window in a hosting view (its toolbar bridged into a titled window).
@@ -183,8 +156,11 @@ final class ResultsSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(visibleRows.length, 10, "\(name): rows on screen")
         XCTAssertFalse(controller.table.scroll.isHidden, "\(name): table shown")
         for row in visibleRows.location..<(visibleRows.location + min(visibleRows.length, 5)) {
-            let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: true)
-            XCTAssertFalse(Self.texts(in: cell).allSatisfy(\.isEmpty), "\(name): row \(row) has text")
+            // Cell rows leave the Image column blank (the file is on the series row): any column with text counts.
+            let texts = (0..<outline.numberOfColumns).flatMap {
+                Self.texts(in: outline.view(atColumn: $0, row: row, makeIfNecessary: true))
+            }
+            XCTAssertFalse(texts.allSatisfy(\.isEmpty), "\(name): row \(row) has text")
         }
         XCTAssertFalse(controller.chart.categories.isEmpty, "\(name): chart has data")
         XCTAssertFalse(controller.chart.isHiddenOrHasHiddenAncestor, "\(name): chart shown")

@@ -95,6 +95,36 @@ public struct OdakCommands: Commands {
         CommandMenu(l10n["Analyze"]) {
             AnalyzeMenuItems(l10n: l10n, window: window, canvasHasFocus: canvasFocus?.isActive ?? false)
         }
+
+        // Help ▸ Licences and Acknowledgements: the licence notices shipped in Contents/Resources.
+        CommandGroup(after: .help) {
+            Button(l10n["Licences and Acknowledgements"]) { LicenceNotices.open() }
+                .disabled(LicenceNotices.files.isEmpty)
+        }
+    }
+}
+
+/// Odak's LICENSE and THIRD-PARTY.md (the MIT and BSD-3 notices of the ported analysis code), copied into the app's
+/// Resources by `Scripts/make-app.sh`. Opened in TextEdit (plain text; a .md file may have no other viewer).
+enum LicenceNotices {
+    static let names = ["LICENSE", "THIRD-PARTY.md"]
+
+    /// The notices present in the app's Resources (none in a `swift run` build).
+    static var files: [URL] {
+        guard let resources = Bundle.main.resourceURL else { return [] }
+        return names.map { resources.appendingPathComponent($0) }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    @MainActor static func open() {
+        let urls = files
+        guard !urls.isEmpty else { return }
+        if let editor = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit") {
+            let configuration = NSWorkspace.OpenConfiguration()
+            NSWorkspace.shared.open(urls, withApplicationAt: editor, configuration: configuration)
+        } else {
+            for url in urls { NSWorkspace.shared.open(url) }
+        }
     }
 }
 

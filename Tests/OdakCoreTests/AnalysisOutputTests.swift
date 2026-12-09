@@ -133,6 +133,17 @@ final class AnalysisOutputTests: XCTestCase {
                        "Odak can't know that anyone reviewed the cells")
         XCTAssertFalse(manual.contains("Otsu thresholding"))
 
+        // Owner ruling R2: a slice kept despite a low focus score is disclosed.
+        XCTAssertFalse(defaults.contains("focus score"), defaults)
+        a.focus = FocusInfo(score: 14, bestZ: 1, bestScore: 100)
+        XCTAssertTrue(MethodsText.paragraph(for: a).hasSuffix(
+            " Slice 4 had a low focus score (14 % of the stack's best); its counts were kept."),
+                      MethodsText.paragraph(for: a))
+        var sharp = a
+        sharp.focus = nil
+        XCTAssertTrue(MethodsText.paragraph(for: [a, sharp]).contains(
+            "In 1 of 2 images the analysed slice had a low focus score (below 50 % of its stack's best)"))
+
         XCTAssertEqual(MethodsText.references.map(\.key), ["Singh, Ball & Ganley, 2020", "Carpenter et al., 2006",
                                                            "Jones et al., 2005", "Otsu, 1979"])
         XCTAssertEqual(MethodsText.references[0].doi, "10.17504/protocols.io.bnzamf2e")
@@ -210,6 +221,14 @@ final class AnalysisOutputTests: XCTestCase {
         clean.saturation = [:]
         let cleanHeader = AnalysisCSV.header(for: [AnalysedSeries(file: "exp.lif", condition: "c", analysis: clean)])
         XCTAssertFalse(cleanHeader.contains { $0.key.hasPrefix("warnings") }, "\(cleanHeader)")
+        // Final review core M2: index conventions are stated, and a series without cells (no rows) is flagged.
+        XCTAssertEqual(values["indices"], "SeriesIndex and \"series N\" are 0-based; Slice, CellROI and channels (ChN) "
+            + "are 1-based")
+        var empty = clean
+        empty.cells = []
+        empty.spots = []
+        let emptyHeader = AnalysisCSV.header(for: [AnalysedSeries(file: "exp.lif", condition: "c", analysis: empty)])
+        XCTAssertEqual(emptyHeader.first { $0.key == "warnings series 2" }?.value, "no cells, so this series has no rows")
         let csv = AnalysisCSV.cells(items, exported: Date(timeIntervalSince1970: 0))
         XCTAssertTrue(csv.hasPrefix("# Odak: 1.1.0\n# Puncta method: auto-QC counter port ("), csv)
         XCTAssertEqual(csv.components(separatedBy: "\n").filter { $0.hasPrefix("exp.lif,") }.count, 4)

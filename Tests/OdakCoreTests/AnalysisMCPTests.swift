@@ -80,6 +80,10 @@ final class AnalysisMCPTests: XCTestCase {
         XCTAssertEqual(schema["properties"]?["params"]?["type"], "object")
         XCTAssertEqual(schema["properties"]?["params"]?["additionalProperties"], false)
         XCTAssertEqual(schema["properties"]?["roles"]?["type"], "object")
+        XCTAssertEqual(schema["properties"]?["roles"]?["properties"]?["nuclei"]?["type"], ["integer", "null"],
+                       "the handler takes null for no nuclear channel")
+        XCTAssertTrue(ToolCatalog.analyzePuncta.description.contains("rounded to 4 decimals"))
+        XCTAssertTrue(ToolCatalog.getAnalysis.description.contains("rounded to 4 decimals"))
         XCTAssertEqual(schema["properties"]?["cells"]?["enum"], ["nuclei", "existing"])
         XCTAssertEqual(schema["required"], [])
         XCTAssertTrue(ToolCatalog.analyzePuncta.description.contains("max projection"))
@@ -247,5 +251,23 @@ final class AnalysisMCPTests: XCTestCase {
         XCTAssertFalse(undone.isError)
         XCTAssertEqual(texts(undone).first, "Undid Delete Cell.")
         XCTAssertEqual(doc.analysis(for: 0), before)
+    }
+
+    /// Owner ruling M13 / final review core I4: analyze_puncta replacing a hand-edited analysis is the undo step
+    /// "Analyze Puncta" and keeps the edits' steps; its JSON is the run's result.
+    @MainActor
+    func testAnalyzePunctaOverHandEditsIsUndoable() async throws {
+        let (host, doc, _) = try await openHost()
+        _ = try await host.call(tool: "analyze_puncta", arguments: ["preset": "Test LC3"])
+        let edited = try await doc.editCells(.delete([1]))
+        let r = try await host.call(tool: "analyze_puncta", arguments: ["preset": "Test LC3"])
+        XCTAssertFalse(r.isError, texts(r).joined())
+        XCTAssertTrue(texts(r)[0].contains("can be restored with undo"), texts(r)[0])
+        XCTAssertEqual(try json(r, 1)["summary"]?["cells"], .int(doc.analysis(for: 0)?.cells.count ?? -1))
+        XCTAssertEqual(doc.undoAction, .analyzePuncta)
+        let undone = try await host.call(tool: "undo", arguments: [:])
+        XCTAssertEqual(texts(undone).first, "Undid Analyze Puncta.")
+        XCTAssertEqual(doc.analysis(for: 0), edited, "the hand-edited analysis comes back")
+        XCTAssertEqual(doc.undoAction, .deleteCell, "the edit's step is still there")
     }
 }

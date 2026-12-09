@@ -67,10 +67,10 @@ extension OpenDocument {
     /// `cells: .existing` counts again in the current cells. The run is off the main actor and cancellable; a newer
     /// call for the same series cancels this one (it throws `CancellationError`). A threshold change made with
     /// `reclassify` while it runs is applied to its result. Refused while the series is shown as a max projection.
-    /// With `undoAction` (batch analysis), replacing an existing analysis is an undo step of that name. With
-    /// `undoable` and `.existing` cells (spots detected again in the same cells, e.g. live preview) it is one undo
-    /// step "Change Spot Detection" (runs in a row merge into one) and the cell edits before it can still be
-    /// undone. Otherwise a run replaces the series' analysis and drops its undo steps.
+    /// Replacing an existing analysis is always an undo step, and the series' earlier steps stay: named
+    /// `undoAction` (batch analysis); with `undoable` (live preview) "Change Spot Detection", runs in a row merging
+    /// into one; otherwise "Analyze Puncta" (an explicit Analyze, from the UI or MCP; owner ruling M13). A run of
+    /// `.existing` cells whose cells changed while it ran (an undo) is dropped: it throws `CancellationError`.
     @discardableResult
     public func analyze(series: Int? = nil, z: Int? = nil, preset: AnalysisPreset, parameters: PunctaParameters? = nil,
                         roles: ChannelRoles? = nil, cells: AnalysisCellSource = .nuclei, stackFocus: Bool = true,
@@ -130,23 +130,36 @@ extension OpenDocument {
         analysisCallTokens[index] = nil
         analysisRunTasks[index] = nil
         analysesRunning.remove(index)
+        // Counting again in cells that an undo replaced while the run went on would redo the change in effect.
+        if case .existing(let base) = source, analyses[index]?.cells != base.cells {
+            pendingClassification[index] = nil
+            throw CancellationError()
+        }
         if let pending = pendingClassification.removeValue(forKey: index) {
             var p = result.parameters
             p.rThresh = pending.rThresh
             p.redMinimumSD = pending.redMinimumSD
             result = try result.reclassified(with: p)
         }
-        if let undoAction, let previous = analyses[index] {
-            // Batch analysis: the replaced analysis (hand edits included) comes back with Undo.
-            undoStack.record(.analysis(series: index, state: previous), action: undoAction)
-        } else if undoable, cells == .existing, let previous = analyses[index] {
-            // The same cells counted again: the edits before it still apply.
-            if previous != result {
-                undoStack.record(.analysis(series: index, state: previous), action: .changeSpotDetection,
-                                 coalescing: "detect-\(index)")
+        if let previous = analyses[index] {
+            // Analysis steps never join a display-settings batch (a channel slider dragged while a run finishes).
+            if let undoAction {
+                // Batch analysis: the replaced analysis (hand edits included) comes back with Undo.
+                undoStack.record(.analysis(series: index, state: previous), action: undoAction, joinsBatch: false)
+            } else if undoable {
+                // Live preview: spots counted again; runs in a row merge into one step, and the edits before it
+                // still apply.
+                if previous != result {
+                    undoStack.record(.analysis(series: index, state: previous), action: .changeSpotDetection,
+                                     coalescing: "detect-\(index)", joinsBatch: false)
+                }
+            } else {
+                // An explicit Analyze (owner ruling M13): the replaced analysis, hand edits included, comes back
+                // with Undo, and its earlier steps stay.
+                undoStack.record(.analysis(series: index, state: previous), action: .analyzePuncta, joinsBatch: false)
             }
         } else {
-            // A new run replaces the series' analysis; undo steps of the old one no longer apply.
+            // A first analysis: steps left from an analysis that no longer exists don't apply.
             undoStack.removeAll { if case .analysis(let s, _) = $0 { return s == index }; return false }
         }
         publishUndoState()
@@ -198,7 +211,7 @@ extension OpenDocument {
         let updated = try current.reclassified(with: validated)
         guard updated != current else { return current }
         undoStack.record(.analysis(series: index, state: current), action: .changeThreshold,
-                         coalescing: "threshold-\(index)")
+                         coalescing: "threshold-\(index)", joinsBatch: false)
         publishUndoState()
         setAnalysis(updated, series: index)
         scheduleSidecarSave()
@@ -257,7 +270,7 @@ extension OpenDocument {
         // Latest wins: a run, an undo or another change while this edit ran replaced what it was based on.
         guard analyses[index] == stored, !isClosed else { throw CancellationError() }
         if stored != nil, result == base { return base }
-        undoStack.record(.analysis(series: index, state: stored), action: op.undoAction)
+        undoStack.record(.analysis(series: index, state: stored), action: op.undoAction, joinsBatch: false)
         publishUndoState()
         setAnalysis(result, series: index)
         scheduleSidecarSave()

@@ -2388,6 +2388,16 @@
         }
       }
     },
+    "Licences and Acknowledgements": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lisanslar ve Teşekkürler"
+          }
+        }
+      }
+    },
     "Light": {
       "localizations": {
         "tr": {
@@ -3364,6 +3374,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Hücre Eklemeyi Yinele"
+          }
+        }
+      }
+    },
+    "Redo Analyze Puncta": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noktacık Analizini Yinele"
           }
         }
       }
@@ -4854,6 +4874,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Hücre Eklemeyi Geri Al"
+          }
+        }
+      }
+    },
+    "Undo Analyze Puncta": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noktacık Analizini Geri Al"
           }
         }
       }

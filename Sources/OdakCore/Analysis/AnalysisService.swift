@@ -320,6 +320,8 @@ public actor AnalysisService {
                                   z: job.z, parameters: prepared.parameters, isCancelled: isCancelled)
         progress(AnalysisProgress(stage: .measuring, fraction: 0.95))
         analysis.cells = masks.map { CellRecord($0, redStatistics: detected.redStatisticsByCell[$0.id] ?? zeroStats) }
+        // Counting again in the same cells keeps their numbering's high-water mark (owner ruling M12).
+        if case .existing(let base) = job.cells { analysis.highestCellID = base.highestCellID }
         analysis.spots = detected.spots
         analysis.dogStandardDeviation = detected.dogStandardDeviation
         analysis.prominence = detected.prominence
@@ -388,7 +390,7 @@ public actor AnalysisService {
             edits.merged += 1
         case let .split(id, points):
             guard ids.contains(id) else { throw AnalysisError.unknownCell(id) }
-            let cut = CellEdit.split(id, byLine: line(points), in: masks)
+            let cut = CellEdit.split(id, byLine: line(points), in: masks, highestId: base.highestCellID)
             guard cut != masks else { return base }
             affected = Set(cut.map(\.id)).subtracting(ids).union([id])
             masks = cut
@@ -402,7 +404,7 @@ public actor AnalysisService {
                                                    existing: masks, base.segmentation, isCancelled: isCancelled)
             if grown.wasCancelled { throw CancellationError() }
             guard let cell = grown.cells.first else { throw AnalysisError.noCellAtPoint(x: x, y: y) }
-            let added = CellEdit.add(cell, to: masks)
+            let added = CellEdit.add(cell, to: masks, highestId: base.highestCellID)
             guard added.count > masks.count, let new = added.last else { throw AnalysisError.noCellAtPoint(x: x, y: y) }
             masks = added
             affected = [new.id]
@@ -410,7 +412,7 @@ public actor AnalysisService {
         case .addOutline(let points):
             let drawn = Segmentation.cellFromPolygon(line(points), width: base.width, height: base.height,
                                                      id: CellEdit.nextId(masks))
-            let added = CellEdit.add(drawn, to: masks)
+            let added = CellEdit.add(drawn, to: masks, highestId: base.highestCellID)
             guard added.count > masks.count, let new = added.last else { throw AnalysisError.emptyOutline }
             masks = added
             affected = [new.id]
@@ -464,6 +466,8 @@ public actor AnalysisService {
         out.spots = masks.flatMap { mask -> [Spot] in
             affected.contains(mask.id) ? newSpots[mask.id] ?? [] : oldSpots[mask.id] ?? []
         }
+        // Numbers of deleted (or merged away) cells stay used (owner ruling M12).
+        out.highestCellID = base.highestCellID
         out.date = SeriesAnalysis.now()
         return out
     }

@@ -28,7 +28,11 @@ extension ToolCatalog {
             + "(see list_series): nuclei (DAPI/Hoechst; null for none), red (mRFP), green (GFP). Omitted ones keep "
             + "the preset's or guessed role."),
         "properties": .object([
-            "nuclei": integer("Nuclear-stain channel, or null for none.", minimum: 0),
+            "nuclei": .object([
+                "type": .array([.string("integer"), .string("null")]),
+                "description": .string("Nuclear-stain channel, or null for none."),
+                "minimum": .int(0),
+            ]),
             "red": integer("mRFP channel (puncta are detected on it).", minimum: 0),
             "green": integer("GFP channel (compared with mRFP).", minimum: 0),
         ]),
@@ -41,8 +45,11 @@ extension ToolCatalog {
             + "method): cells are grown from nuclei (CellProfiler-style) or the existing cells are reused; puncta are "
             + "detected on mRFP and classed yellow (mRFP+ GFP+), red-only (mRFP+ GFP−) or black (rejected, too dim). "
             + "Display settings never change the counts. Refused while the series is shown as a max projection. The "
-            + "result is shown on the image and saved like an analysis made in the app. Returns a summary and one "
-            + "row per cell (yellow_red_ratio is null when a cell has no red-only puncta).",
+            + "result is shown on the image and saved like an analysis made in the app. Replacing an existing analysis "
+            + "(hand-edited cells included) is an undo step \"Analyze Puncta\": undo brings the previous one back; "
+            + "use cells \"existing\" to keep hand-edited cells. Returns a summary and one row per cell "
+            + "(yellow_red_ratio is null when a cell has no red-only puncta). Decimal values are rounded to 4 "
+            + "decimals (the CSV export keeps 6).",
         inputSchema: object([
             "document": document,
             "series": integer("Series index, 0-based. Optional: defaults to the series on screen.", minimum: 0),
@@ -61,7 +68,8 @@ extension ToolCatalog {
         description: "The puncta analysis of a series (made in the app or with analyze_puncta): slice (0-based), "
             + "preset and parameters, channel roles, how the cells were made and corrected, warnings (saturation, "
             + "focus), totals and one row per cell; with include_spots every spot (pixel position, class, "
-            + "median-filtered mRFP and GFP values).",
+            + "median-filtered mRFP and GFP values). Decimal values are rounded to 4 decimals (the CSV export keeps "
+            + "6).",
         inputSchema: object([
             "document": document,
             "series": integer("Series index, 0-based. Optional: defaults to the series on screen.", minimum: 0),
@@ -134,6 +142,7 @@ extension ViewerMCPHost {
         if let v = overrides.redMinimumSD { parameters.redMinimumSD = v }
         if let v = overrides.rThresh { parameters.rThresh = v }
         let result: SeriesAnalysis
+        let replaced = await MainActor.run { doc.analysis(for: index) != nil }
         do {
             result = try await doc.analyze(series: index, z: slice, preset: preset, parameters: parameters,
                                            roles: roles, cells: cells)
@@ -141,8 +150,13 @@ extension ViewerMCPHost {
             throw ToolFailure("Analysis runs on a single slice — switch to Slice: call set_projection with mode "
                 + "\"none\" first (the max projection merges puncta from different depths).")
         }
+        // Both from this run's result: another change landing meanwhile can't make them disagree.
         let (summary, json) = await MainActor.run { () -> (String, JSONValue) in
-            (Self.analysisSentence(doc, result), Self.analysisJSON(doc, series: index, includeSpots: false))
+            var text = Self.analysisSentence(doc, result)
+            if replaced {
+                text += " The previous analysis of this series can be restored with undo (\"Analyze Puncta\")."
+            }
+            return (text, Self.analysisJSON(doc, series: index, analysis: result, includeSpots: false))
         }
         return ToolResult(content: [.text(summary), .text(Self.text(json))])
     }
@@ -304,9 +318,11 @@ extension ViewerMCPHost {
         return text
     }
 
-    /// The analysis of `series` as agents see it (snake_case; slice 0-based).
-    @MainActor static func analysisJSON(_ doc: OpenDocument, series index: Int, includeSpots: Bool) -> JSONValue {
-        guard let a = doc.analysis(for: index) else { return .null }
+    /// The analysis of `series` (`analysis`, default: the stored one) as agents see it (snake_case; slice 0-based;
+    /// decimals rounded to 4).
+    @MainActor static func analysisJSON(_ doc: OpenDocument, series index: Int, analysis: SeriesAnalysis? = nil,
+                                        includeSpots: Bool) -> JSONValue {
+        guard let a = analysis ?? doc.analysis(for: index) else { return .null }
         let item = AnalysedSeries(file: doc.file.url.lastPathComponent, condition: doc.conditionLabel(for: index),
                                   analysis: a)
         let summary = ResultsTable.summary(item)

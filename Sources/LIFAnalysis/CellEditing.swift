@@ -1,10 +1,13 @@
 // Cell editing (Odak's own, not CellProfiler): delete, merge, split by a drawn line, add. Ids stay stable —
 // an edited cell keeps its id, and every new cell gets max(existing ids) + 1. All work is done inside the
-// cells' bounding boxes (memory and time proportional to the cells, not the image).
+// cells' bounding boxes (memory and time proportional to the cells, not the image). `highestId` (default 0) is the
+// highest number the analysis has used, deleted cells included: new ids start above it too, so none is reused.
 
 public enum CellEdit {
-    /// The next free id: max(existing) + 1, or 1.
-    public static func nextId(_ cells: [CellMask]) -> Int { (cells.map(\.id).max() ?? 0) + 1 }
+    /// The next free id: max(existing ids, `highestId`) + 1, or 1.
+    public static func nextId(_ cells: [CellMask], highestId: Int = 0) -> Int {
+        max(cells.map(\.id).max() ?? 0, highestId) + 1
+    }
 
     /// Removes the cells with the given ids; the others keep their ids and order.
     public static func delete(_ ids: Set<Int>, from cells: [CellMask]) -> [CellMask] {
@@ -48,7 +51,8 @@ public enum CellEdit {
     /// keeps the id and position (together with any parts the line did not split); the other pieces are
     /// appended with new ids, largest first. If the line misses the cell or separates nothing, the cells are
     /// returned unchanged.
-    public static func split(_ id: Int, byLine line: [(x: Double, y: Double)], in cells: [CellMask]) -> [CellMask] {
+    public static func split(_ id: Int, byLine line: [(x: Double, y: Double)], in cells: [CellMask],
+                             highestId: Int = 0) -> [CellMask] {
         guard let index = cells.firstIndex(where: { $0.id == id }), line.count >= 2 else { return cells }
         let cell = cells[index]
         guard cell.area > 0 else { return cells }
@@ -148,7 +152,7 @@ public enum CellEdit {
         var result = cells
         // The id keeps the largest piece plus everything not in another piece (unsplit parts, leftovers).
         result[index] = mask(id: id) { !others.contains(group[$0]) }
-        var next = nextId(cells)
+        var next = nextId(cells, highestId: highestId)
         for label in order.dropFirst() {
             result.append(mask(id: next) { group[$0] == label })
             next += 1
@@ -197,7 +201,7 @@ public enum CellEdit {
     /// Adds a cell (e.g. from `Segmentation.cellFromClick` or `cellFromPolygon`): pixels already in other cells
     /// stay theirs, and the new cell always gets the id max(existing) + 1 (the passed cell's id is ignored).
     /// An empty remainder → unchanged.
-    public static func add(_ cell: CellMask, to cells: [CellMask]) -> [CellMask] {
+    public static func add(_ cell: CellMask, to cells: [CellMask], highestId: Int = 0) -> [CellMask] {
         let box = cell.bounds
         var local = cell.localBits
         for other in cells {
@@ -211,7 +215,7 @@ public enum CellEdit {
             }
         }
         guard local.contains(true) else { return cells }
-        return cells + [CellMask(id: nextId(cells), width: cell.width, height: cell.height, bounds: box, localBits: local)]
+        return cells + [CellMask(id: nextId(cells, highestId: highestId), width: cell.width, height: cell.height, bounds: box, localBits: local)]
     }
 }
 

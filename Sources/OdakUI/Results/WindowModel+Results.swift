@@ -28,13 +28,14 @@ extension WindowModel {
     }
 
     /// Shows `series` of `document` on its analysed slice in this window and reveals `cell` (Results ▸ Reveal in
-    /// Viewer). The analysis overlay highlights the cell from `ResultsCenter.shared.revealedCell`.
+    /// Viewer): once the series' overlay is built, the cell is selected and the view centred on it.
     public func revealCell(document id: DocumentID, series: Int, cell: Int?) {
         guard let doc = document, doc.id == id, doc.file.series.indices.contains(series) else { return }
         if selection != [series] || doc.selectedSeries != series { setSelection([series]) }
         Self.showAnalysedSlice(series, in: doc)
         if let analysis = doc.analysis(for: series) {
             ResultsCenter.shared.revealedCell = RevealedCell(document: id, series: series, cell: cell, z: analysis.z)
+            if let cell { self.analysis.reveal(cell: cell, series: series) }
         }
         bridge.bringToFront(document: id)
     }

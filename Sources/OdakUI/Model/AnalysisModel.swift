@@ -220,7 +220,8 @@ final class AnalysisModel: ObservableObject {
     /// The runs this model started that are still going, by series.
     @Published private(set) var runs: [Int: RunState] = [:]
     @Published private(set) var failures: [Int: RunFailure] = [:]
-    /// Warnings the user put aside ("Analyze Anyway"), by series and analysis date.
+    /// Banners the user put aside ("Keep This Result"), by series and analysis date. Only the banner hides: the
+    /// warning stays on the result (LAST RUN glyph, canvas chip, results window, CSV, methods; owner ruling R2).
     @Published private(set) var dismissedWarnings: Set<String> = []
 
     let overlay = AnalysisOverlayState()
@@ -258,6 +259,10 @@ final class AnalysisModel: ObservableObject {
     private var builtRevision: UInt64?
     private var builtSeries: Int?
     private var offeredRatioHelper: Set<String> = []
+    /// A cell to select and centre once the overlay of its series is built (Results ▸ Reveal in Viewer).
+    private(set) var pendingReveal: (series: Int, cell: Int)?
+    /// The working parameters were set once (owner ruling R4: they then belong to the window, not to a series).
+    private var fieldsLoaded = false
     /// The split tile under the pointer (set by the canvas just before each pointer move).
     var pointerTile: Int?
 
@@ -268,11 +273,15 @@ final class AnalysisModel: ObservableObject {
         document = doc
         self.window = window
         reloadPresets()
-        if let current = doc.currentAnalysis {
-            if presets.contains(where: { $0.name == current.presetName }) { presetName = current.presetName }
-            load(current.parameters)
-        } else {
-            load(preset.puncta)
+        // Owner ruling R4: the window's working parameters are set once; another file or series keeps them.
+        if !fieldsLoaded {
+            fieldsLoaded = true
+            if let current = doc.currentAnalysis {
+                if presets.contains(where: { $0.name == current.presetName }) { presetName = current.presetName }
+                load(current.parameters)
+            } else {
+                load(preset.puncta)
+            }
         }
         doc.$analyses.sink { [weak self] _ in self?.scheduleSync() }.store(in: &subscriptions)
         doc.$selectedSeries.sink { [weak self] _ in self?.scheduleSync() }.store(in: &subscriptions)
@@ -292,7 +301,9 @@ final class AnalysisModel: ObservableObject {
 
     func detach() {
         editing.detach()
-        ratioHelper.isPresented = false
+        // Closing or reloading the window cancels the helper while its document is still known (UI I3).
+        ratioHelper.close()
+        pendingReveal = nil
         subscriptions.removeAll()
         liveTask?.cancel()
         buildJob?.cancel()
@@ -345,6 +356,12 @@ final class AnalysisModel: ObservableObject {
             overlay.placement = placement
             hover.set(nil, point: nil, tile: nil)
         }
+        // Hiding the overlay ends editing and drops the selection: cells that can't be seen are never edited.
+        if !overlay.visible, editing.isActive || !editing.selection.isEmpty {
+            editing.end()
+            editing.setSelection([])
+        }
+        applyPendingReveal()
         let single = !(window?.isMultiSelect ?? false)
         let state = MenuState(single: single, editable: single && placement != .maxProjection
                                 && !(doc.projection == .max && doc.seriesInfo.depth > 1),
@@ -352,12 +369,11 @@ final class AnalysisModel: ObservableObject {
         if menu.state != state { menu.state = state }
     }
 
-    /// Another series is on screen: its own analysis' parameters fill the fields (live preview acts on the series
-    /// it was edited on only).
+    /// Another series is on screen: the working parameters stay (owner ruling R4: never silently overwritten; the
+    /// tab tags a series analysed with others). Live preview acts on the series it was edited on only.
     private func seriesChanged(to series: Int) {
         liveTask?.cancel()
         liveTask = nil
-        if let analysis = document?.analyses[series] { load(analysis.parameters) }
     }
 
     static func placement(_ doc: OpenDocument) -> OverlayPlacement {
@@ -387,7 +403,31 @@ final class AnalysisModel: ObservableObject {
             guard let self, self.buildToken == token, let data else { return }
             self.overlay.data = data
             self.hover.set(nil, point: nil, tile: nil)
+            self.applyPendingReveal()
         }
+    }
+
+    // MARK: Reveal
+
+    /// Results ▸ Reveal in Viewer: selects `cell` and centres the view on it as soon as the overlay of `series`
+    /// is built (UI I2). The window has already switched to the series and its analysed slice.
+    func reveal(cell: Int, series: Int) {
+        pendingReveal = (series, cell)
+        applyPendingReveal()
+    }
+
+    /// Applies the pending reveal once its series' overlay is on screen. Called after an overlay build and on every
+    /// sync, so it lands after `CellEditModel.refresh` cleared the selection for the series switch.
+    func applyPendingReveal() {
+        guard let reveal = pendingReveal, let doc = document else { return }
+        guard doc.selectedSeries == reveal.series, let data = overlay.data, data.series == reveal.series,
+              Self.placement(doc) == .shown, editing.series == reveal.series else { return }
+        pendingReveal = nil
+        guard let cell = data.cells.first(where: { $0.id == reveal.cell }) else { return }
+        overlay.visible = true
+        overlay.classes.insert(.cells)
+        editing.setSelection([reveal.cell])
+        window?.viewport.centre(on: CGPoint(x: cell.bounds.midX, y: cell.bounds.midY))
     }
 
     /// The pointer moved over image point `q` (nil: it left the image) in split tile `tile`.
@@ -495,9 +535,15 @@ final class AnalysisModel: ObservableObject {
         fieldsChanged()
     }
 
-    /// Sets a parameter's value (the ratio helper, tests).
-    func setValue(_ value: Double, for field: AnalysisParameterField) {
-        setText(field.text(value).replacingOccurrences(of: ".", with: decimalSeparator), for: field)
+    /// Sets a parameter's value (the ratio helper, tests). `live: false` changes only the field: live preview does
+    /// not act on it (the ratio helper's value for a series no longer on screen).
+    func setValue(_ value: Double, for field: AnalysisParameterField, live: Bool = true) {
+        let text = field.text(value).replacingOccurrences(of: ".", with: decimalSeparator)
+        if live {
+            setText(text, for: field)
+        } else if fields[field] != text {
+            fields[field] = text
+        }
     }
 
     /// The typed parameters if every field holds a usable number, else nil.
@@ -586,16 +632,34 @@ final class AnalysisModel: ObservableObject {
     /// The last failure of the series on screen.
     var currentFailure: RunFailure? { document.flatMap { failures[$0.selectedSeries] } }
 
-    /// True when the last run of the series no longer matches what Analyze would do now (other parameters or roles,
-    /// or a slice the file no longer has).
+    /// True when the last run of the series no longer matches what Analyze would do now (other roles, or a slice
+    /// the file no longer has). Other parameters are `parametersDiffer` (owner ruling R4).
     func isStale(_ series: Int) -> Bool {
         guard let doc = document, let analysis = doc.analyses[series] else { return false }
         if doc.isAnalysisStale(series) { return true }
-        if let draft = draftParameters, draft != analysis.parameters { return true }
         return roles(for: series) != analysis.roles
     }
 
-    /// The warnings of the analysis of `series` not put aside.
+    /// The series was analysed with other parameters than the window's working ones ("Analysed with different
+    /// parameters"; owner ruling R4).
+    func parametersDiffer(_ series: Int) -> Bool {
+        guard let doc = document, let analysis = doc.analyses[series], !doc.isAnalysisStale(series),
+              let draft = draftParameters else { return false }
+        return draft != analysis.parameters
+    }
+
+    /// "Use This Series' Parameters": the series' analysis parameters (and its preset, if it still exists) become
+    /// the working ones. Nothing is counted again: they are the analysis' own.
+    func useSeriesParameters() {
+        guard let doc = document, let analysis = doc.analyses[doc.selectedSeries] else { return }
+        liveTask?.cancel()
+        liveTask = nil
+        if presets.contains(where: { $0.name == analysis.presetName }) { presetName = analysis.presetName }
+        load(analysis.parameters)
+    }
+
+    /// The warnings of the analysis of `series` whose banner was not put aside (banners only; the result keeps
+    /// every warning).
     func warnings(for series: Int) -> [AnalysisWarning] {
         guard let analysis = document?.analyses[series] else { return [] }
         let key = Self.warningKey(analysis)
@@ -665,7 +729,7 @@ final class AnalysisModel: ObservableObject {
                                           cells: cells, undoable: !explicit, progress: reportProgress)
                 guard let self, self.runs[series]?.token == token else { return }
                 self.runs[series] = nil
-                if explicit { self.offerRatioHelper(preset) }
+                if explicit { self.offerRatioHelper(preset, series: series) }
             } catch {
                 guard let self, self.runs[series]?.token == token else { return }
                 self.runs[series] = nil
@@ -688,20 +752,30 @@ final class AnalysisModel: ObservableObject {
 
     /// Owner decision 2: the first analysis with a preset whose threshold is unconfirmed opens the ratio helper
     /// (once per preset and window; nothing is blocked).
-    private func offerRatioHelper(_ preset: AnalysisPreset) {
-        guard !preset.rThreshConfirmed, !offeredRatioHelper.contains(preset.name) else { return }
+    /// Only on the series that was analysed, still on screen alone (not another series or the batch panel).
+    private func offerRatioHelper(_ preset: AnalysisPreset, series: Int) {
+        guard !preset.rThreshConfirmed, !offeredRatioHelper.contains(preset.name),
+              document?.selectedSeries == series, window?.isMultiSelect == false else { return }
         offeredRatioHelper.insert(preset.name)
         window?.showRatioHelper()
     }
 
     // MARK: Live preview
 
+    /// Live preview is off with several series selected (the batch panel's preset is for the batch) and while a
+    /// batch analysis runs on this document (it would knock the series out of the batch; UI I1).
+    var liveSuspended: Bool {
+        guard let doc = document else { return true }
+        if window?.isMultiSelect == true { return true }
+        return window?.jobs.runningAnalysis(of: doc.id) != nil
+    }
+
     /// A field changed: with live preview on and an analysis of the series on screen, count again after
     /// `liveDelay` without further edits (latest wins), on that series only.
     func fieldsChanged() {
         liveTask?.cancel()
         liveTask = nil
-        guard livePreview, let doc = document, doc.analyses[doc.selectedSeries] != nil else { return }
+        guard livePreview, !liveSuspended, let doc = document, doc.analyses[doc.selectedSeries] != nil else { return }
         let series = doc.selectedSeries
         let delay = liveDelay
         liveTask = Task { @MainActor [weak self] in
@@ -715,7 +789,7 @@ final class AnalysisModel: ObservableObject {
     /// changed: detect again — the run in flight's job (an explicit Analyze keeps its roles, slice and cells) with the
     /// new parameters, else the analysis' own slice and cells.
     func applyLive(series: Int) {
-        guard let doc = document, doc.selectedSeries == series, let draft = draftParameters else { return }
+        guard !liveSuspended, let doc = document, doc.selectedSeries == series, let draft = draftParameters else { return }
         guard let current = doc.analyses[series], !doc.isAnalysisStale(series),
               !(doc.projection == .max && doc.seriesInfo.depth > 1) else { return }
         let job = runs[series]

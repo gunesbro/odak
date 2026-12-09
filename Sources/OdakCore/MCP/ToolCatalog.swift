@@ -253,8 +253,8 @@ public enum ToolCatalog {
     public static let undo = ToolSpec(
         name: "undo",
         description: "Undo the last display-settings change of a document (channel visibility, colour, min/max, "
-            + "gamma, solo, palette, auto contrast) or analysis change (cell edit, red/green threshold), made in the "
-            + "app or by an agent, as Edit > Undo does. Raw data is never changed. Returns what was undone and the new "
+            + "gamma, solo, palette, auto contrast) or analysis change (cell edit, red/green threshold, spot detection, "
+            + "an analysis replaced by analyze_puncta or analyze_batch), made in the app or by an agent, as Edit > Undo does. Raw data is never changed. Returns what was undone and the new "
             + "view state.",
         inputSchema: object(["document": document]))
 

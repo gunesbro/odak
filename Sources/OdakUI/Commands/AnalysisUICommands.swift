@@ -4,8 +4,8 @@ import LIFMCP
 import OdakCore
 
 // v1.1 Task D1: Analyze Puncta… (⌥⌘A), Show Analysis Overlay (A on the image) and Edit Cells in the registry, the
-// Analyze menu and ⌘K. Show Results, Copy Methods Text and Export Results CSV… (D3) and Delete / Merge / Split Cell
-// (D2) are registered by their tasks.
+// Analyze menu and ⌘K. Delete / Merge / Split Cell (D2) are registered by their task; Show Results, Copy Methods
+// Text and Export Results CSV… (D3) live in Window, Edit and File (`ResultsCommandGroups`).
 
 extension AppCommands {
     /// The analysis commands this task binds.
@@ -80,8 +80,8 @@ extension WindowModel {
     }
 }
 
-/// The Analyze menu: Analyze Puncta…, Edit Cells, Show Analysis Overlay (D3 adds Show Results, Copy Methods Text and
-/// Export Results CSV… here). Observes only the analysis model's small menu state, not the document.
+/// The Analyze menu: Analyze Puncta…, Edit Cells, Show Analysis Overlay (the results commands are in Window, Edit and
+/// File). Observes only the analysis model's small menu state, not the document.
 struct AnalyzeMenuItems: View {
     let l10n: L10n
     let window: WindowModel?

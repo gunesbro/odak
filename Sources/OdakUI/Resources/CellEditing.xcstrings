@@ -221,6 +221,16 @@
         }
       }
     },
+    "Click to select": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seçmek için tıklayın"
+          }
+        }
+      }
+    },
     "Click to select · double-click to edit outline": {
       "localizations": {
         "tr": {

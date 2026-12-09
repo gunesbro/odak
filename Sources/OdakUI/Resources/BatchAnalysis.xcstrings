@@ -737,16 +737,6 @@
         }
       }
     },
-    "Analysed separately while the batch ran; not part of this batch.": {
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Toplu analiz sürerken ayrıca analiz edildi; bu toplu analizin parçası değil."
-          }
-        }
-      }
-    },
     "Undo Batch Analysis": {
       "localizations": {
         "tr": {
@@ -763,6 +753,56 @@
           "stringUnit": {
             "state": "translated",
             "value": "Toplu Analizi Yinele"
+          }
+        }
+      }
+    },
+    "Analysed or edited separately while the batch ran; not part of this batch.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toplu analiz sürerken ayrıca analiz edildi veya düzenlendi; bu toplu analizin parçası değil."
+          }
+        }
+      }
+    },
+    "Spot size %@ µm · sensitivity %@ SD · dim cutoff %@ SD · red/green %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nokta boyutu %@ µm · duyarlılık %@ SS · sönük nokta eşiği %@ SS · kırmızı/yeşil %@"
+          }
+        }
+      }
+    },
+    "(edited)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(düzenlendi)"
+          }
+        }
+      }
+    },
+    "Batch analysis in progress": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toplu analiz sürüyor"
+          }
+        }
+      }
+    },
+    "Quitting stops it. Series already analysed are saved; the others are not analysed.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çıkmak onu durdurur. Analiz edilmiş seriler kaydedilir; diğerleri analiz edilmez."
           }
         }
       }

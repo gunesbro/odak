@@ -332,15 +332,24 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
             case .ratio: text = format.ratio(g.ratio)
             case .condition: text = g.condition
             }
-            let view = label(text, column, weight: column == .image ? .medium : .semibold)
+            let warnings = column == .series ? Self.warningLines(g.source.item.analysis, l10n: l10n) : []
+            let view = label(warnings.isEmpty ? text : "⚠︎ " + text, column,
+                             weight: column == .image ? .medium : .semibold)
             if column == .cell { view.textField?.setAccessibilityLabel(l10n.format("%lld cells", g.cells)) }
+            if !warnings.isEmpty {
+                // Owner ruling R2: a saturated channel or a low-focus slice stays flagged with the numbers.
+                view.textField?.textColor = MethodsSheetController.warn
+                view.toolTip = warnings.joined(separator: "\n")
+                view.textField?.setAccessibilityLabel(text + ". " + warnings.joined(separator: ". "))
+            }
             return view
         default:
             guard section.series.indices.contains(node.group),
                   section.series[node.group].rows.indices.contains(node.row) else { return nil }
             let r = section.series[node.group].rows[node.row]
             switch column {
-            case .image: return label(r.file, column, secondary: true)
+            // The file is on the series row; repeating it truncated on every cell row is noise (V6).
+            case .image: return label("", column, secondary: true)
             case .series: return label(r.seriesName, column, secondary: true)
             case .slice: return label(String(r.slice), column, secondary: true)
             case .cell: return label(String(r.cell), column)
@@ -351,6 +360,23 @@ final class ResultsOutlineController: NSObject, NSOutlineViewDataSource, NSOutli
             case .total: return label(format.int(r.total), column)
             case .ratio: return label(format.ratio(r.ratio), column)
             case .condition: return label(r.condition, column, secondary: true)
+            }
+        }
+    }
+
+    /// The lasting quality warnings of a series (saturated channel, low-focus slice), worded for the results window.
+    static func warningLines(_ a: SeriesAnalysis, l10n: L10n) -> [String] {
+        a.warnings.compactMap { warning -> String? in
+            switch warning {
+            case let .saturated(channel, percent):
+                return l10n.format("%@: %@ saturated — counts may be underestimated",
+                                   AnalysisText.channelRoleName(channel, roles: a.roles, l10n: l10n),
+                                   AnalysisText.percent(percent, l10n: l10n))
+            case let .outOfFocus(relative, _):
+                return l10n.format("Slice %lld looks out of focus (%@ of the stack’s best)", a.z + 1,
+                                   AnalysisText.wholePercent(relative, l10n: l10n))
+            case .noCells, .noPuncta:
+                return nil
             }
         }
     }
