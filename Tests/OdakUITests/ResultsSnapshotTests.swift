@@ -273,4 +273,21 @@ final class ResultsSnapshotTests: XCTestCase {
                               titled: true, scale: 2, check: { self.assertContentDrawn($0, $1, "readme-results") })
         try save(rep, "readme-results-light.png", folder: ReadmeSnapshotTests.outputDirectory, minBytes: 20_000)
     }
+
+    /// Empty state: the chart panel and its separator are hidden with the table ("No results yet" on one background).
+    @MainActor
+    func testEmptyStateHidesTheChartPanelAndItsSeparator() {
+        let center = ResultsCenter(viewer: ViewerState(renderService: RenderService()), follows: false)
+        let controller = ResultsContentController(center: center)
+        let l10n = L10n(code: "en")
+        controller.update(l10n: l10n, locale: l10n.locale)
+        _ = controller.view
+        controller.refresh()
+        XCTAssertTrue(controller.sidePanel.isHidden)
+        XCTAssertTrue(controller.sideDivider.isHidden)
+        center.model.setSources(ResultsFixture.boardSources())
+        controller.refresh()
+        XCTAssertFalse(controller.sidePanel.isHidden)
+        XCTAssertFalse(controller.sideDivider.isHidden)
+    }
 }

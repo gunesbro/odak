@@ -77,6 +77,10 @@ final class ResultsContentController: NSObject {
     private let note = NSTextField(wrappingLabelWithString: "")
     private let status = NSTextField(labelWithString: "")
     private let empty = NSStackView()
+    /// The chart panel's background and its separator; hidden with the table in the empty state, so the
+    /// "No results yet" message sits on one plain background.
+    let sidePanel = ResultsFillView(ResultsContentController.sideColor)
+    let sideDivider = ResultsFillView(.separatorColor)
     private let emptyTitle = NSTextField(labelWithString: "")
     private let emptyBody = NSTextField(wrappingLabelWithString: "")
     private var l10n = L10n(code: "en")
@@ -129,9 +133,9 @@ final class ResultsContentController: NSObject {
     // MARK: Building
 
     private func build() {
-        let side = ResultsFillView(Self.sideColor)
+        let side = sidePanel
         let bar = ResultsFillView(Self.barColor)
-        let divider = ResultsFillView(.separatorColor)
+        let divider = sideDivider
         let barLine = ResultsFillView(.separatorColor)
 
         chartTitle.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -292,6 +296,8 @@ final class ResultsContentController: NSObject {
         empty.isHidden = !isEmpty
         table.scroll.isHidden = isEmpty
         sidebar.isHidden = isEmpty
+        sidePanel.isHidden = isEmpty
+        sideDivider.isHidden = isEmpty
         grouping.selectedSegment = model.chartGrouping == .series ? 1 : 0
         style.selectedSegment = model.chartStyle == .bars ? 1 : 0
         let state = (revision: model.revision, grouping: model.chartGrouping, style: model.chartStyle,
