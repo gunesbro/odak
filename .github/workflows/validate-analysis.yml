@@ -47,6 +47,8 @@ jobs:
           set -eu
           B=$(swift build -c release --show-bin-path)
           "$B/odak-analyze" generate gen
+          # TEMPORARY (test/real-data): real-image fixtures, committed with their TIFFs.
+          cp -r Tests/Fixtures/real-test/realmito-* gen/
           for d in gen/*/; do
             n=$(basename "$d")
             "$B/odak-analyze" analyze "gen/$n" "odak-out/$n"

@@ -1,0 +1,46 @@
+{
+  "format": "odak-analysis-fixture/1",
+  "name": "realmito-omp25",
+  "description": "Real widefield image, 20x/0.45, 16-bit, crop 768x768 at (600,500): OMP25(TM) cells, siCtrl, 1 mM DFP (well D07, site 1). Zenodo 10.5281/zenodo.20042892, CC BY 4.0.",
+  "width": 768,
+  "height": 768,
+  "pixelSizeMicrons": 0.3509,
+  "planes": {
+    "red": "red.u16",
+    "green": "green.u16",
+    "nuclei": "nuclei.u16"
+  },
+  "cells": "cells.rle",
+  "punctaCells": "segmentation",
+  "puncta": {
+    "spotSizeMicrons": 0.1,
+    "peakNstd": 2,
+    "redMinimumSD": 1,
+    "rThresh": 2
+  },
+  "segmentation": {
+    "nucleusDiameterMicrons": [
+      8,
+      40
+    ],
+    "nucleusDiameterPixels": [
+      23,
+      114
+    ],
+    "propagationLambda": 0.05,
+    "discardBorderNuclei": true
+  },
+  "imagej": {
+    "file": "imagej.tif",
+    "greenChannel": 1,
+    "redChannel": 2,
+    "nucleiChannel": 3
+  },
+  "cellprofiler": {
+    "folder": "cellprofiler",
+    "nuclei": "dapi.tif",
+    "red": "rfp.tif",
+    "green": "gfp.tif"
+  },
+  "bitDepth": 16
+}
