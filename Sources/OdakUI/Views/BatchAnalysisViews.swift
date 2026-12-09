@@ -79,9 +79,9 @@ struct BatchAnalyzePanel: View {
                 .toggleStyle(.checkbox).font(.system(size: 12))
                 .padding(.horizontal, 2)
             if let job = center.runningAnalysis(of: document.id) {
-                BatchRunningButton(job: job, batch: batch)
+                BatchRunningButton(job: job)
             } else {
-                Button { batch.start(window) } label: {
+                Button { batch.requestStart(window, l10n: l10n) } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "play.fill").font(.system(size: 10))
                         Text(l10n.format("Analyze %lld Series", list.count))
@@ -157,12 +157,11 @@ struct BatchAnalyzePanel: View {
 /// "Analysing… 3 of 6" (disabled) while the batch runs.
 private struct BatchRunningButton: View {
     @ObservedObject var job: BatchAnalysisJob
-    let batch: BatchAnalysisModel
     @Environment(\.l10n) private var l10n
 
     var body: some View {
         let c = job.counts
-        Button { batch.showProgress = true } label: {
+        Button {} label: {
             HStack(spacing: 6) {
                 BatchItemRing(fraction: job.fraction, size: 13, lineWidth: 2)
                 Text(l10n.format("Analysing… %@ of %@", l10n.count(c.finished, .possessive), l10n.count(c.total, .ablative)))
@@ -301,7 +300,7 @@ struct BatchAnalysisPopover: View {
     /// a cancel: Copy Details on the left, Open Series (the first such series) and Open Results; no Done (the result
     /// stays in the toolbar until the next batch). Export CSV… (not on the board) sits on the left in both.
     private func finishedButtons(_ c: BatchAnalysisCounts) -> some View {
-        let problem = job.items.first { $0.status == .skipped || $0.status == .failed || !$0.warnings.isEmpty }
+        let problem = job.items.first { $0.status == .skipped || $0.status == .failed || $0.isFlagged }
         let flagged = problem != nil || job.state == .cancelled
         let leading = HStack(spacing: 8) {
             if flagged {
@@ -311,7 +310,7 @@ struct BatchAnalysisPopover: View {
                 }
                 .buttonStyle(.borderless).foregroundStyle(Color.accentColor)
             }
-            Button(l10n["Export CSV…"]) { window.batchAnalysis.exportCSV(job, document: document, l10n: l10n) }
+            Button(l10n["Export CSV…"]) { window.batchAnalysis.exportCSV(window, document: document, l10n: l10n) }
                 .buttonStyle(.borderless).foregroundStyle(Color.accentColor)
                 .disabled(c.done == 0)
         }
@@ -367,6 +366,7 @@ struct BatchAnalysisPopover: View {
             parts.append(l10n.format("Analysed %@ of %@ series", l10n.count(c.done, .possessive), "\(c.total)"))
         }
         if c.skipped > 0 { parts.append(l10n.format("%lld skipped", c.skipped)) }
+        if c.kept > 0 { parts.append(l10n.format("%lld already analysed", c.kept)) }
         if c.failed > 0 { parts.append(l10n.format("%lld failed", c.failed)) }
         if c.warned > 0 { parts.append(c.warned == 1 ? l10n["1 warning"] : l10n.format("%lld warnings", c.warned)) }
         parts.append(l10n.format("%@ cells", n(c.cells)))
@@ -438,6 +438,9 @@ struct BatchAnalysisItemRow: View {
                         .foregroundStyle(red ? Color.red : Color.orange)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if item.keptHandEditedCells, item.status == .done {
+                    Text(l10n["Hand-edited cells kept; puncta recounted in them."]).analyzeCaption()
+                }
             }
         }
         .padding(EdgeInsets(top: 3, leading: 4, bottom: 3, trailing: 4))
@@ -477,10 +480,11 @@ struct BatchAnalysisItemRow: View {
         switch item.status {
         case .queued: return l10n["Queued"]
         case .running: return l10n["Analysing"]
-        case .done: return item.warnings.isEmpty ? l10n["Done (status)"] : l10n["Done with a warning"]
+        case .done: return item.isFlagged ? l10n["Done with a warning"] : l10n["Done (status)"]
         case .skipped: return l10n["Skipped"]
         case .failed: return l10n["Failed"]
         case .cancelled: return l10n["Cancelled"]
+        case .kept: return l10n["Already analysed"]
         }
     }
 
@@ -488,10 +492,10 @@ struct BatchAnalysisItemRow: View {
         switch item.status {
         case .queued: return ("circle.dashed", .secondary)
         case .running: return ("circle.dashed", .accentColor)
-        case .done: return item.warnings.isEmpty ? ("checkmark.circle", .green)
-                                                 : ("exclamationmark.triangle", .orange)
+        case .done: return item.isFlagged ? ("exclamationmark.triangle", .orange) : ("checkmark.circle", .green)
         case .skipped, .failed: return ("xmark.circle", .red)
         case .cancelled: return ("xmark.circle", .secondary)
+        case .kept: return ("minus.circle", .secondary)
         }
     }
 
@@ -514,8 +518,11 @@ struct BatchAnalysisItemRow: View {
                 case .noCells:
                     return nil
                 }
-            }
+            } + (item.note == .parametersChanged
+                 ? [l10n["Its threshold changed while the batch ran: parameters differ from the batch."]] : [])
             return lines.isEmpty ? nil : lines.joined(separator: "\n")
+        case .skipped where item.note == .analysedSeparately:
+            return l10n["Analysed separately while the batch ran; not part of this batch."]
         case .skipped:
             let action = l10n["Open it and mark cells by click or drawing."]
             if item.error == .noNuclearChannel { return l10n["No nuclear channel."] + " " + action }
@@ -544,8 +551,8 @@ struct BatchAnalysisTileStatus: View {
 
     var body: some View {
         if let job = center.currentAnalyses[document.id] ?? center.runningAnalysis(of: document.id),
-           job.items.contains(where: { $0.series == index }) {
-            TileJobStatus(index: index, part: part, job: job, document: document, policy: batch.policy)
+           job.item(for: index) != nil {
+            TileJobStatus(index: index, part: part, job: job, document: document)
         } else {
             TileBadge(part: part, item: nil, analysis: document.analysis(for: index),
                       slice: document.plannedSlice(batch.policy, series: index))
@@ -558,21 +565,48 @@ private struct TileJobStatus: View {
     let part: BatchAnalysisTileStatus.Part
     @ObservedObject var job: BatchAnalysisJob
     let document: OpenDocument
-    let policy: SlicePolicy
 
     var body: some View {
-        let item = job.items.first { $0.series == index }
+        let item = job.item(for: index)
         // A finished batch shows the slices it used; a running one too (best focus: once chosen).
         TileBadge(part: part, item: item, analysis: document.analysis(for: index), slice: item?.slice)
     }
 }
 
+/// One chip: an optional ring or symbol and a text, computed in `chip` (one view type for every state).
 private struct TileBadge: View {
     let part: BatchAnalysisTileStatus.Part
     let item: BatchAnalysisItem?
     let analysis: SeriesAnalysis?
     let slice: Int?
     @Environment(\.l10n) private var l10n
+
+    private struct Chip {
+        var ring: Double?
+        var symbol: String?
+        var tint: Color = .clear
+        var text: String
+        var dim = false
+        var mono = false
+    }
+
+    private func chip() -> Chip? {
+        if let item, item.status == .running {
+            return Chip(ring: item.progress?.fraction ?? 0,
+                        text: BatchAnalysisItemRow.stageText(item, l10n: l10n, percent: false))
+        }
+        if let item, item.status == .queued { return Chip(text: l10n["Queued"], dim: true) }
+        if let item, item.status == .skipped || item.status == .failed {
+            return Chip(symbol: "xmark.circle.fill", tint: Color(red: 1, green: 0.41, blue: 0.38),
+                        text: BatchAnalysisItemRow.statusText(item, l10n: l10n))
+        }
+        guard let analysis, item?.status != .cancelled else { return nil }
+        let c = analysis.counts()
+        let flagged = item.map(\.isFlagged) ?? !analysis.warnings.isEmpty
+        return Chip(symbol: flagged ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
+                    tint: flagged ? Color.orange : Color(red: 0.19, green: 0.82, blue: 0.35),
+                    text: "\(analysis.cells.count) · \(c.yellow)/\(c.red)/\(c.black)", mono: true)
+    }
 
     var body: some View {
         switch part {
@@ -581,40 +615,22 @@ private struct TileBadge: View {
                 Text(l10n.format("Slice %lld", slice + 1)).font(.system(size: 11)).foregroundStyle(Color(white: 0.71))
             }
         case .chip:
-            if let item, item.status == .running {
-                hud {
-                    ProgressView().controlSize(.mini)
-                    Text(BatchAnalysisItemRow.stageText(item, l10n: l10n, percent: false))
+            if let chip = chip() {
+                HStack(spacing: 5) {
+                    if let ring = chip.ring { BatchItemRing(fraction: ring, size: 11, lineWidth: 1.8) }
+                    if let symbol = chip.symbol { Image(systemName: symbol).foregroundStyle(chip.tint) }
+                    Text(verbatim: chip.text)
+                        .font(.system(size: 11, design: chip.mono ? .monospaced : .default))
+                        .foregroundStyle(Color(white: chip.dim ? 0.71 : 0.93))
                 }
-            } else if let item, item.status == .queued {
-                hud { Text(l10n["Queued"]).foregroundStyle(Color(white: 0.71)) }
-            } else if let item, item.status == .skipped || item.status == .failed {
-                hud {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(Color(red: 1, green: 0.41, blue: 0.38))
-                    Text(BatchAnalysisItemRow.statusText(item, l10n: l10n))
-                }
-            } else if let analysis, item?.status != .cancelled {
-                let c = analysis.counts()
-                hud {
-                    Image(systemName: item.map { $0.warnings.isEmpty } ?? analysis.warnings.isEmpty
-                          ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        .foregroundStyle(item.map { $0.warnings.isEmpty } ?? analysis.warnings.isEmpty
-                                         ? Color(red: 0.19, green: 0.82, blue: 0.35) : Color.orange)
-                    Text(verbatim: "\(analysis.cells.count) · \(c.yellow)/\(c.red)/\(c.black)").monospaced()
-                }
+                .font(.system(size: 11))
+                .padding(.horizontal, 7)
+                .frame(height: 22)
+                .background(Color.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .padding(8)
+                .accessibilityElement(children: .combine)
             }
         }
-    }
-
-    private func hud<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        HStack(spacing: 5) { content() }
-            .font(.system(size: 11))
-            .foregroundStyle(Color(white: 0.93))
-            .padding(.horizontal, 7)
-            .frame(height: 22)
-            .background(Color.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .padding(8)
-            .accessibilityElement(children: .combine)
     }
 }
 

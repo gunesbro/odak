@@ -125,16 +125,38 @@ final class BatchAnalysisUITests: XCTestCase {
         XCTAssertEqual(model.inspectorTab, .analyze)
         XCTAssertTrue(batch.showProgress, "the popover opens")
         let job = try XCTUnwrap(model.jobs.currentAnalyses[doc.id])
+        let gate = HoldGate()
+        job.itemHook = { series in if series == 0 { await gate.wait() } }
         XCTAssertFalse(batch.start(model), "one batch at a time")
+        model.analyzePuncta()
+        XCTAssertFalse(batch.showProgress, "while the batch runs, ⌥⌘A toggles its popover")
+        XCTAssertTrue(model.jobs.currentAnalyses[doc.id] === job, "no second batch")
+        await gate.open()
         await job.wait()
         XCTAssertEqual(job.items.map(\.status), [.done, .done, .done])
         XCTAssertEqual(job.items.map(\.slice), [1, 2, 0], "each series' sharpest slice")
         XCTAssertEqual((0...2).compactMap { doc.analysis(for: $0)?.z }, [1, 2, 0])
-        model.analyzePuncta()
-        XCTAssertFalse(batch.showProgress, "with a batch in the toolbar, ⌥⌘A toggles its popover")
-        XCTAssertTrue(model.jobs.currentAnalyses[doc.id] === job, "no second batch")
         model.jobs.dismiss(job)
         XCTAssertNil(model.jobs.currentAnalyses[doc.id])
+
+        // Existing results: what the sheet says, and "Only Series Without Results".
+        XCTAssertEqual(batch.existingResults(model).analysed, 3)
+        XCTAssertEqual(batch.existingResults(model).handEdited, 0)
+        let cell = try XCTUnwrap(doc.analysis(for: 0)?.cells.first?.id)
+        let edited = try await doc.editCells(.delete([cell]), series: 0)
+        XCTAssertEqual(batch.existingResults(model).handEdited, 1)
+        let en = L10n(code: "en"), tr = L10n(code: "tr")
+        XCTAssertEqual(BatchAnalysisModel.existingTitle(3, of: 3, l10n: en), "All 3 selected series already have results.")
+        XCTAssertEqual(BatchAnalysisModel.existingTitle(2, of: 6, l10n: en), "2 of 6 selected series already have results.")
+        XCTAssertEqual(BatchAnalysisModel.existingTitle(2, of: 6, l10n: tr), "Seçili 6 seriden 2 tanesinin zaten sonucu var.")
+        XCTAssertTrue(BatchAnalysisModel.existingMessage(handEdited: 1, l10n: en)
+            .hasPrefix("1 of them has hand-edited cells. Re-analysing keeps hand-edited cell outlines"))
+        XCTAssertTrue(batch.start(model, existing: .skip))
+        let skip = try XCTUnwrap(model.jobs.currentAnalyses[doc.id])
+        await skip.wait()
+        XCTAssertEqual(skip.items.map(\.status), [.kept, .kept, .kept])
+        XCTAssertEqual(doc.analysis(for: 0), edited)
+        model.jobs.dismiss(skip)
         await model.close()
     }
 }
@@ -242,14 +264,14 @@ extension SnapshotTests {
     func testBatchAnalysisDoneWithWarning() throws {
         var options = Self.boardSeries()
         options[3].saturatedFraction = 0.05
-        options[5].luts = ["GFP", "mRFP"]
+        options[5].blankNuclei = true   // the board's "No nuclei found on slice 4"
         let model = try openBatchWindow(options)
         let doc = try XCTUnwrap(model.document)
         let spec = try XCTUnwrap(model.batchAnalysis.spec(model))
         let job = try XCTUnwrap(model.viewer.startBatchAnalysis(spec, document: doc))
         spinBatch(60) { job.isFinished }
         XCTAssertEqual(job.items[5].status, .skipped)
-        XCTAssertEqual(job.items[5].error, .noNuclearChannel)
+        XCTAssertEqual(job.items[5].error, .noCells)
         XCTAssertTrue(job.items[3].warnings.contains { if case .saturated = $0 { return true }; return false },
                       "\(job.items[3].warnings)")
         try snapshot("batch-analysis-done-warning", size: CGSize(width: 396, height: 460), settle: 0.4) {

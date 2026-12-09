@@ -19,6 +19,8 @@ enum LC3Sample {
         var luts = ["DAPI", "GFP", "mRFP"]
         /// Fraction of the mRFP plane (top rows) set to the 12-bit maximum (a saturation warning).
         var saturatedFraction = 0.0
+        /// The nuclear (DAPI) channel is all zeros: no nuclei are found.
+        var blankNuclei = false
     }
 
     struct Written {
@@ -64,7 +66,7 @@ enum LC3Sample {
                     for y in 0..<h {
                         var o2 = ((z * channels + c) * h + y) * w * 2
                         for x in 0..<w {
-                            var v = Int(image[x, y])
+                            var v = lut == "DAPI" && o.blankNuclei ? 0 : Int(image[x, y])
                             if lut == "mRFP", y < saturatedRows { v = 4095 }
                             if z != o.sharpSlice { v /= 4 }
                             p[o2] = UInt8(v & 0xff)

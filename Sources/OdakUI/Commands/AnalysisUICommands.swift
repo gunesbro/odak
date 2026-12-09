@@ -56,11 +56,11 @@ extension WindowModel {
         inspectorTab = .analyze
         showInspector = true
         if isMultiSelect {
-            // Multi-select: the batch of the selected series; while one is shown in the toolbar, its popover.
-            if let doc = document, jobs.currentAnalyses[doc.id] != nil {
+            // Multi-select: the batch of the selected series; while one runs, its popover.
+            if batchAnalysis.running(self) != nil {
                 batchAnalysis.showProgress.toggle()
             } else {
-                batchAnalysis.start(self)
+                batchAnalysis.requestStart(self, l10n: ResultsCenter.appL10n)
             }
             return
         }

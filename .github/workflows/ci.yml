@@ -88,6 +88,32 @@ jobs:
           echo "stripped Odak: $ODAK bytes; Odak-arm64.zip: $ZIP bytes"
           test "$ODAK" -le 5000000 || { echo "error: stripped Odak exceeds 5,000,000 bytes"; exit 1; }
           test "$ZIP" -le 15000000 || { echo "error: Odak-arm64.zip exceeds 15 MB"; exit 1; }
+      - name: TEMP D4 size breakdown from the link map (to be removed)
+        run: |
+          swift build -c release --product Odak -Xlinker -map -Xlinker "$RUNNER_TEMP/odak.map" 2>&1 | tail -3
+          python3 - "$RUNNER_TEMP/odak.map" <<'PY'
+          import re, sys, collections
+          objs, per_obj, per_pat = {}, collections.Counter(), collections.Counter()
+          section = None
+          pats = {"BatchAnalysisViews": "BatchAnalysis|TileBadge|TileJobStatus|BatchItemRing|BatchRunningButton",
+                  "TurkishNumber": "TurkishNumber", "analysisJobJSON": "analysisJobJSON|BatchAnalysisTools"}
+          for line in open(sys.argv[1], errors="replace"):
+              if line.startswith("# Object files:"): section = "o"; continue
+              if line.startswith("# Sections:"): section = None; continue
+              if line.startswith("# Symbols:"): section = "s"; continue
+              if line.startswith("# Dead Stripped"): break
+              if section == "o":
+                  m = re.match(r"\[\s*(\d+)\]\s+(.*)", line)
+                  if m: objs[int(m.group(1))] = m.group(2).split("/")[-1]
+              elif section == "s":
+                  m = re.match(r"0x[0-9A-F]+\s+0x([0-9A-F]+)\s+\[\s*(\d+)\]\s+(.*)", line)
+                  if not m: continue
+                  size, obj, name = int(m.group(1), 16), int(m.group(2)), m.group(3)
+                  per_obj[objs.get(obj, "?")] += size
+          for name, size in per_obj.most_common(45):
+              print(f"{size:>10}  {name}")
+          print("D4 objects:", {k: v for k, v in per_obj.items() if re.search("Batch|AnalysisUICommands|UndoTitles", k)})
+          PY
       - name: Smoke test of the perf tooling (small synthetic file; the real run is perf.yml)
         run: |
           swiftc -O Scripts/gen-large-lif.swift -o "$RUNNER_TEMP/gen-large-lif"

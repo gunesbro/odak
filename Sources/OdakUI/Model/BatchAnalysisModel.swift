@@ -51,12 +51,71 @@ final class BatchAnalysisModel: ObservableObject {
                                  roles: roles, cells: cells)
     }
 
-    /// "Analyze N Series" (and ⌥⌘A in multi-select): starts the batch and opens its popover. False when blocked or
-    /// one is already running.
+    /// Selected series that already have an analysis, and how many of those have cells edited or marked by hand.
+    func existingResults(_ window: WindowModel) -> (analysed: Int, handEdited: Int) {
+        guard let doc = window.document else { return (0, 0) }
+        var analysed = 0, edited = 0
+        for s in series(window) {
+            guard !doc.isAnalysisStale(s), let a = doc.analysis(for: s) else { continue }
+            analysed += 1
+            if !a.cells.isEmpty, !a.edits.isEmpty || a.cellOrigin == .manual { edited += 1 }
+        }
+        return (analysed, edited)
+    }
+
+    /// "Analyze N Series" (and ⌥⌘A in multi-select). When some selected series already have results, a sheet asks
+    /// first: Re-analyse All (default; hand-edited cells are kept and recounted, each replaced analysis is an undo
+    /// step), Only Series Without Results, or Cancel.
+    func requestStart(_ window: WindowModel, l10n: L10n) {
+        guard window.document != nil, blocker(window) == nil, running(window) == nil else { return }
+        let existing = existingResults(window)
+        guard existing.analysed > 0 else {
+            start(window)
+            return
+        }
+        let total = series(window).count
+        let alert = NSAlert()
+        alert.messageText = Self.existingTitle(existing.analysed, of: total, l10n: l10n)
+        alert.informativeText = Self.existingMessage(handEdited: existing.handEdited, l10n: l10n)
+        alert.addButton(withTitle: l10n["Re-analyse All"])
+        if existing.analysed < total { alert.addButton(withTitle: l10n["Only Series Without Results"]) }
+        alert.addButton(withTitle: l10n["Cancel"])
+        let onlyNew = existing.analysed < total
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self, weak window] response in
+            guard let self, let window else { return }
+            switch response {
+            case .alertFirstButtonReturn: self.start(window, existing: .reanalyse)
+            case .alertSecondButtonReturn where onlyNew: self.start(window, existing: .skip)
+            default: break
+            }
+        }
+        if let parent = window.hostWindow {
+            alert.beginSheetModal(for: parent, completionHandler: finish)
+        } else {
+            finish(alert.runModal())
+        }
+    }
+
+    /// "4 of 6 selected series already have results."
+    static func existingTitle(_ analysed: Int, of total: Int, l10n: L10n) -> String {
+        analysed == total ? l10n.format("All %lld selected series already have results.", total)
+            : l10n.format("%lld of %lld selected series already have results.", analysed, total)
+    }
+
+    static func existingMessage(handEdited: Int, l10n: L10n) -> String {
+        var text = handEdited == 0 ? "" : handEdited == 1 ? l10n["1 of them has hand-edited cells."]
+            : l10n.format("%lld of them have hand-edited cells.", handEdited)
+        if !text.isEmpty { text += " " }
+        return text + l10n["Re-analysing keeps hand-edited cell outlines and recounts the puncta inside them. Each replaced analysis can be undone (Edit ▸ Undo)."]
+    }
+
+    /// Starts the batch and opens its popover. False when blocked or one is already running.
     @discardableResult
-    func start(_ window: WindowModel) -> Bool {
-        guard let doc = window.document, blocker(window) == nil, running(window) == nil, let spec = spec(window),
-              let job = window.viewer.startBatchAnalysis(spec, document: doc) else { return false }
+    func start(_ window: WindowModel, existing: BatchExistingPolicy = .reanalyse) -> Bool {
+        guard let doc = window.document, blocker(window) == nil, running(window) == nil,
+              var spec = spec(window) else { return false }
+        spec.existing = existing
+        guard let job = window.viewer.startBatchAnalysis(spec, document: doc) else { return false }
         showProgress = true
         let openResults = openResultsWhenDone
         Task { @MainActor [weak window] in
@@ -67,24 +126,10 @@ final class BatchAnalysisModel: ObservableObject {
         return true
     }
 
-    /// The batch's analysed series as one CSV (the results window's columns), saved where the user chooses.
-    func exportCSV(_ job: BatchAnalysisJob, document: OpenDocument, l10n: L10n) {
-        let done = Set(job.items.filter { $0.status == .done }.map(\.series))
-        let items = document.analysedSeries().filter { done.contains($0.analysis.series) }
-        guard !items.isEmpty else { return }
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.commaSeparatedText]
-        panel.nameFieldStringValue = document.file.url.deletingPathExtension().lastPathComponent + " puncta.csv"
-        panel.prompt = l10n["Export"]
-        let finish: (NSApplication.ModalResponse) -> Void = { response in
-            guard response == .OK, let url = panel.url else { return }
-            Task.detached(priority: .userInitiated) {
-                try? AnalysisCSV.cells(items).write(to: url, atomically: true, encoding: .utf8)
-            }
-        }
-        if let window = NSApp.keyWindow { panel.beginSheetModal(for: window, completionHandler: finish) } else {
-            panel.begin(completionHandler: finish)
-        }
+    /// Export CSV… of the finished popover: the results window's export (UTF-8 BOM, per-spot option, Replace /
+    /// Keep Both, errors shown) limited to this document.
+    func exportCSV(_ window: WindowModel, document: OpenDocument, l10n: L10n) {
+        ResultsCenter.shared.exportCSV(l10n: l10n, parent: window.hostWindow, document: document.id)
     }
 }
 
