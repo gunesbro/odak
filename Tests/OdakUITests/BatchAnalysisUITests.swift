@@ -103,6 +103,7 @@ final class BatchAnalysisUITests: XCTestCase {
         XCTAssertTrue(model.isMultiSelect)
         let batch = model.batchAnalysis
         batch.policy = .bestFocus
+        batch.openResultsWhenDone = false   // no results window from a unit test
         XCTAssertNil(batch.blocker(model))
         let spec = try XCTUnwrap(batch.spec(model))
         XCTAssertEqual(spec.series, [0, 1, 2])

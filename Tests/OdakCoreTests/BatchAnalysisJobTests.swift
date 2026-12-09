@@ -40,8 +40,9 @@ final class BatchAnalysisJobTests: XCTestCase {
         return s
     }
 
-    private func write(_ series: [SyntheticLIFFile.Series]) throws -> URL {
-        let url = dir.appendingPathComponent("20261201_sample experiment.lif")
+    private func write(_ series: [SyntheticLIFFile.Series],
+                       name: String = "20261201_sample experiment.lif") throws -> URL {
+        let url = dir.appendingPathComponent(name)
         try SyntheticLIFFile.write(series, to: url)
         return url
     }
@@ -312,7 +313,8 @@ final class BatchAnalysisJobTests: XCTestCase {
     @MainActor
     func testClosingTheDocumentMidSeriesStopsTheBatch() async throws {
         for bestFocus in [false, true] {
-            let url = try write((0..<3).map { lc3("c\($0)", seed: UInt64(40 + $0), depth: 4) })
+            let url = try write((0..<3).map { lc3("c\($0)", seed: UInt64(40 + $0), depth: 4) },
+                                name: "20261201_sample experiment \(bestFocus ? 2 : 1).lif")
             let (viewer, doc) = try await open(url)
             let latch = BlockingLatch()
             defer { latch.release() }
