@@ -101,8 +101,7 @@ final class ExportStagingTests: XCTestCase {
         }
         XCTAssertEqual(done.outcome.written.map(\.lastPathComponent), ["image.jpg"])
         let expected = [fresh, other, live].map(\.lastPathComponent) + ["image.jpg"]
-        let deadline = Date().addingTimeInterval(3)   // the run's own staging folder is removed in the background
-        while try names() != expected.sorted(), Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
+        // The run's own staging folder is gone when it returns (no polling: a late removal would fail here).
         XCTAssertEqual(try names(), expected.sorted())
         registry.remove(live)
         XCTAssertFalse(fm.fileExists(atPath: live.path))
@@ -129,14 +128,18 @@ final class ExportStagingTests: XCTestCase {
                 XCTFail("the failing export should throw")
             } catch is Boom {}
             XCTAssertFalse(try names().contains { $0.hasPrefix(ExportStaging.prefix) }, "failed run \(i)")
+            let started = AsyncGate()
             let cancelled = Task {
                 try await ExportRunner.run(plan: plan, staging: registry) { base in
                     try Data([1]).write(to: base)
+                    await started.open()
                     try await Task.sleep(nanoseconds: 30_000_000_000)
                     return [base]
                 }
             }
-            try await Task.sleep(nanoseconds: 5_000_000)
+            // Cancel only once the run has its staging folder and a file in it.
+            await started.wait()
+            XCTAssertTrue(try names().contains { $0.hasPrefix(ExportStaging.prefix) }, "run \(i) is staging")
             cancelled.cancel()
             _ = try? await cancelled.value
             XCTAssertFalse(try names().contains { $0.hasPrefix(ExportStaging.prefix) }, "cancelled run \(i)")

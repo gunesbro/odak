@@ -913,6 +913,8 @@ public final class ViewerState: ObservableObject {
         let document = documents.remove(at: index)
         document.isClosed = true
         document.cancelAnalyses()
+        // Its batch analysis stops at once; the series it finished are already stored and saved below.
+        jobs.documentClosed(id)
         if frontmost == id { frontmost = documents.last?.id }
         for handler in closeHandlers { handler(document) }
         // Synchronous, before the first suspension: a pending save is on disk even if the app quits while

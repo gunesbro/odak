@@ -220,6 +220,198 @@ final class BatchAnalysisJobTests: XCTestCase {
         XCTAssertEqual(job.items.map(\.status), [.done, .cancelled, .cancelled])
     }
 
+    // MARK: - Existing analyses (C1)
+
+    /// "Only Series Without Results" leaves analysed series as they are; "Re-analyse All" keeps hand-edited outlines
+    /// (puncta recounted inside them with the batch's parameters, on their own slice), re-segments the others, and
+    /// every replaced analysis is a "Batch Analysis" undo step.
+    @MainActor
+    func testExistingAnalysesAreKeptOrReanalysedWithHandEditsKept() async throws {
+        let url = try write([lc3("a", seed: 7), lc3("b", seed: 11), lc3("c", seed: 13)])
+        let (viewer, doc) = try await open(url)
+        let first = try await doc.analyze(series: 0, z: 2, preset: F.preset)
+        XCTAssertGreaterThan(first.cells.count, 1)
+        let edited = try await doc.editCells(.delete([first.cells[0].id]), series: 0)
+        XCTAssertEqual(edited.edits.deleted, 1)
+        let untouched = try await doc.analyze(series: 1, z: 0, preset: F.preset)
+
+        let skip = try XCTUnwrap(viewer.startBatchAnalysis(
+            BatchAnalysisSpec(series: [0, 1, 2], policy: .middle, preset: F.preset, existing: .skip),
+            document: doc, maxConcurrent: 1))
+        await skip.wait()
+        XCTAssertEqual(skip.items.map(\.status), [.kept, .kept, .done])
+        XCTAssertEqual(skip.items.map(\.note), [.alreadyAnalysed, .alreadyAnalysed, nil])
+        XCTAssertEqual(skip.items.map(\.slice), [2, 0, 1])
+        XCTAssertEqual(skip.counts.kept, 2)
+        XCTAssertEqual(doc.analysis(for: 0), edited)
+        XCTAssertEqual(doc.analysis(for: 1), untouched)
+        let third = try XCTUnwrap(doc.analysis(for: 2))
+
+        var parameters = F.preset.puncta
+        parameters.rThresh = 3
+        let all = try XCTUnwrap(viewer.startBatchAnalysis(
+            BatchAnalysisSpec(series: [0, 1, 2], policy: .middle, preset: F.preset, parameters: parameters),
+            document: doc, maxConcurrent: 1))
+        await all.wait()
+        XCTAssertEqual(all.items.map(\.status), [.done, .done, .done])
+        XCTAssertEqual(all.items.map(\.keptHandEditedCells), [true, false, false])
+        let a = try XCTUnwrap(doc.analysis(for: 0))
+        XCTAssertEqual(a.cellMasks(), edited.cellMasks(), "hand-edited outlines survive")
+        XCTAssertEqual(a.cells.map(\.id), edited.cells.map(\.id))
+        XCTAssertEqual(a.edits, edited.edits)
+        XCTAssertEqual(a.z, 2, "recounted on the slice the cells were edited on")
+        XCTAssertEqual(all.items[0].slice, 2)
+        XCTAssertEqual(a.parameters.rThresh, 3, "the batch's parameters")
+        XCTAssertEqual(doc.analysis(for: 1)?.z, 1, "an unedited analysis is replaced on the batch's slice")
+        XCTAssertEqual(doc.analysis(for: 1)?.parameters.rThresh, 3)
+        XCTAssertTrue(all.items.allSatisfy { $0.note == nil }, "\(all.items.map(\.note))")
+
+        // Each replaced analysis is a named undo step (newest first), then the cell edit before them.
+        XCTAssertEqual(doc.undoAction, .batchAnalysis)
+        XCTAssertEqual(doc.undo(), .batchAnalysis)
+        XCTAssertEqual(doc.analysis(for: 2), third)
+        XCTAssertEqual(doc.undo(), .batchAnalysis)
+        XCTAssertEqual(doc.analysis(for: 1), untouched)
+        XCTAssertEqual(doc.undo(), .batchAnalysis)
+        XCTAssertEqual(doc.analysis(for: 0), edited)
+        XCTAssertEqual(doc.undo(), .deleteCell)
+        XCTAssertEqual(doc.analysis(for: 0), first)
+        XCTAssertEqual(doc.redo(), .deleteCell)
+        XCTAssertEqual(doc.redo(), .batchAnalysis)
+        XCTAssertEqual(doc.analysis(for: 0), a)
+    }
+
+    // MARK: - Cancel and close in the middle of the work (I1, I4)
+
+    /// Cancelling while a series is inside the analysis service stores nothing of it; the job ends.
+    @MainActor
+    func testCancelWhileASeriesIsInsideTheServiceStoresNothing() async throws {
+        let url = try write((0..<2).map { lc3("s\($0)", seed: UInt64(30 + $0)) })
+        let (_, doc) = try await open(url)
+        let latch = BlockingLatch()
+        defer { latch.release() }
+        let job = BatchAnalysisJob(document: doc, spec: BatchAnalysisSpec(series: [0, 1], policy: .middle,
+                                                                           preset: F.preset), maxConcurrent: 1)
+        job.progressHook = { series, p in if series == 0, p.stage == .detectingPuncta { latch.block() } }
+        job.start()
+        await waitUntil { latch.reached }
+        XCTAssertTrue(latch.reached, "series 0 reached puncta detection")
+        XCTAssertTrue(doc.analysesRunning.contains(0))
+        job.cancel()
+        latch.release()
+        await job.wait()
+        XCTAssertEqual(job.state, .cancelled)
+        XCTAssertEqual(job.items.map(\.status), [.cancelled, .cancelled])
+        XCTAssertNil(doc.analysis(for: 0), "nothing half-written")
+        XCTAssertNil(doc.analysis(for: 1))
+        XCTAssertTrue(doc.analysesRunning.isEmpty)
+    }
+
+    /// Closing the document while a series is inside the service, or while best focus scores its stack, stops the
+    /// batch: no new run starts on the closed document, finished series stay, the toolbar entry goes.
+    @MainActor
+    func testClosingTheDocumentMidSeriesStopsTheBatch() async throws {
+        for bestFocus in [false, true] {
+            let url = try write((0..<3).map { lc3("c\($0)", seed: UInt64(40 + $0), depth: 4) })
+            let (viewer, doc) = try await open(url)
+            let latch = BlockingLatch()
+            defer { latch.release() }
+            let stages = StageLog()
+            let job = try XCTUnwrap(viewer.startBatchAnalysis(
+                BatchAnalysisSpec(series: [0, 1, 2], policy: bestFocus ? .bestFocus : .middle, preset: F.preset),
+                document: doc, maxConcurrent: 1))
+            job.progressHook = { series, p in
+                stages.append(series, p.stage)
+                if !bestFocus, series == 1, p.stage == .detectingPuncta { latch.block() }
+            }
+            job.focusHook = { series in if bestFocus, series == 1 { latch.block() } }
+            await waitUntil { latch.reached }
+            XCTAssertTrue(latch.reached, "series 1 is being worked on (best focus \(bestFocus))")
+            XCTAssertEqual(job.items[0].status, .done)
+            await viewer.close(doc.id)
+            XCTAssertEqual(job.state, .cancelled, "closing cancels the batch at once")
+            XCTAssertNil(viewer.jobs.currentAnalyses[doc.id], "the toolbar entry goes with the document")
+            latch.release()
+            await job.wait()
+            XCTAssertEqual(job.items.map(\.status), [.done, .cancelled, .cancelled])
+            XCTAssertNotNil(doc.analysis(for: 0), "finished series stay")
+            XCTAssertNil(doc.analysis(for: 1))
+            XCTAssertTrue(doc.analysesRunning.isEmpty)
+            if bestFocus {
+                XCTAssertEqual(stages.stages(for: 1), [], "no run started on the closed document")
+            } else {
+                XCTAssertFalse(stages.stages(for: 1).contains(.measuring), "the run stopped")
+            }
+            XCTAssertEqual(stages.stages(for: 2), [])
+        }
+    }
+
+    // MARK: - Runs outside the batch (I5)
+
+    /// A series already being analysed outside the batch is left to that run ("analysed separately"); a newer run
+    /// that replaces the batch's is reported the same way, not as cancelled; a threshold changed while the batch's
+    /// run is going flags the series.
+    @MainActor
+    func testRunsOutsideTheBatchAreReportedNotAdopted() async throws {
+        let url = try write((0..<3).map { lc3("o\($0)", seed: UInt64(50 + $0)) })
+        let (viewer, doc) = try await open(url)
+
+        // 1. The user's run of series 0 is going when the batch reaches it.
+        let userLatch = BlockingLatch()
+        defer { userLatch.release() }
+        let userRun = Task { @MainActor in
+            try await doc.analyze(series: 0, z: 0, preset: F.preset, progress: { p in
+                if p.stage == .detectingPuncta { userLatch.block() }
+            })
+        }
+        await waitUntil { userLatch.reached }
+        XCTAssertTrue(userLatch.reached)
+        let first = try XCTUnwrap(viewer.startBatchAnalysis(
+            BatchAnalysisSpec(series: [0, 1], policy: .middle, preset: F.preset), document: doc, maxConcurrent: 1))
+        await first.wait()
+        XCTAssertEqual(first.state, .finished)
+        XCTAssertEqual(first.items.map(\.status), [.skipped, .done])
+        XCTAssertEqual(first.items[0].note, .analysedSeparately)
+        userLatch.release()
+        let users = try await userRun.value
+        XCTAssertEqual(users.z, 0, "the user's run was not cancelled")
+        XCTAssertEqual(doc.analysis(for: 0), users)
+
+        // 2. A newer run replaces the batch's run of series 2.
+        let latch = BlockingLatch()
+        defer { latch.release() }
+        let second = BatchAnalysisJob(document: doc, spec: BatchAnalysisSpec(series: [2], policy: .middle,
+                                                                              preset: F.preset))
+        second.progressHook = { _, p in if p.stage == .detectingPuncta { latch.block() } }
+        second.start()
+        await waitUntil { latch.reached }
+        let newer = try await doc.analyze(series: 2, z: 0, preset: F.preset)
+        latch.release()
+        await second.wait()
+        XCTAssertEqual(second.state, .finished)
+        XCTAssertEqual(second.items[0].status, .skipped, "superseded, not cancelled by the user")
+        XCTAssertEqual(second.items[0].note, .analysedSeparately)
+        XCTAssertEqual(doc.analysis(for: 2), newer)
+
+        // 3. A threshold change while the batch's run is going: applied, and the series is flagged.
+        let thresholdLatch = BlockingLatch()
+        defer { thresholdLatch.release() }
+        let third = BatchAnalysisJob(document: doc, spec: BatchAnalysisSpec(series: [1], policy: .middle,
+                                                                             preset: F.preset))
+        third.progressHook = { _, p in if p.stage == .detectingPuncta { thresholdLatch.block() } }
+        third.start()
+        await waitUntil { thresholdLatch.reached }
+        var changed = F.preset.puncta
+        changed.rThresh = 4
+        _ = try doc.reclassify(series: 1, parameters: changed)
+        thresholdLatch.release()
+        await third.wait()
+        XCTAssertEqual(third.items[0].status, .done)
+        XCTAssertEqual(third.items[0].note, .parametersChanged)
+        XCTAssertTrue(third.items[0].isFlagged)
+        XCTAssertEqual(third.counts.warned, 1)
+    }
+
     // MARK: - MCP
 
     private func texts(_ r: ToolResult) -> [String] {
@@ -288,12 +480,24 @@ final class BatchAnalysisJobTests: XCTestCase {
         XCTAssertEqual(analysis["slice"]?.intValue, 2)
         XCTAssertEqual(analysis["summary"]?["cells"]?.intValue, items[1]["cells"]?.intValue)
 
+        // if_analysed "skip": an analysed series is kept as it is and reported as such.
+        let before = doc.analysis(for: 0)
+        let again = try await host.call(tool: "analyze_batch", arguments: [
+            "series": [0, 1], "preset": .string(F.preset.name), "if_analysed": "skip",
+        ])
+        let againID = try XCTUnwrap(try json(again, 1)["job"]?.stringValue)
+        await viewer.jobs.analysisJob(id: againID)?.wait()
+        let kept = try json(try await host.call(tool: "get_job", arguments: ["job": .string(againID)]), 1)
+        XCTAssertEqual(kept["kept"]?.intValue, 2)
+        XCTAssertEqual(kept["items"]?[0]?["status"]?.stringValue, "kept")
+        XCTAssertTrue(kept["items"]?[0]?["note"]?.stringValue?.contains("left as it is") ?? false, "\(kept)")
+        XCTAssertEqual(doc.analysis(for: 0), before)
+
         let late = try await host.call(tool: "cancel_job", arguments: ["job": .string(id)])
         XCTAssertTrue(texts(late)[0].contains("had already finished"), texts(late)[0])
         let unknown = try await host.call(tool: "get_job", arguments: ["job": "job-nope"])
         XCTAssertTrue(unknown.isError)
         XCTAssertTrue(texts(unknown)[0].contains("no job with id"), texts(unknown)[0])
-        _ = doc
     }
 
     @MainActor
@@ -302,7 +506,8 @@ final class BatchAnalysisJobTests: XCTestCase {
         for args: JSONValue in [
             ["series": "some"], ["series": [-1]], ["series": [0.5]], ["slice": "top"], ["slice": 2],
             ["params": ["r_thresh": 0]], ["params": ["size": 1]], ["roles": ["red": -1]], ["cells": "drawn"],
-            ["document": 0], ["nope": true],
+            ["document": 0], ["nope": true], ["series": []], ["if_analysed": "maybe"],
+            ["files": ["a.lif", "b.lif"]], ["document": [1, 2]],
         ] {
             do {
                 let r = try await host.call(tool: "analyze_batch", arguments: args)
@@ -310,6 +515,13 @@ final class BatchAnalysisJobTests: XCTestCase {
             } catch let e as MCPError {
                 XCTAssertEqual(e.code, -32602, e.message)
             }
+        }
+        // Several documents in one call: a clear refusal (one document per batch in v1.1).
+        do {
+            _ = try await host.call(tool: "analyze_batch", arguments: ["documents": [1, 2]])
+            XCTFail("expected a refusal")
+        } catch let e as MCPError {
+            XCTAssertTrue(e.message.contains("one open document"), e.message)
         }
         for (args, needle) in [(["series": [9]] as JSONValue, "doesn't exist"),
                                (["preset": "nope"], "nope"),
@@ -364,5 +576,51 @@ actor AsyncGate {
         isOpen = true
         for w in waiters { w.resume() }
         waiters.removeAll()
+    }
+}
+
+/// Blocks a worker thread (an analysis run or best-focus scoring) until `release()`; `reached` tells the main actor
+/// that it got there.
+final class BlockingLatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private let semaphore = DispatchSemaphore(value: 0)
+    private var isReached = false
+    private var isReleased = false
+
+    var reached: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return isReached
+    }
+
+    func block() {
+        lock.lock()
+        isReached = true
+        let released = isReleased
+        lock.unlock()
+        if !released { semaphore.wait() }
+    }
+
+    func release() {
+        lock.lock()
+        let wasReleased = isReleased
+        isReleased = true
+        lock.unlock()
+        if !wasReleased { semaphore.signal() }
+    }
+}
+
+/// The progress stages each series reported (from worker threads).
+final class StageLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var log: [(Int, AnalysisProgress.Stage)] = []
+
+    func append(_ series: Int, _ stage: AnalysisProgress.Stage) {
+        lock.lock(); defer { lock.unlock() }
+        log.append((series, stage))
+    }
+
+    func stages(for series: Int) -> [AnalysisProgress.Stage] {
+        lock.lock(); defer { lock.unlock() }
+        return log.filter { $0.0 == series }.map(\.1)
     }
 }

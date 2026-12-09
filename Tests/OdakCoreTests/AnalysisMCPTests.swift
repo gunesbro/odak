@@ -86,7 +86,10 @@ final class AnalysisMCPTests: XCTestCase {
         // analyze_batch (D4): every argument optional; series is a list or "all"; slice is a policy, not an index.
         let batch = ToolCatalog.analyzeBatch.inputSchema
         XCTAssertEqual(Set(batch["properties"]?.objectValue.map { Array($0.keys) } ?? []),
-                       Set(["document", "series", "slice", "preset", "params", "roles", "cells"]))
+                       Set(["document", "series", "slice", "preset", "params", "roles", "cells", "if_analysed"]))
+        XCTAssertEqual(batch["properties"]?["if_analysed"]?["enum"], ["reanalyse", "skip"])
+        XCTAssertEqual(batch["properties"]?["if_analysed"]?["default"], "reanalyse")
+        XCTAssertTrue(ToolCatalog.analyzeBatch.description.contains("One document per call"))
         XCTAssertEqual(batch["required"], [])
         XCTAssertEqual(batch["properties"]?["series"]?["anyOf"]?[0]?["type"], "array")
         XCTAssertEqual(batch["properties"]?["series"]?["anyOf"]?[0]?["items"]?["type"], "integer")

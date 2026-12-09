@@ -250,6 +250,7 @@ extension ViewerMCPHost {
         }
         return [
             "job": .string(id),
+            "kind": "export",
             "state": .string(state.rawValue),
             "total": .int(counts.total),
             "queued": .int(counts.queued),

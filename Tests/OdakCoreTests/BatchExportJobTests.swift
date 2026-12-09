@@ -559,6 +559,7 @@ final class BatchExportJobTests: XCTestCase {
         let done = try await host.call(tool: "get_job", arguments: ["job": .string(listedID)])
         let doneState = try JSONValue(parsing: Data(texts(done)[1].utf8))
         XCTAssertEqual(doneState["failed"], 1)
+        XCTAssertEqual(doneState["kind"]?.stringValue, "export")
         XCTAssertNotNil(doneState["items"]?[1]?["error"]?.stringValue)
         XCTAssertTrue(texts(done)[0].contains("1 failed"), texts(done)[0])
 

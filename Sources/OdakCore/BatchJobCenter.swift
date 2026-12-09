@@ -207,6 +207,13 @@ public final class BatchJobCenter: ObservableObject {
         job.onFinish = { [weak self] in self?.objectWillChange.send() }
     }
 
+    /// The document closed: its running batch analysis is cancelled and leaves the toolbar (it stays available to
+    /// `get_job`).
+    func documentClosed(_ id: DocumentID) {
+        for job in analysisJobs where job.documentID == id && !job.isFinished { job.cancel() }
+        currentAnalyses[id] = nil
+    }
+
     /// Done: the toolbar stops showing the batch analysis (it stays available to `get_job`).
     public func dismiss(_ job: BatchAnalysisJob) {
         if currentAnalyses[job.documentID] === job { currentAnalyses[job.documentID] = nil }

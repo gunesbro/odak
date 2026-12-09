@@ -17,7 +17,11 @@ extension ToolCatalog {
             + "missing mRFP/GFP channel, unreadable) is reported in its item and the others go on. Every finished "
             + "series is saved and shown like an analysis made in the app. Follow the job with get_job (progress, "
             + "per-series counts and warnings), read each series' cells with get_analysis, stop it with cancel_job "
-            + "(finished series stay saved).",
+            + "(finished series stay saved). One document per call: to analyse several files, call it once per "
+            + "document (batches over several files come in a later version). A series that already has an analysis "
+            + "is analysed again by default (if_analysed \"reanalyse\"): cells edited or marked by hand are kept and "
+            + "the puncta recounted inside them, and the old analysis can be restored with undo; \"skip\" leaves "
+            + "such series as they are.",
         inputSchema: object([
             "document": document,
             "series": .object([
@@ -39,6 +43,9 @@ extension ToolCatalog {
             "cells": string("\"nuclei\" finds cells from the nuclear channel; \"existing\" counts again in each "
                 + "series' current cells (series without cells are skipped).",
                 enum: ["nuclei", "existing"], default: "nuclei"),
+            "if_analysed": string("What to do with a series that already has an analysis: \"reanalyse\" (hand-edited "
+                + "cells are kept and recounted; the old analysis stays available to undo) or \"skip\" (left as it "
+                + "is; its item is \"kept\").", enum: ["reanalyse", "skip"], default: "reanalyse"),
         ]))
 }
 
@@ -59,6 +66,8 @@ extension ViewerMCPHost {
         let overrides = try Self.punctaOverrides(args)
         let roleOverrides = try Self.roleOverrides(args)
         let cells = try args.choice("cells", ["nuclei": AnalysisCellSource.nuclei, "existing": .existing]) ?? .nuclei
+        let existing = try args.choice("if_analysed", ["reanalyse": BatchExistingPolicy.reanalyse, "skip": .skip])
+            ?? .reanalyse
         let store = analysisPresets
         let (summary, json) = try await MainActor.run { () throws -> (String, JSONValue) in
             let doc = try resolve(id)
@@ -110,7 +119,7 @@ extension ViewerMCPHost {
                     + "it with get_job, or stop it with cancel_job first.")
             }
             let spec = BatchAnalysisSpec(series: indices, policy: policy, preset: preset, parameters: parameters,
-                                         roles: roles, cells: cells)
+                                         roles: roles, cells: cells, existing: existing)
             guard let job = viewer.startBatchAnalysis(spec, document: doc) else {
                 throw ToolFailure("A batch analysis of this document is already running. Follow it with get_job.")
             }
@@ -162,7 +171,7 @@ extension ViewerMCPHost {
                 o["stage"] = .string(p.stage.rawValue)
                 o["fraction"] = .double(rounded(p.fraction))
             }
-            if item.status == .done || (item.status == .skipped && item.error == .noCells) {
+            if item.status == .done || item.status == .kept || (item.status == .skipped && item.error == .noCells) {
                 o["cells"] = .int(item.cells)
                 o["yellow"] = .int(item.yellow)
                 o["red"] = .int(item.red)
@@ -170,6 +179,8 @@ extension ViewerMCPHost {
                 o["yellow_red_ratio"] = optionalNumber(ResultsTable.ratio(yellow: item.yellow, red: item.red))
                 o["warnings"] = .array(item.warnings.map { .string($0.message) })
             }
+            if let note = item.note, item.message == nil { o["note"] = .string(note.message) }
+            if item.keptHandEditedCells { o["kept_hand_edited_cells"] = true }
             if var message = item.message {
                 if item.error == .maxProjection {
                     message = "This series is shown as a max projection; call set_projection with mode \"none\" and "
@@ -195,6 +206,7 @@ extension ViewerMCPHost {
             "skipped": .int(c.skipped),
             "failed": .int(c.failed),
             "cancelled": .int(c.cancelled),
+            "kept": .int(c.kept),
             "summary": [
                 "cells": .int(c.cells), "yellow": .int(c.yellow), "red": .int(c.red), "black": .int(c.black),
                 "yellow_red_ratio": optionalNumber(ResultsTable.ratio(yellow: c.yellow, red: c.red)),
@@ -221,12 +233,27 @@ extension ViewerMCPHost {
         }
     }
 
+    /// Several documents or files in one call: a clear refusal (v1.1 batches cover one document).
+    static func rejectCrossDocumentBatch(_ arguments: JSONValue) throws {
+        guard let o = arguments.objectValue else { return }
+        let manyKeys = ["documents", "files", "file", "paths", "path"].filter { o[$0] != nil && o[$0]?.isNull == false }
+        let documentList = o["document"]?.arrayValue != nil
+        guard !manyKeys.isEmpty || documentList else { return }
+        throw MCPError.invalidParams("analyze_batch analyses series of one open document: pass \"document\" (one id "
+            + "from list_documents, or none for the frontmost) and call it once per file. Batches over several files "
+            + "come in a later version.")
+    }
+
     /// `series`: nil (all readable), or the listed 0-based indices.
     static func analysisSeriesList(_ args: ToolArguments) throws -> [Int]? {
         guard let value = args.values["series"] else { return nil }
         if value.stringValue == "all" { return nil }
         guard let list = value.arrayValue else {
             throw MCPError.invalidParams("analyze_batch: \"series\" must be a list of series indices or \"all\".")
+        }
+        guard !list.isEmpty else {
+            throw MCPError.invalidParams("analyze_batch: \"series\" must list at least one series index (or be "
+                + "\"all\").")
         }
         return try list.map { entry in
             guard let i = entry.intValue, i >= 0 else {
