@@ -100,6 +100,7 @@ public final class ViewerMCPHost: LIFMCPHost {
 
     public func call(tool: String, arguments: JSONValue) async throws -> ToolResult {
         guard let command = registry[tool] else { throw MCPError.unknownTool(tool) }
+        if tool == ToolCatalog.analyzeBatch.name { try Self.rejectCrossDocumentBatch(arguments) }
         let args = try ToolArguments(tool: tool, arguments: arguments, allowed: command.argumentNames)
         do {
             try Task.checkCancellation()

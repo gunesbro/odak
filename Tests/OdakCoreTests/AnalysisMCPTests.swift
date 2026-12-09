@@ -73,8 +73,9 @@ final class AnalysisMCPTests: XCTestCase {
     // MARK: - Tools
 
     func testToolsAreListedInCatalogOrder() throws {
-        XCTAssertEqual(Array(ToolCatalog.all.map(\.name).suffix(3)), ["analyze_puncta", "get_analysis", "list_presets"])
-        XCTAssertEqual(ToolCatalog.all.count, 25)
+        XCTAssertEqual(Array(ToolCatalog.all.map(\.name).suffix(4)),
+                       ["analyze_puncta", "get_analysis", "list_presets", "analyze_batch"])
+        XCTAssertEqual(ToolCatalog.all.count, 26)
         let schema = ToolCatalog.analyzePuncta.inputSchema
         XCTAssertEqual(schema["properties"]?["params"]?["type"], "object")
         XCTAssertEqual(schema["properties"]?["params"]?["additionalProperties"], false)
@@ -82,6 +83,24 @@ final class AnalysisMCPTests: XCTestCase {
         XCTAssertEqual(schema["properties"]?["cells"]?["enum"], ["nuclei", "existing"])
         XCTAssertEqual(schema["required"], [])
         XCTAssertTrue(ToolCatalog.analyzePuncta.description.contains("max projection"))
+        // analyze_batch (D4): every argument optional; series is a list or "all"; slice is a policy, not an index.
+        let batch = ToolCatalog.analyzeBatch.inputSchema
+        XCTAssertEqual(Set(batch["properties"]?.objectValue.map { Array($0.keys) } ?? []),
+                       Set(["document", "series", "slice", "preset", "params", "roles", "cells", "if_analysed"]))
+        XCTAssertEqual(batch["properties"]?["if_analysed"]?["enum"], ["reanalyse", "skip"])
+        XCTAssertEqual(batch["properties"]?["if_analysed"]?["default"], "reanalyse")
+        XCTAssertTrue(ToolCatalog.analyzeBatch.description.contains("One document per call"))
+        XCTAssertEqual(batch["required"], [])
+        XCTAssertEqual(batch["properties"]?["series"]?["anyOf"]?[0]?["type"], "array")
+        XCTAssertEqual(batch["properties"]?["series"]?["anyOf"]?[0]?["items"]?["type"], "integer")
+        XCTAssertEqual(batch["properties"]?["series"]?["anyOf"]?[1]?["enum"], ["all"])
+        XCTAssertEqual(batch["properties"]?["slice"]?["enum"], ["middle", "current", "best_focus"])
+        XCTAssertEqual(batch["properties"]?["slice"]?["default"], "middle")
+        XCTAssertEqual(batch["properties"]?["cells"]?["enum"], ["nuclei", "existing"])
+        XCTAssertEqual(batch["properties"]?["params"]?["additionalProperties"], false)
+        XCTAssertTrue(ToolCatalog.analyzeBatch.description.contains("get_job"))
+        XCTAssertTrue(ToolCatalog.analyzeBatch.description.contains("get_analysis"))
+        XCTAssertTrue(ToolCatalog.getJob.description.contains("analyze_batch"))
         // UI-only analysis commands never reach agents.
         for spec in AnalysisCommands.specs {
             XCTAssertFalse(spec.exposure.contains(.mcp), spec.id)

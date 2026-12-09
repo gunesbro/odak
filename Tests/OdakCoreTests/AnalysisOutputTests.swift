@@ -203,6 +203,13 @@ final class AnalysisOutputTests: XCTestCase {
         XCTAssertTrue(values["series 2"]?.contains("slice 4 of 8") ?? false)
         XCTAssertTrue(values["series 2"]?.contains("1 deleted") ?? false, values["series 2"] ?? "")
         XCTAssertEqual(values["exported"], "2025-12-06T05:48:20Z")
+        // D4 owner ruling: warnings (here mRFP 3.2 % saturated) are written per series in the header.
+        XCTAssertEqual(values["warnings series 2"], "mRFP (Ch3) 3.2 % saturated pixels; counts may be underestimated")
+        XCTAssertTrue(values["warnings series 4"]?.contains("3.2 % saturated") ?? false, "\(header)")
+        var clean = a
+        clean.saturation = [:]
+        let cleanHeader = AnalysisCSV.header(for: [AnalysedSeries(file: "exp.lif", condition: "c", analysis: clean)])
+        XCTAssertFalse(cleanHeader.contains { $0.key.hasPrefix("warnings") }, "\(cleanHeader)")
         let csv = AnalysisCSV.cells(items, exported: Date(timeIntervalSince1970: 0))
         XCTAssertTrue(csv.hasPrefix("# Odak: 1.1.0\n# Puncta method: auto-QC counter port ("), csv)
         XCTAssertEqual(csv.components(separatedBy: "\n").filter { $0.hasPrefix("exp.lif,") }.count, 4)

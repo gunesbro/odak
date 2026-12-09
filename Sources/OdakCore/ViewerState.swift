@@ -191,6 +191,8 @@ public final class OpenDocument: ObservableObject, Identifiable {
     /// Bumped by every analysis change (run, edit, threshold, undo/redo of those, condition label). The analysis
     /// overlay and results follow it; it never triggers a re-render.
     public internal(set) var analysisRevision: UInt64 = 0
+    /// Per series: the slice it was last shown on in this session (batch analysis' "Current" slice policy).
+    var viewedSlices: [Int: Int] = [:]
     /// Unknown top-level keys of the sidecar (written by a newer Odak), written back unchanged.
     var sidecarExtra: [String: JSONValue] = [:]
     /// Sidecar analysis entries this build can't use, written back unchanged.
@@ -326,6 +328,7 @@ public final class OpenDocument: ObservableObject, Identifiable {
         if view.z != z { z = view.z }
         if view.t != t { t = view.t }
         if view.projection != projection { projection = view.projection }
+        viewedSlices[view.series] = view.z
         ensureSettings(for: view.series)
         revision &+= 1
     }
@@ -910,6 +913,8 @@ public final class ViewerState: ObservableObject {
         let document = documents.remove(at: index)
         document.isClosed = true
         document.cancelAnalyses()
+        // Its batch analysis stops at once; the series it finished are already stored and saved below.
+        jobs.documentClosed(id)
         if frontmost == id { frontmost = documents.last?.id }
         for handler in closeHandlers { handler(document) }
         // Synchronous, before the first suspension: a pending save is on disk even if the app quits while

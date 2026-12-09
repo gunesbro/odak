@@ -4,7 +4,7 @@ import LIFAnalysis
 
 /// CSV export of analysis results: UTF-8, comma-separated, RFC 4180 quoting, "\n" line ends, decimal point always
 /// "." whatever the locale. A header block of `# key: value` lines (Odak version, methods and references,
-/// parameters, preset, date) comes first; then one header row and one row per cell. The first columns are the auto-QC
+/// parameters, preset, date, per-series warnings) comes first; then one header row and one row per cell. The first columns are the auto-QC
 /// counter macro's result columns, with its names and in its order (autoQC_counter.ijm @ 3af7b6a, lines 135–206):
 /// Image, CellROI, X_tl, Y_tl (bounding-box top-left in pixels, as `Roi.getBounds`), CellArea_µm2,
 /// nBlack, nRed, nYellow, spotSize_µm2 (sic: the macro appends "2" to the unit), peakNstd, rThresh, redMinimumSD,
@@ -65,9 +65,34 @@ public enum AnalysisCSV {
                 + "pixel size \(number(a.pixelSizeMicrons)) µm · cells \(cells) · manual edits: \(e.deleted) deleted, "
                 + "\(e.merged) merged, \(e.split) split, \(e.added) added, \(e.outlinesEdited) outlines corrected"
                 + " · analysed \(iso(a.date))")
+            // Quality warnings (saturated channel, slice out of focus, no puncta) travel with the numbers (owner
+            // ruling 2026-12-08: a batch's flagged series stay flagged in the exported results).
+            let warnings = a.warnings.filter { $0 != .noCells }
+            if !warnings.isEmpty {
+                add("warnings series \(a.series)", warnings.map { warningText($0, a) }.joined(separator: "; "))
+            }
         }
         add("exported", iso(date))
         return lines
+    }
+
+    /// A warning for people reading the file: 1-based slices and channels, with the channel's role
+    /// ("mRFP (Ch3) 3.2 % saturated pixels"). MCP keeps `AnalysisWarning.message`.
+    static func warningText(_ warning: AnalysisWarning, _ a: SeriesAnalysis) -> String {
+        switch warning {
+        case .noCells:
+            return "no cells"
+        case .noPuncta:
+            return "no puncta found in the cells"
+        case let .saturated(channel, percent):
+            let role = a.roles.red == channel ? "mRFP" : a.roles.green == channel ? "GFP"
+                : a.roles.nuclei == channel ? "nuclei" : "channel"
+            return "\(role) (Ch\(channel + 1)) \(MethodsText.number(percent, maxDecimals: 2)) % saturated pixels; "
+                + "counts may be underestimated"
+        case let .outOfFocus(relative, bestZ):
+            return "slice \(a.z + 1) looks out of focus (focus score \(Int((relative * 100).rounded())) % of the "
+                + "sharpest, slice \(bestZ + 1))"
+        }
     }
 
     /// The per-cell CSV: header block, column row, one row per cell.

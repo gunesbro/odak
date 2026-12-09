@@ -1,0 +1,772 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "%@ %@ saturated — counts may be underestimated": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ %@ doymuş — sayılar olduğundan düşük olabilir"
+          }
+        }
+      }
+    },
+    "%@ %lld%% (stage)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ %lld%%"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ %%%lld"
+          }
+        }
+      }
+    },
+    "%@ cells": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ hücre"
+          }
+        }
+      }
+    },
+    "%@ cells · %@ yellow · %@ red-only · %@ black · Y/R %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ hücre · %@ sarı · %@ yalnız kırmızı · %@ siyah · S/K %@"
+          }
+        }
+      }
+    },
+    "%@ of %@ (series)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ of %@"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%2$@ %1$@"
+          }
+        }
+      }
+    },
+    "%lld channels": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld kanal"
+          }
+        }
+      }
+    },
+    "%lld warnings": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld uyarı"
+          }
+        }
+      }
+    },
+    "%lld-bit (bit depth)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld-bit"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld-bit"
+          }
+        }
+      }
+    },
+    "1 warning": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 uyarı"
+          }
+        }
+      }
+    },
+    "Analysed %@ of %@ series": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%2$@ serinin %1$@ analiz edildi"
+          }
+        }
+      }
+    },
+    "Analysed %lld series": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld seri analiz edildi"
+          }
+        }
+      }
+    },
+    "Analysing": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analiz ediliyor"
+          }
+        }
+      }
+    },
+    "Analysing %lld series": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld seri analiz ediliyor"
+          }
+        }
+      }
+    },
+    "Analysing… %@ of %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analiz ediliyor… %2$@ %1$@"
+          }
+        }
+      }
+    },
+    "Analysis cancelled": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analiz iptal edildi"
+          }
+        }
+      }
+    },
+    "Analysis finished": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analiz bitti"
+          }
+        }
+      }
+    },
+    "Analysis finished with a warning": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analiz bir uyarıyla bitti"
+          }
+        }
+      }
+    },
+    "Analysis progress — %@ of %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Analiz ilerlemesi — %2$@ %1$@"
+          }
+        }
+      }
+    },
+    "Analyze %lld Series": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld Seriyi Analiz Et"
+          }
+        }
+      }
+    },
+    "Analyze Series in Background": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serileri Arka Planda Analiz Et"
+          }
+        }
+      }
+    },
+    "Best focus": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En net"
+          }
+        }
+      }
+    },
+    "Best focus: the slice with the sharpest mRFP (highest variance of the Laplacian), chosen per series.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En net: mRFP’nin en keskin olduğu kesit (Laplasyen varyansı en yüksek), seri başına seçilir."
+          }
+        }
+      }
+    },
+    "Channel roles differ between series; each uses its own.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kanal rolleri seriden seriye farklı; her seri kendi rollerini kullanır."
+          }
+        }
+      }
+    },
+    "Choosing the slice": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kesit seçiliyor"
+          }
+        }
+      }
+    },
+    "Count puncta in many series as a background job (analyze_batch)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Birçok seride noktacıkları arka plan işi olarak say (analyze_batch)"
+          }
+        }
+      }
+    },
+    "Current (slice policy)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geçerli"
+          }
+        }
+      }
+    },
+    "Current: the slice each series was last viewed on (%@).": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geçerli: her serinin en son görüntülendiği kesit (%@)."
+          }
+        }
+      }
+    },
+    "Done (batch analysis)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bitti"
+          }
+        }
+      }
+    },
+    "Done (status)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bitti"
+          }
+        }
+      }
+    },
+    "Done with a warning": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uyarıyla bitti"
+          }
+        }
+      }
+    },
+    "Each tile shows its series at the chosen slice. Double-click to open it.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Her döşeme serisini seçilen kesitte gösterir. Açmak için çift tıklayın."
+          }
+        }
+      }
+    },
+    "Export CSV…": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CSV Olarak Dışa Aktar…"
+          }
+        }
+      }
+    },
+    "Finding cells": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücreler bulunuyor"
+          }
+        }
+      }
+    },
+    "Finding nuclei": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çekirdekler bulunuyor"
+          }
+        }
+      }
+    },
+    "Finding puncta": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noktacıklar bulunuyor"
+          }
+        }
+      }
+    },
+    "Keep each series’ cells": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Her serinin hücrelerini koru"
+          }
+        }
+      }
+    },
+    "Keeps running if you close this or switch series. One combined results table.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bunu kapatsanız ya da seri değiştirseniz de sürer. Tek birleşik sonuç tablosu."
+          }
+        }
+      }
+    },
+    "Measuring": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ölçülüyor"
+          }
+        }
+      }
+    },
+    "Middle": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Orta"
+          }
+        }
+      }
+    },
+    "Middle: slice %@ of %lld in every series.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Orta: her seride %2$lld kesitin %1$@."
+          }
+        }
+      }
+    },
+    "Middle: the middle slice of each series (⌈n/2⌉ of n).": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Orta: her serinin ortadaki kesiti (n kesitin ⌈n/2⌉. kesiti)."
+          }
+        }
+      }
+    },
+    "No cells marked yet.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Henüz hücre işaretlenmedi."
+          }
+        }
+      }
+    },
+    "No nuclear channel.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çekirdek kanalı yok."
+          }
+        }
+      }
+    },
+    "No nuclei found on slice %@.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kesit %@ çekirdek bulunamadı."
+          }
+        }
+      }
+    },
+    "Nuclei %@ · mRFP %@ · GFP %@ — same in all %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çekirdek %@ · mRFP %@ · GFP %@ — %@ da aynı"
+          }
+        }
+      }
+    },
+    "Open Results": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sonuçları Aç"
+          }
+        }
+      }
+    },
+    "Open Results when done": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bitince Sonuçları aç"
+          }
+        }
+      }
+    },
+    "Open Series": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seriyi Aç"
+          }
+        }
+      }
+    },
+    "Open it and mark cells by click or drawing.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seriyi açıp hücreleri tıklayarak veya çizerek işaretleyin."
+          }
+        }
+      }
+    },
+    "Reading planes": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Düzlemler okunuyor"
+          }
+        }
+      }
+    },
+    "Results · %lld / %lld": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sonuçlar · %lld / %lld"
+          }
+        }
+      }
+    },
+    "SLICE FOR EACH SERIES": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HER SERİ İÇİN KESİT"
+          }
+        }
+      }
+    },
+    "Selection": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seçim"
+          }
+        }
+      }
+    },
+    "Sizes, channels or slices differ between series": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seriler arasında boyut, kanal veya kesit sayısı farklı"
+          }
+        }
+      }
+    },
+    "Slice for each series": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Her seri için kesit"
+          }
+        }
+      }
+    },
+    "best-focus slice": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "en net kesit"
+          }
+        }
+      }
+    },
+    "cells · yellow / red-only / black": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "hücre · sarı / yalnız kırmızı / siyah"
+          }
+        }
+      }
+    },
+    "current slice": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "geçerli kesit"
+          }
+        }
+      }
+    },
+    "middle slice": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "orta kesit"
+          }
+        }
+      }
+    },
+    "Re-analyse All": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tümünü Yeniden Analiz Et"
+          }
+        }
+      }
+    },
+    "Only Series Without Results": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yalnızca Sonucu Olmayan Seriler"
+          }
+        }
+      }
+    },
+    "All %lld selected series already have results.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seçili %lld serinin tümünün zaten sonucu var."
+          }
+        }
+      }
+    },
+    "%lld of %lld selected series already have results.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seçili %2$lld seriden %1$lld tanesinin zaten sonucu var."
+          }
+        }
+      }
+    },
+    "1 of them has hand-edited cells.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Birinde elle düzenlenmiş hücreler var."
+          }
+        }
+      }
+    },
+    "%lld of them have hand-edited cells.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld tanesinde elle düzenlenmiş hücreler var."
+          }
+        }
+      }
+    },
+    "Re-analysing keeps hand-edited cell outlines and recounts the puncta inside them. Each replaced analysis can be undone (Edit ▸ Undo).": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yeniden analiz, elle düzenlenmiş hücre sınırlarını korur ve noktacıkları bunların içinde yeniden sayar. Değiştirilen her analiz geri alınabilir (Düzen ▸ Geri Al)."
+          }
+        }
+      }
+    },
+    "%lld already analysed": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld zaten analiz edilmişti"
+          }
+        }
+      }
+    },
+    "Hand-edited cells kept; puncta recounted in them.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elle düzenlenmiş hücreler korundu; noktacıklar içlerinde yeniden sayıldı."
+          }
+        }
+      }
+    },
+    "Already analysed": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zaten analiz edilmiş"
+          }
+        }
+      }
+    },
+    "Its threshold changed while the batch ran: parameters differ from the batch.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toplu analiz sürerken eşiği değişti: parametreleri toplu analizden farklı."
+          }
+        }
+      }
+    },
+    "Analysed separately while the batch ran; not part of this batch.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toplu analiz sürerken ayrıca analiz edildi; bu toplu analizin parçası değil."
+          }
+        }
+      }
+    },
+    "Undo Batch Analysis": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toplu Analizi Geri Al"
+          }
+        }
+      }
+    },
+    "Redo Batch Analysis": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toplu Analizi Yinele"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
