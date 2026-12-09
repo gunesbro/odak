@@ -70,6 +70,12 @@ public final class AppUIBridge: ViewerUIBridge {
         windows[document] = WeakWindow(model)
     }
 
+    /// The window showing `document`, if any (results window: Reveal in Viewer).
+    func window(for document: DocumentID) -> WindowModel? {
+        guard let model = windows[document]?.model, model.document?.id == document else { return nil }
+        return model
+    }
+
     func unregister(document: DocumentID) {
         windows[document] = nil
     }
