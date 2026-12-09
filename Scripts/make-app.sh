@@ -8,6 +8,8 @@
 #   Odak.app/Contents/MacOS/Odak        the app (stripped)
 #   Odak.app/Contents/MacOS/odak-mcp    stdio bridge for MCP clients (stripped)
 #   Odak.app/Contents/Resources/AppIcon.icns
+#   Odak.app/Contents/Resources/LICENSE, THIRD-PARTY.md   licence notices (MIT/BSD ports need them in binaries;
+#                                                          Help ▸ Acknowledgements opens them)
 #   Odak.app/Contents/Resources/Odak_OdakUI.bundle, Odak_LIFRender.bundle   SwiftPM resource bundles
 #
 # The resource bundles live in Contents/Resources (anything at the .app root breaks code signing); the
@@ -36,6 +38,11 @@ cp "$BIN/odak-mcp" "$APP/Contents/MacOS/odak-mcp"
 for bundle in Odak_OdakUI Odak_LIFRender; do
     test -d "$BIN/$bundle.bundle" || { echo "error: missing $BIN/$bundle.bundle" >&2; exit 1; }
     ditto "$BIN/$bundle.bundle" "$APP/Contents/Resources/$bundle.bundle"
+done
+# Licence notices: the MIT and BSD-3 licences of the ported code require them in binary distributions.
+for notice in LICENSE THIRD-PARTY.md; do
+    test -f "$notice" || { echo "error: missing $notice" >&2; exit 1; }
+    cp "$notice" "$APP/Contents/Resources/$notice"
 done
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$APP/Contents/Info.plist"

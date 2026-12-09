@@ -328,7 +328,7 @@
 //     }
 //
 //     public static void main(String[] args) throws Exception {
-//         try { realMain(); } catch (Throwable t) { java.io.PrintWriter pw = new java.io.PrintWriter(new java.io.FileWriter("/home/claude/goldgen/exc.txt")); t.printStackTrace(pw); pw.println("LOG=" + IJ.getLog()); pw.close(); System.exit(2); }
+//         try { realMain(); } catch (Throwable t) { java.io.PrintWriter pw = new java.io.PrintWriter(new java.io.FileWriter("exc.txt")); t.printStackTrace(pw); pw.println("LOG=" + IJ.getLog()); pw.close(); System.exit(2); }
 //     }
 //     static void realMain() throws Exception {
 //         Thread wd = new Thread(() -> { try { Thread.sleep(60000); } catch (Exception e) {}

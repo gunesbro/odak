@@ -103,8 +103,9 @@ public struct BatchAnalysisItem: Identifiable, Equatable, Sendable {
             case .alreadyAnalysed:
                 return "This series already had an analysis and was left as it is."
             case .analysedSeparately:
-                return "This series was analysed separately (Analyze tab, another window or analyze_puncta) while "
-                    + "the batch ran; that result is not part of this batch and may use other parameters."
+                return "This series was analysed or edited separately (Analyze tab, cell edits, another window or "
+                    + "analyze_puncta) while the batch ran; that result is not part of this batch and may use other "
+                    + "parameters."
             case .parametersChanged:
                 return "The red/green threshold or dim-spot cutoff of this series was changed while the batch ran, "
                     + "so its parameters differ from the rest of the batch."
@@ -454,13 +455,14 @@ public final class BatchAnalysisJob: ObservableObject, Identifiable {
 
 extension OpenDocument {
     /// The slice `series` was last shown on in this session (the one on screen for the selected series), else the
-    /// slice it opens on (`depth / 2`), 0-based.
+    /// middle slice (`SlicePolicy.middleSlice`, the one definition analysis uses: "current" and "middle" agree for a
+    /// series never shown), 0-based.
     public func lastViewedSlice(_ series: Int) -> Int {
         guard file.series.indices.contains(series) else { return 0 }
         if series == selectedSeries { return z }
         let depth = file.series[series].depth
         if let viewed = viewedSlices[series], viewed < depth { return viewed }
-        return depth / 2
+        return SlicePolicy.middleSlice(depth: depth)
     }
 
     /// The slice `policy` picks for `series` without reading pixels (0-based); nil for best focus of a Z-stack,

@@ -40,7 +40,15 @@ jobs:
       - name: Analysis speed gates (release build)
         env:
           ODAK_ANALYSIS_ONLY: "1"
-        run: swift test -c release -Xswiftc -enable-testing --build-path .build-analysis --filter 'PunctaPerformanceTests|SegmentationPerformanceTests'
+        run: |
+          set -o pipefail
+          swift test -c release -Xswiftc -enable-testing --build-path .build-analysis \
+            --filter 'PunctaPerformanceTests|SegmentationPerformanceTests' 2>&1 | tee "$RUNNER_TEMP/speed-gates.log"
+          # A filter that matches nothing (a renamed class) runs no test and still exits 0: require both suites.
+          for suite in PunctaPerformanceTests SegmentationPerformanceTests; do
+            grep -q "Test Suite '$suite' passed" "$RUNNER_TEMP/speed-gates.log" \
+              || { echo "error: speed gate $suite did not run"; exit 1; }
+          done
       - name: Check release binary and resource bundles
         run: |
           ls -l .build/release/Odak
@@ -69,6 +77,9 @@ jobs:
           ditto -x -k build/Odak-arm64.zip "$D"
           APP="$D/Odak.app"
           find "$APP" -maxdepth 3 | sort
+          # Licence notices ship inside the app (and so in the release zip).
+          test -f "$APP/Contents/Resources/LICENSE" || { echo "error: LICENSE missing from the app"; exit 1; }
+          test -f "$APP/Contents/Resources/THIRD-PARTY.md" || { echo "error: THIRD-PARTY.md missing from the app"; exit 1; }
           codesign --verify --deep --strict --verbose=2 "$APP"
           codesign -dv --verbose=2 "$APP" 2>&1 | grep -E 'Identifier|Format|CodeDirectory|Signature|Runtime|flags'
           # Resources must come from inside the app, not from the build folder SwiftPM's accessor remembers.
@@ -81,13 +92,13 @@ jobs:
           [ "$status" -eq 0 ] || { echo "error: --self-check exited with status $status"; exit 1; }
           [ "$out" = "OK" ] || { echo "error: --self-check printed '$out', expected 'OK'"; exit 1; }
           plutil -p "$APP/Contents/Info.plist" | grep -E 'CFBundleIdentifier|CFBundleVersion|CFBundleShortVersionString'
-      - name: Size gates (stripped arm64 Odak ≤ 5,500,000 bytes; zip ≤ 15 MB)
+      - name: Size gates (stripped arm64 Odak ≤ 5,500,000 bytes; zip ≤ 15,500,000 bytes)
         run: |
           ODAK=$(stat -f %z build/Odak.app/Contents/MacOS/Odak)
           ZIP=$(stat -f %z build/Odak-arm64.zip)
           echo "stripped Odak: $ODAK bytes; Odak-arm64.zip: $ZIP bytes"
           test "$ODAK" -le 5500000 || { echo "error: stripped Odak exceeds 5,500,000 bytes"; exit 1; }
-          test "$ZIP" -le 15500000 || { echo "error: Odak-arm64.zip exceeds 15 MB"; exit 1; }
+          test "$ZIP" -le 15500000 || { echo "error: Odak-arm64.zip exceeds 15,500,000 bytes"; exit 1; }
       - name: Smoke test of the perf tooling (small synthetic file; the real run is perf.yml)
         run: |
           swiftc -O Scripts/gen-large-lif.swift -o "$RUNNER_TEMP/gen-large-lif"

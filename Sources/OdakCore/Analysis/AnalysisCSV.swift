@@ -4,8 +4,9 @@ import LIFAnalysis
 
 /// CSV export of analysis results: UTF-8, comma-separated, RFC 4180 quoting, "\n" line ends, decimal point always
 /// "." whatever the locale. A header block of `# key: value` lines (Odak version, methods and references,
-/// parameters, preset, date, per-series warnings) comes first; then one header row and one row per cell. The first columns are the auto-QC
-/// counter macro's result columns, with its names and in its order (autoQC_counter.ijm @ 3af7b6a, lines 135–206):
+/// parameters, preset, index conventions, date, per-series warnings) comes first; then one header row and one row
+/// per cell. Numbers have at most 6 decimals (MCP rounds to 4). The first columns are the auto-QC counter macro's
+/// result columns, with its names and in its order (autoQC_counter.ijm @ 3af7b6a, lines 135–206):
 /// Image, CellROI, X_tl, Y_tl (bounding-box top-left in pixels, as `Roi.getBounds`), CellArea_µm2,
 /// nBlack, nRed, nYellow, spotSize_µm2 (sic: the macro appends "2" to the unit), peakNstd, rThresh, redMinimumSD,
 /// redMinimum. Odak's own columns follow: Series, SeriesIndex, Slice, Condition, CellArea_px, Total and
@@ -57,6 +58,7 @@ public enum AnalysisCSV {
         add("medianRadius_px", "1")
         add("propagationLambda", shared(lambdas))
         add("nucleusDiameter_µm", shared(diameters))
+        add("indices", indexConventions)
         for item in items {
             let a = item.analysis
             let cells = a.cellOrigin == .nuclei ? "from nuclei" : "marked by hand"
@@ -65,9 +67,10 @@ public enum AnalysisCSV {
                 + "pixel size \(number(a.pixelSizeMicrons)) µm · cells \(cells) · manual edits: \(e.deleted) deleted, "
                 + "\(e.merged) merged, \(e.split) split, \(e.added) added, \(e.outlinesEdited) outlines corrected"
                 + " · analysed \(iso(a.date))")
-            // Quality warnings (saturated channel, slice out of focus, no puncta) travel with the numbers (owner
-            // ruling 2026-12-08: a batch's flagged series stay flagged in the exported results).
-            let warnings = a.warnings.filter { $0 != .noCells }
+            // Quality warnings (saturated channel, slice out of focus, no puncta, no cells: a series without rows)
+            // travel with the numbers (owner ruling 2026-12-08: a batch's flagged series stay flagged in the
+            // exported results).
+            let warnings = a.warnings
             if !warnings.isEmpty {
                 add("warnings series \(a.series)", warnings.map { warningText($0, a) }.joined(separator: "; "))
             }
@@ -76,12 +79,16 @@ public enum AnalysisCSV {
         return lines
     }
 
+    /// Which numbers count from 0 and which from 1 (the header's `indices` line).
+    public static let indexConventions = "SeriesIndex and \"series N\" are 0-based; Slice, CellROI and channels "
+        + "(ChN) are 1-based"
+
     /// A warning for people reading the file: 1-based slices and channels, with the channel's role
     /// ("mRFP (Ch3) 3.2 % saturated pixels"). MCP keeps `AnalysisWarning.message`.
     static func warningText(_ warning: AnalysisWarning, _ a: SeriesAnalysis) -> String {
         switch warning {
         case .noCells:
-            return "no cells"
+            return "no cells, so this series has no rows"
         case .noPuncta:
             return "no puncta found in the cells"
         case let .saturated(channel, percent):

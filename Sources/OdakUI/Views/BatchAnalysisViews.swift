@@ -522,7 +522,7 @@ struct BatchAnalysisItemRow: View {
                  ? [l10n["Its threshold changed while the batch ran: parameters differ from the batch."]] : [])
             return lines.isEmpty ? nil : lines.joined(separator: "\n")
         case .skipped where item.note == .analysedSeparately:
-            return l10n["Analysed separately while the batch ran; not part of this batch."]
+            return l10n["Analysed or edited separately while the batch ran; not part of this batch."]
         case .skipped:
             let action = l10n["Open it and mark cells by click or drawing."]
             if item.error == .noNuclearChannel { return l10n["No nuclear channel."] + " " + action }

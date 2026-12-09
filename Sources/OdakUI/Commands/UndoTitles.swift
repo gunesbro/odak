@@ -27,6 +27,7 @@ public enum UndoTitles {
         case .changeThreshold?: return l10n["Undo Change Threshold"]
         case .batchAnalysis?: return l10n["Undo Batch Analysis"]
         case .changeSpotDetection?: return l10n["Undo Change Spot Detection"]
+        case .analyzePuncta?: return l10n["Undo Analyze Puncta"]
         }
     }
 
@@ -51,6 +52,7 @@ public enum UndoTitles {
         case .changeThreshold?: return l10n["Redo Change Threshold"]
         case .batchAnalysis?: return l10n["Redo Batch Analysis"]
         case .changeSpotDetection?: return l10n["Redo Change Spot Detection"]
+        case .analyzePuncta?: return l10n["Redo Analyze Puncta"]
         }
     }
 }

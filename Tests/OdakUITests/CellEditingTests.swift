@@ -335,11 +335,15 @@ final class CellEditingTests: XCTestCase {
         XCTAssertEqual(doc.undo(), .deleteCell)
         XCTAssertEqual(doc.analysis(for: 0)?.cells, first.cells)
 
-        // An explicit Analyze is a new run: it still replaces the history.
+        // An explicit Analyze replacing the analysis is the step "Analyze Puncta" (owner ruling M13).
         a.livePreview = false
         a.setValue(0.5, for: .spotSize)
+        let before = try XCTUnwrap(doc.analysis(for: 0))
         _ = try await analyze(model, doc)
-        XCTAssertFalse(doc.canUndo)
+        XCTAssertEqual(doc.undoAction, .analyzePuncta)
+        XCTAssertEqual(UndoTitles.undo(.analyzePuncta, l10n: L10n(code: "tr")), "Noktacık Analizini Geri Al")
+        XCTAssertEqual(doc.undo(), .analyzePuncta)
+        XCTAssertEqual(doc.analysis(for: 0), before)
         await model.close()
     }
 

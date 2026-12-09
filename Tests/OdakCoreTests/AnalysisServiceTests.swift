@@ -472,7 +472,7 @@ final class AnalysisServiceTests: XCTestCase {
         let (_, doc) = try await open(w)
         doc.setAnalysis(F.truthBase(w), series: 0)
         let original = try await doc.analyze(preset: F.preset, cells: .existing)
-        XCTAssertFalse(doc.canUndo, "a run is not an undo step")
+        XCTAssertEqual(doc.undoAction, .analyzePuncta, "replacing an analysis is an undo step (M13)")
         for r in [2.5, 3.0, 4.0] {   // a dragged threshold
             var p = original.parameters
             p.rThresh = r
@@ -482,7 +482,7 @@ final class AnalysisServiceTests: XCTestCase {
         XCTAssertEqual(doc.analysis(for: 0)?.parameters.rThresh, 4)
         XCTAssertEqual(doc.undo(), .changeThreshold)
         XCTAssertEqual(doc.analysis(for: 0), original, "one step back to before the drag")
-        XCTAssertFalse(doc.canUndo)
+        XCTAssertEqual(doc.undoAction, .analyzePuncta)
         XCTAssertEqual(doc.redo(), .changeThreshold)
         XCTAssertEqual(doc.analysis(for: 0)?.parameters.rThresh, 4)
         // Display changes never touch the analysis, and undo them separately.
@@ -677,7 +677,8 @@ final class AnalysisServiceTests: XCTestCase {
         _ = try await doc.editCells(.delete([5]))
         let centre = w.lc3.spots.first { $0.cell == 2 }!
         let clicked = try await doc.editCells(.addByClick(x: centre.x, y: centre.y))
-        XCTAssertEqual(clicked.cells.last?.id, 5, "max(id) + 1: the deleted 5 is free again")
+        XCTAssertEqual(clicked.cells.last?.id, 6, "M12: the deleted 5 is never reused")
+        XCTAssertEqual(clicked.highestCellID, 6)
         XCTAssertEqual(clicked.edits.addedByClick, 1)
         let grown = try XCTUnwrap(clicked.cell(5)).mask(width: clicked.width, height: clicked.height)
         XCTAssertGreaterThanOrEqual(F.iou(grown, w.lc3.cells[1]), 0.8)
@@ -693,9 +694,87 @@ final class AnalysisServiceTests: XCTestCase {
         await assertAnalysisError(.emptyOutline) {
             _ = try await doc.editCells(.addOutline([CellPoint(x: 0, y: 0), CellPoint(x: 1, y: 0)]))
         }
-        // A new run drops the analysis undo steps (they belong to the replaced analysis).
+        // M13: an explicit run that replaces the analysis is the step "Analyze Puncta"; undo brings the hand-edited
+        // analysis back and the edits' steps before it stay.
+        let edited = try XCTUnwrap(doc.analysis(for: 0))
+        let editStep = doc.undoAction
         _ = try await doc.analyze(preset: F.preset)
-        XCTAssertFalse(doc.canUndo)
+        XCTAssertEqual(doc.undoAction, .analyzePuncta)
+        XCTAssertEqual(doc.undo(), .analyzePuncta)
+        XCTAssertEqual(doc.analysis(for: 0), edited)
+        XCTAssertEqual(doc.undoAction, editStep)
+        XCTAssertEqual(doc.redo(), .analyzePuncta)
+        XCTAssertNotEqual(doc.analysis(for: 0), edited)
+    }
+
+    /// Final review core I1: analysis steps that finish during a display-settings drag (a batch) neither vanish
+    /// into the drag's step nor swallow it.
+    @MainActor
+    func testAnalysisStepsNeverJoinADisplayDrag() async throws {
+        let w = try fixture()
+        let (_, doc) = try await open(w)
+        doc.setAnalysis(F.truthBase(w), series: 0)
+        let first = try await doc.analyze(preset: F.preset, cells: .existing)
+        let gamma = doc.currentSettings[2].gamma
+        // The drag's change first, then a batch analysis finishes mid-drag.
+        doc.beginBatch()
+        try doc.setChannel(2, gamma: 0.5)
+        var p = F.preset.puncta
+        p.rThresh = 4
+        _ = try await doc.analyze(preset: F.preset, parameters: p, cells: .existing, undoAction: .batchAnalysis)
+        try doc.setChannel(2, gamma: 0.7)
+        doc.endBatch()
+        XCTAssertEqual(doc.undo(), .batchAnalysis)
+        XCTAssertEqual(doc.analysis(for: 0), first)
+        XCTAssertEqual(doc.undo(), .gamma)
+        XCTAssertEqual(doc.currentSettings[2].gamma, gamma)
+        XCTAssertEqual(doc.undoAction, .analyzePuncta)
+        // An analysis step first (a threshold change), then the drag's change.
+        doc.beginBatch()
+        try doc.reclassify(parameters: p)
+        try doc.setChannel(2, gamma: 0.5)
+        try doc.setChannel(2, gamma: 0.6)
+        doc.endBatch()
+        XCTAssertEqual(doc.undo(), .gamma)
+        XCTAssertEqual(doc.currentSettings[2].gamma, gamma)
+        XCTAssertEqual(doc.undo(), .changeThreshold)
+        XCTAssertEqual(doc.analysis(for: 0), first)
+    }
+
+    /// Owner ruling M12: cell numbers are never reused within an analysis, across recounts and the sidecar.
+    @MainActor
+    func testCellNumbersAreNeverReused() async throws {
+        let w = try fixture()
+        let (_, doc) = try await open(w)
+        doc.setAnalysis(F.truthBase(w), series: 0)
+        let start = try await doc.analyze(preset: F.preset, cells: .existing)
+        let top = try XCTUnwrap(start.cells.map(\.id).max())
+        XCTAssertEqual(start.highestCellID, top)
+        let deleted = try await doc.editCells(.delete([top]))
+        XCTAssertEqual(deleted.highestCellID, top, "a deleted number stays used")
+        // Counting again in the same cells keeps the mark.
+        let recount = try await doc.analyze(preset: F.preset, cells: .existing)
+        XCTAssertEqual(recount.highestCellID, top)
+        let gone = try XCTUnwrap(start.cell(top)).bounds
+        let added = try await doc.editCells(.addOutline([
+            CellPoint(x: Double(gone.minX), y: Double(gone.minY)), CellPoint(x: Double(gone.maxX), y: Double(gone.minY)),
+            CellPoint(x: Double(gone.maxX), y: Double(gone.maxY)), CellPoint(x: Double(gone.minX), y: Double(gone.maxY)),
+        ]))
+        XCTAssertEqual(added.cells.last?.id, top + 1)
+        XCTAssertEqual(added.highestCellID, top + 1)
+        // Saved in the sidecar; an older record without it starts at its highest current number.
+        _ = try await doc.editCells(.delete([top + 1]))
+        let saved = try XCTUnwrap(doc.analysis(for: 0))
+        let data = try JSONEncoder().encode(saved)
+        let decoded = try JSONDecoder().decode(SeriesAnalysis.self, from: data)
+        XCTAssertEqual(decoded.highestCellID, top + 1)
+        XCTAssertEqual(decoded, saved)
+        var object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        object["highestCellID"] = nil
+        let old = try JSONDecoder().decode(SeriesAnalysis.self,
+                                           from: try JSONSerialization.data(withJSONObject: object))
+        XCTAssertEqual(old.highestCellID, saved.cells.map(\.id).max())
+        XCTAssertEqual(CellEdit.nextId([], highestId: 7), 8)
     }
 
     /// Without a nuclear channel cells are marked by hand: the first click starts an analysis with no cells.
