@@ -404,7 +404,7 @@ struct AnalyzeTab: View {
         case .noCells:
             AnalyzeBanner(style: .warning, title: l10n["No cells were found"],
                           message: l10n["Mark cells by hand, or check the nuclear channel."]) {
-                Button(l10n["Click to Outline"]) { markCells() }.controlSize(.small)
+                Button(l10n["Click to Outline"]) { markCells(.add) }.controlSize(.small)
             }
         }
     }
