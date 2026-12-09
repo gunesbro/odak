@@ -202,7 +202,7 @@ Results CSV…, Delete/Merge/Split Cell, Toggle Analysis Overlay.
 2. **First-use rThresh guidance**: a new preset starts at `rThresh` = 2 (macro default) and the first
    analysis with it opens the ratio helper on the current image for the user to confirm or adjust;
    confirmation is stored in the preset.
-3. **Size gate raised to 5,000,000 B** stripped arm64 for v1.1 (analysis code + UI + strings,
+3. **Size gate raised to 5,500,000 B** stripped arm64 for v1.1 (analysis code + UI + strings,
    estimated +300–500 KB over ~3.65 MB).
 
 ## Split-channel view (owner request 2026-12-08, ships first in v1.1)

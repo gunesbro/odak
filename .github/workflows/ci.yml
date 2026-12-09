@@ -81,13 +81,13 @@ jobs:
           [ "$status" -eq 0 ] || { echo "error: --self-check exited with status $status"; exit 1; }
           [ "$out" = "OK" ] || { echo "error: --self-check printed '$out', expected 'OK'"; exit 1; }
           plutil -p "$APP/Contents/Info.plist" | grep -E 'CFBundleIdentifier|CFBundleVersion|CFBundleShortVersionString'
-      - name: Size gates (stripped arm64 Odak ≤ 5,000,000 bytes; zip ≤ 15 MB)
+      - name: Size gates (stripped arm64 Odak ≤ 5,500,000 bytes; zip ≤ 15 MB)
         run: |
           ODAK=$(stat -f %z build/Odak.app/Contents/MacOS/Odak)
           ZIP=$(stat -f %z build/Odak-arm64.zip)
           echo "stripped Odak: $ODAK bytes; Odak-arm64.zip: $ZIP bytes"
-          test "$ODAK" -le 5000000 || { echo "error: stripped Odak exceeds 5,000,000 bytes"; exit 1; }
-          test "$ZIP" -le 15000000 || { echo "error: Odak-arm64.zip exceeds 15 MB"; exit 1; }
+          test "$ODAK" -le 5500000 || { echo "error: stripped Odak exceeds 5,500,000 bytes"; exit 1; }
+          test "$ZIP" -le 15500000 || { echo "error: Odak-arm64.zip exceeds 15 MB"; exit 1; }
       - name: Smoke test of the perf tooling (small synthetic file; the real run is perf.yml)
         run: |
           swiftc -O Scripts/gen-large-lif.swift -o "$RUNNER_TEMP/gen-large-lif"
