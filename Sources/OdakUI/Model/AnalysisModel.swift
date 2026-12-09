@@ -99,6 +99,8 @@ final class AnalysisOverlayState: ObservableObject {
     @Published var placement: OverlayPlacement = .none
     /// The series on screen.
     @Published var series: Int?
+    /// Cell editing is on (the tooltip drops its click hint).
+    @Published var editing = false
 
     /// Whether markers and outlines are drawn now.
     var isShown: Bool {
@@ -226,6 +228,10 @@ final class AnalysisModel: ObservableObject {
     let badges = AnalysisBadges()
     /// What the Analyze menu shows (its own object, so runs and edits never re-evaluate the menu bar).
     let menu = AnalysisMenuModel()
+    /// Cell editing and selection on the image (D2).
+    let editing = CellEditModel()
+    /// The red/green threshold helper (D2).
+    let ratioHelper = RatioHelperModel()
 
     /// Where presets are read and saved (tests use their own).
     var presetStore: AnalysisPresetStore = .shared
@@ -274,6 +280,8 @@ final class AnalysisModel: ObservableObject {
         doc.$projection.sink { [weak self] _ in self?.scheduleSync() }.store(in: &subscriptions)
         window.$selection.sink { [weak self] _ in self?.scheduleSync() }.store(in: &subscriptions)
         overlay.$visible.sink { [weak self] _ in self?.scheduleSync() }.store(in: &subscriptions)
+        editing.attach(self, document: doc)
+        ratioHelper.analysis = self
         sync()
     }
 
@@ -283,6 +291,8 @@ final class AnalysisModel: ObservableObject {
     }
 
     func detach() {
+        editing.detach()
+        ratioHelper.isPresented = false
         subscriptions.removeAll()
         liveTask?.cancel()
         buildJob?.cancel()
@@ -650,8 +660,9 @@ final class AnalysisModel: ObservableObject {
             // Cancelled (or superseded) before it started.
             guard let current = self, current.runs[series]?.token == token else { return }
             do {
+                // Live preview's recount in the same cells is an undo step that keeps the cell edits' steps (M6).
                 _ = try await doc.analyze(series: series, z: z, preset: preset, parameters: parameters, roles: roles,
-                                          cells: cells, progress: reportProgress)
+                                          cells: cells, undoable: !explicit, progress: reportProgress)
                 guard let self, self.runs[series]?.token == token else { return }
                 self.runs[series] = nil
                 if explicit { self.offerRatioHelper(preset) }

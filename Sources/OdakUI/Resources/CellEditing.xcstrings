@@ -1,0 +1,542 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "%@ by hand — noted in Methods": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ — Yöntem’de belirtilir"
+          }
+        }
+      }
+    },
+    "%lld cells added": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld hücre eklendi"
+          }
+        }
+      }
+    },
+    "%lld cells deleted": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld hücre silindi"
+          }
+        }
+      }
+    },
+    "%lld cells selected": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld hücre seçili"
+          }
+        }
+      }
+    },
+    "%lld merges": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld birleştirme"
+          }
+        }
+      }
+    },
+    "%lld outlines edited": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld sınır elle düzenlendi"
+          }
+        }
+      }
+    },
+    "%lld puncta on slice %lld": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kesit %2$lld: %1$lld nokta"
+          }
+        }
+      }
+    },
+    "%lld puncta on slice %lld · %lld dim (black) spots not shown": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kesit %2$lld: %1$lld nokta · %3$lld sönük (siyah) nokta gösterilmiyor"
+          }
+        }
+      }
+    },
+    "%lld splits": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld bölme"
+          }
+        }
+      }
+    },
+    "1 cell added": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 hücre eklendi"
+          }
+        }
+      }
+    },
+    "1 cell deleted": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 hücre silindi"
+          }
+        }
+      }
+    },
+    "1 merge": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 birleştirme"
+          }
+        }
+      }
+    },
+    "1 outline edited": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 sınır elle düzenlendi"
+          }
+        }
+      }
+    },
+    "1 split": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 bölme"
+          }
+        }
+      }
+    },
+    "A punctum is red-only when mRFP > GFP × threshold; otherwise yellow.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mRFP > GFP × eşik ise nokta yalnız kırmızıdır; değilse sarıdır."
+          }
+        }
+      }
+    },
+    "Add Cell by Click (C)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tıklayarak Hücre Ekle (C)"
+          }
+        }
+      }
+    },
+    "Added Cell %lld": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre %lld eklendi"
+          }
+        }
+      }
+    },
+    "Analyze this slice to see its puncta here.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noktaları burada görmek için bu kesiti analiz edin."
+          }
+        }
+      }
+    },
+    "Cell %lld selected · %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre %lld seçili · %@"
+          }
+        }
+      }
+    },
+    "Cell %lld · spots recolour as you drag": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre %lld · sürükledikçe noktalar yeniden renklenir"
+          }
+        }
+      }
+    },
+    "Cell editing tools": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre düzenleme araçları"
+          }
+        }
+      }
+    },
+    "Click outside the cell to finish · Esc cancels": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bitirmek için hücrenin dışına tıklayın · Esc vazgeçer"
+          }
+        }
+      }
+    },
+    "Click to select · double-click to edit outline": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seçmek için tıklayın · sınırı düzenlemek için çift tıklayın"
+          }
+        }
+      }
+    },
+    "Confirm %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Onayla %@"
+          }
+        }
+      }
+    },
+    "Counts update as you edit": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Düzenledikçe sayılar güncellenir"
+          }
+        }
+      }
+    },
+    "Delete Cell (⌫)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücreyi Sil (⌫)"
+          }
+        }
+      }
+    },
+    "Deleted %lld cells": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld hücre silindi"
+          }
+        }
+      }
+    },
+    "Deleted Cell %lld": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre %lld silindi"
+          }
+        }
+      }
+    },
+    "Done (editing cells)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bitti"
+          }
+        }
+      }
+    },
+    "Drag to set the threshold (← →)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eşiği ayarlamak için sürükleyin (← →)"
+          }
+        }
+      }
+    },
+    "Draw Cell Outline (D)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre Sınırı Çiz (D)"
+          }
+        }
+      }
+    },
+    "Edited the outline of Cell %lld": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre %lld sınırı düzenlendi"
+          }
+        }
+      }
+    },
+    "Editing cells": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücreler düzenleniyor"
+          }
+        }
+      }
+    },
+    "First analysis with the new preset “%@”. Your choice is saved in the preset and reused for every image taken with the same settings.": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yeni “%@” hazır ayarıyla ilk analiz. Seçiminiz hazır ayara kaydedilir ve aynı ayarlarla çekilen her görüntüde kullanılır."
+          }
+        }
+      }
+    },
+    "Leave cell editing (↩)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre düzenlemeden çık (↩)"
+          }
+        }
+      }
+    },
+    "Merge Selected Cells": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seçili Hücreleri Birleştir"
+          }
+        }
+      }
+    },
+    "Merged %lld cells into Cell %lld": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld hücre, Hücre %lld olarak birleştirildi"
+          }
+        }
+      }
+    },
+    "No cell found here — try Draw (D)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Burada hücre bulunamadı — Çiz (D) aracını deneyin"
+          }
+        }
+      }
+    },
+    "No cell to preview": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Önizlenecek hücre yok"
+          }
+        }
+      }
+    },
+    "Nothing changed": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hiçbir şey değişmedi"
+          }
+        }
+      }
+    },
+    "Redo Change Spot Detection": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nokta Algılama Değişikliğini Yinele"
+          }
+        }
+      }
+    },
+    "Reset to 2.0": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2.0’a sıfırla"
+          }
+        }
+      }
+    },
+    "Saved in “%@”": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” içine kaydedilir"
+          }
+        }
+      }
+    },
+    "Select (V)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seç (V)"
+          }
+        }
+      }
+    },
+    "Set the red/green threshold once for these acquisition settings": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kırmızı/yeşil eşiğini bu çekim ayarları için bir kez belirleyin"
+          }
+        }
+      }
+    },
+    "Split Cell %lld into %lld cells": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücre %lld, %lld hücreye bölündü"
+          }
+        }
+      }
+    },
+    "Split Cell — draw a line (L)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hücreyi Böl — çizgi çizin (L)"
+          }
+        }
+      }
+    },
+    "The edit failed: %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Düzenleme başarısız oldu: %@"
+          }
+        }
+      }
+    },
+    "The line didn’t separate the cell": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çizgi hücreyi ayırmadı"
+          }
+        }
+      }
+    },
+    "The outline is empty or covered by other cells": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sınır boş ya da başka hücrelerle kaplı"
+          }
+        }
+      }
+    },
+    "Undo Change Spot Detection": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nokta Algılama Değişikliğini Geri Al"
+          }
+        }
+      }
+    },
+    "changed class vs. %@": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "nokta %@ değerine göre sınıf değiştirdi"
+          }
+        }
+      }
+    },
+    "mRFP / GFP ratio per punctum (log scale)": {
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nokta başına mRFP / GFP oranı (log ölçek)"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

@@ -159,18 +159,18 @@ struct AnalyzeTab: View {
 
     private var markCellsButtons: some View {
         HStack(spacing: 6) {
-            Button(l10n["Click to Outline"]) { markCells() }
+            Button(l10n["Click to Outline"]) { markCells(.add) }
                 .buttonStyle(.borderedProminent)
                 .help(l10n["Click to Outline (C)"])
-            Button(l10n["Draw"]) { markCells() }
+            Button(l10n["Draw"]) { markCells(.draw) }
                 .help(l10n["Draw (D)"])
         }
         .controlSize(.small)
     }
 
-    private func markCells() {
+    private func markCells(_ tool: CellEditModel.Tool) {
         analysis.setCellMode(.existing, series: series)
-        model.beginCellEditing()
+        model.beginCellEditing(tool)
     }
 
     // MARK: Preset
@@ -258,15 +258,7 @@ struct AnalyzeTab: View {
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
             ParameterHelpButton(field: field) { model.showMethodsSheet() }
-            if field == .ratio {
-                Button { model.showRatioHelper() } label: {
-                    ThresholdHistogramGlyph().frame(width: 22, height: 22).contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(Color.accentColor)
-                .help(l10n["Open the red/green threshold helper"])
-                .accessibilityLabel(l10n["Adjust…"])
-            }
+            if field == .ratio { RatioHelperButton(helper: analysis.ratioHelper, window: model) }
             TextField(title, text: Binding(get: { analysis.text(field) }, set: { analysis.setText($0, for: field) }))
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 11).monospacedDigit())
@@ -409,7 +401,7 @@ struct AnalyzeTab: View {
         case .noCells:
             AnalyzeBanner(style: .warning, title: l10n["No cells were found"],
                           message: l10n["Mark cells by hand, or check the nuclear channel."]) {
-                Button(l10n["Click to Outline"]) { markCells() }.controlSize(.small)
+                Button(l10n["Click to Outline"]) { markCells(.add) }.controlSize(.small)
             }
         }
     }
@@ -473,9 +465,9 @@ struct AnalyzeTab: View {
                         .help(l10n["The parameters or roles changed since this run. Analyze again to update it."])
                 }
                 Spacer(minLength: 4)
-                Text(l10n.format("%@ · slice %lld", result.date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(l10n.locale)),
-                                 result.z + 1))
-                    .analyzeCaption()
+                LastRunCaption(editing: analysis.editing,
+                               fallback: l10n.format("%@ · slice %lld", result.date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(l10n.locale)),
+                                                     result.z + 1))
             }
             HStack(alignment: .top, spacing: 6) {
                 AnalyzeStat(value: result.cells.count, title: l10n["Cells (count)"], swatch: nil, help: nil)
@@ -500,9 +492,10 @@ struct AnalyzeTab: View {
             }
             .font(.system(size: 12))
             if !result.edits.isEmpty {
-                Text(result.edits.total == 1 ? l10n["Cells edited by hand: 1 change"]
-                                             : l10n.format("Cells edited by hand: %lld changes", result.edits.total))
-                    .analyzeCaption()
+                Text(CellEditText.editedNote(result.edits, l10n: l10n))
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(nsColor: ResultsPalette.dynamic(0xffb340, 0xa35200)))
+                    .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 6) {
                 Button { model.showResultsWindow() } label: {

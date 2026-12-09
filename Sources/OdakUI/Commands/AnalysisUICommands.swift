@@ -10,7 +10,8 @@ import OdakCore
 extension AppCommands {
     /// The analysis commands this task binds.
     static let analysisCommandIDs: Set<String> = [AnalysisCommandID.analyze, AnalysisCommandID.toggleOverlay,
-                                                  AnalysisCommandID.editCells]
+                                                  AnalysisCommandID.editCells, AnalysisCommandID.deleteCell,
+                                                  AnalysisCommandID.mergeCells, AnalysisCommandID.splitCell]
 
     static var analysisCommands: [Command] {
         AnalysisCommands.commands(isAvailable: { id in
@@ -31,6 +32,8 @@ extension AppCommands {
             return window.analysis.overlay.isAvailable
         case AnalysisCommandID.editCells:
             return !(doc.projection == .max && doc.seriesInfo.depth > 1)
+        case AnalysisCommandID.deleteCell, AnalysisCommandID.mergeCells, AnalysisCommandID.splitCell:
+            return cellEditIsAvailable(id, target)
         default:
             return true
         }
@@ -43,6 +46,9 @@ extension AppCommands {
         case AnalysisCommandID.analyze: window.analyzePuncta()
         case AnalysisCommandID.toggleOverlay: window.toggleAnalysisOverlay()
         case AnalysisCommandID.editCells: window.beginCellEditing()
+        case AnalysisCommandID.deleteCell: window.analysis.editing.deleteSelected()
+        case AnalysisCommandID.mergeCells: window.analysis.editing.mergeSelected()
+        case AnalysisCommandID.splitCell: window.analysis.editing.beginSplit()
         default: break
         }
     }
@@ -90,6 +96,7 @@ struct AnalyzeMenuItems: View {
                 .keyboardShortcut(AppCommands.shortcut(AnalysisCommandID.analyze))
                 .disabled(true)
             Button(AppCommands.title(AnalysisCommandID.editCells, l10n)) {}.disabled(true)
+            CellEditMenuItems(l10n: l10n, window: nil, menu: CellEditMenuState(), enabled: false, canvasHasFocus: false)
             Divider()
             Button(AppCommands.title(AnalysisCommandID.toggleOverlay, l10n)) {}.disabled(true)
         }
@@ -108,6 +115,8 @@ private struct DocumentAnalyzeMenuItems: View {
             .keyboardShortcut(AppCommands.shortcut(AnalysisCommandID.analyze))
         Button(AppCommands.title(AnalysisCommandID.editCells, l10n)) { window.beginCellEditing() }
             .disabled(!state.editable)
+        CellEditMenuItems(l10n: l10n, window: window, menu: window.analysis.editing.menu, enabled: state.editable,
+                          canvasHasFocus: canvasHasFocus)
         Divider()
         Toggle(AppCommands.title(AnalysisCommandID.toggleOverlay, l10n), isOn: Binding(
             get: { state.overlayVisible }, set: { _ in window.toggleAnalysisOverlay() }))

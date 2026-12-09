@@ -43,6 +43,9 @@ public enum CellEditOp: Sendable, Equatable {
     case addOutline([CellPoint])
     /// Replaces a cell's outline with a drawn one, keeping its id (pixels of other cells stay theirs).
     case redraw(Int, outline: [CellPoint])
+    /// Moves part of a cell's outline (a dragged handle): only the pixels between the shape before and after the
+    /// drag change; holes, other parts of the cell and pixels of other cells stay.
+    case reshape(Int, from: [CellPoint], to: [CellPoint])
 
     /// The name of the undo step ("Undo Delete Cell").
     public var undoAction: UndoAction {
@@ -51,7 +54,7 @@ public enum CellEditOp: Sendable, Equatable {
         case .merge: return .mergeCells
         case .split: return .splitCell
         case .addByClick, .addOutline: return .addCell
-        case .redraw: return .editCellOutline
+        case .redraw, .reshape: return .editCellOutline
         }
     }
 }
